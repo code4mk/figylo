@@ -31,6 +31,7 @@ import type { ClaudeMentionRequest } from "../Claude/ClaudeModal";
 import { isMac, EMBEDDED_BROWSER_SUPPORTED } from "../../services/platform";
 import { TerminalWindow } from "../Terminal/TerminalWindow";
 import { ShellMenu } from "../Terminal/ShellMenu";
+import { MinimizedDock } from "./MinimizedDock";
 import { ServicesScreen } from "../Services/ServicesScreen";
 import { type ServiceId } from "../../services/catalog";
 import { PrimaryChromeProvider } from "./PrimaryChrome";
@@ -190,6 +191,20 @@ export function AppShell() {
     in a window's own title bar for that reason — so it lives in state here
     rather than in `settings`.
   */
+  /**
+   * Windows put away rather than closed, oldest first.
+   *
+   * Closing one never stopped it either — the `*Mounted` flags are what keep a
+   * pty, a request in flight and an unsaved buffer alive — but a closed window
+   * leaves nothing on screen to say so, and "is that still running?" then has
+   * no answer anywhere. The dock is that answer, and the whole of what
+   * minimizing adds over closing.
+   *
+   * Insertion order, so the row does not reshuffle under the pointer as
+   * windows come and go.
+   */
+  const [minimized, setMinimized] = useState<ServiceId[]>([]);
+
   const [storedBase, setStoredBase] = useState<ServiceId | null>(null);
   const [launcherOpen, setLauncherOpen] = useState(true);
 
@@ -656,6 +671,53 @@ export function AppShell() {
    * For anything else it is a popup over the primary, and the screen stays up
    * so several can be opened in a row.
    */
+  const minimizeWindow = useCallback(
+    (id: ServiceId) => {
+      setMinimized((ids) => (ids.includes(id) ? ids : [...ids, id]));
+      setServiceOpen(id, false);
+    },
+    [setServiceOpen]
+  );
+
+  const restoreWindow = useCallback(
+    (id: ServiceId) => setServiceOpen(id, true),
+    [setServiceOpen]
+  );
+
+  /*
+    Anything that opens a window takes it out of the dock — the chord, the
+    services screen, a click on the chip itself.
+
+    Watched here rather than patched into each of those, because every route
+    sets exactly these flags and one added later would otherwise leave a window
+    on screen and in the dock at once. Becoming the primary counts too: it is
+    not a window any more, so it cannot be a minimized one.
+  */
+  useEffect(() => {
+    const open: Record<ServiceId, boolean> = {
+      "figy-terminal": terminalOpen,
+      "figy-browser": browserOpen,
+      "figy-code-editor": editorOpen,
+      "claude-code": claudeOpen,
+      "figy-harness": figyOpen,
+      "figy-man": apiOpen,
+      "figy-drawing": drawingOpen,
+    };
+    setMinimized((ids) => {
+      const next = ids.filter((id) => !open[id] && id !== storedBase);
+      return next.length === ids.length ? ids : next;
+    });
+  }, [
+    terminalOpen,
+    browserOpen,
+    editorOpen,
+    claudeOpen,
+    figyOpen,
+    apiOpen,
+    drawingOpen,
+    storedBase,
+  ]);
+
   const openFromServices = useCallback(
     (id: ServiceId) => {
       // The list closes behind the thing it opened — it is a modal and you
@@ -1194,6 +1256,7 @@ export function AppShell() {
       value={{
         onShowServices: () => setLauncherOpen(true),
         onSetPrimary: setPrimary,
+        onMinimize: minimizeWindow,
       }}
     >
     <div className="flex flex-col h-screen w-screen overflow-hidden bg-ft-bg">
@@ -1412,6 +1475,7 @@ export function AppShell() {
         onView={handleOpenUpdates}
         onDismiss={dismissToast}
       />
+      <MinimizedDock windows={minimized} onRestore={restoreWindow} />
       <NewWindowPrompt
         open={newWindowPrompt}
         onCancel={() => setNewWindowPrompt(false)}

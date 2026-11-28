@@ -20,6 +20,10 @@ import type { ServiceId } from "../../services/catalog";
  *   - `MakePrimary`, on a popup: take the whole window.
  *   - `PrimaryHome`, on the primary: back to all services.
  *
+ * `WindowControls` reads minimize from the same context for the same reason,
+ * which is why no service has an `onMinimize` prop: it would be four
+ * callbacks threaded through seven components to reach three buttons.
+ *
  * A context rather than props because these sit several components deep
  * inside windows that have no reason to know the app exists, and threading
  * callbacks through each of them to reach one button in a header would make
@@ -29,9 +33,16 @@ import type { ServiceId } from "../../services/catalog";
 interface PrimaryChromeValue {
   onShowServices: () => void;
   onSetPrimary: (id: ServiceId) => void;
+  /** Puts a window away without stopping it; see `MinimizedDock`. */
+  onMinimize: (id: ServiceId) => void;
 }
 
 const PrimaryChromeContext = createContext<PrimaryChromeValue | null>(null);
+
+/** The shell's handful of callbacks, for anything drawn inside a service. */
+export function usePrimaryChrome() {
+  return useContext(PrimaryChromeContext);
+}
 
 export function PrimaryChromeProvider({
   value,
