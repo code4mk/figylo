@@ -75,8 +75,25 @@ impl Tool for Task {
           budget: without it the ceiling would cover every turn except
           the one that can spend the most.
         */
+        /*
+          A headline of its own, because the answer is not one.
+
+          This used to return the sub-agent's answer and nothing else,
+          so the transcript took its first sentence for the row — and
+          the body, which starts at line 2, began mid-thought. The
+          answer is prose; what the row needs is its size.
+        */
+        let answer = outcome.answer.trim();
+        let lines = answer.lines().count();
         Ok(
-            ToolOutput::text(format!("{}\n", outcome.answer.trim())).with_detail(json!({
+            ToolOutput::new(
+                format!(
+                    "The sub-agent answered, {lines} line{}",
+                    if lines == 1 { "" } else { "s" }
+                ),
+                format!("{answer}\n"),
+            )
+            .with_detail(json!({
                 "costUsd": outcome.cost_usd,
                 "why": arg_str(args, "why", "task").unwrap_or_default(),
             })),
@@ -128,7 +145,10 @@ mod tests {
         let (ctx, _) = with("`src/net/api.rs:88` ignores the timeout.", 0.0132);
         let out = Task.call(&ctx, &json!({ "prompt": BRIEF })).unwrap();
 
-        assert_eq!(out.text.trim(), "`src/net/api.rs:88` ignores the timeout.");
+        // The answer is the body; the row gets its size rather than
+        // the first sentence of it.
+        assert_eq!(out.body.trim(), "`src/net/api.rs:88` ignores the timeout.");
+        assert_eq!(out.headline, "The sub-agent answered, 1 line");
         // The hook the session reads for Exa, which is what puts a
         // sub-agent inside the parent's budget.
         assert_eq!(out.detail.unwrap()["costUsd"], 0.0132);

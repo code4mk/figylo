@@ -906,60 +906,47 @@ test("the row writes a tool's name rather than de-snake-casing it", () => {
   assert.deepEqual(names, ["Fetch", "To-dos", "Wait"]);
 });
 
-test("a result whose first line is content keeps that line when the row is opened", () => {
+/* ─── The headline the tool declared ──────────────────────────────────────── */
+
+test("the row shows the headline the tool wrote, and the body is what is under it", () => {
   /*
     The bug this is here for: ask `git_log` for ten commits, open the
-    row, count nine. The row's summary was the result's first line and
-    the body started at line 2 — right for the tools that write a
-    headline, and a deletion for the five that do not.
+    row, count nine. The window took line 1 for the row and started
+    the body at line 2, which is right only while every tool opens
+    with a summary.
+
+    It does not guess any more. The tool says where its headline ends
+    and the body is the remainder, so a result whose first line is
+    content keeps it.
   */
   const commits = Array.from({ length: 10 }, (_, i) => `a1b2c3${i} 2026-11-2${i} · Mostafa · c${i}`);
-  const state = play(
+  const headline = "10 commits, newest 2026-11-20";
+  const block = play(
     { kind: "toolStarted", id: "c1", name: "git_log" },
     {
       kind: "toolFinished",
       id: "c1",
       name: "git_log",
-      text: commits.join("\n"),
+      headline,
+      text: `${headline}\n${commits.join("\n")}`,
       detail: { commits: 10 },
       tokens: 80,
     }
-  );
-  const block = state.blocks[0];
+  ).blocks[0];
   if (block.kind !== "tool") throw new Error("expected a tool row");
+  assert.equal(block.tool.meta, headline);
   assert.equal(block.tool.output?.length, 10, "all ten commits are there to open");
-  assert.equal(block.tool.output?.[0], commits[0], "the newest one did not become the summary");
-  // And the row says how much there is rather than quoting a line it hid.
-  assert.equal(block.tool.meta, "10 commits");
+  assert.equal(block.tool.output?.[0], commits[0], "the newest one is not missing");
 });
 
-test("the four other headless tools keep their first line too", () => {
-  const cases: [name: string, text: string, meta: string][] = [
-    ["definition", "src/y.ts:12:9", "1 definition"],
-    ["git_diff", "diff --git a/x.ts b/x.ts\n@@ -1 +1 @@\n-a\n+b", "4 lines of diff"],
-    ["task", "The handler is in src/net/api.rs:88.\nIt ignores the timeout.", "2 lines answered"],
-    ["fetch_url", "Tokio docs\nhttps://docs.rs/tokio\nSpawn blocking work.", "3 lines"],
-  ];
-  for (const [name, text, meta] of cases) {
-    const block = play(
-      { kind: "toolStarted", id: "c1", name },
-      { kind: "toolFinished", id: "c1", name, text, detail: null, tokens: 10 }
-    ).blocks[0];
-    if (block.kind !== "tool") throw new Error("expected a tool row");
-    assert.equal(block.tool.output?.[0], text.split("\n")[0], `${name} lost its first line`);
-    assert.equal(block.tool.meta, meta, `${name}'s row says the wrong thing`);
-  }
-});
-
-test("a tool that does write a headline still does not repeat it in the body", () => {
-  // The other half of the same fix: nothing above should have changed
-  // for the twenty-one tools that were always right.
+test("a headline is never repeated inside the body", () => {
   const block = play(
     { kind: "toolStarted", id: "c1", name: "grep" },
     {
       kind: "toolFinished",
       id: "c1",
       name: "grep",
+      headline: "12 matches for `x` in 2 files",
       text: "12 matches for `x` in 2 files\nsrc/a.ts\n  4: const x = 1",
       detail: { pattern: "x" },
       tokens: 20,
@@ -970,9 +957,54 @@ test("a tool that does write a headline still does not repeat it in the body", (
   assert.deepEqual(block.tool.output, ["src/a.ts", "  4: const x = 1"]);
 });
 
-test("a resumed git_log keeps its ten commits as well", () => {
-  // The restore path reads the stored conversation rather than events,
-  // and it had its own copy of the same mistake.
+test("a result with no body does not draw an empty one", () => {
+  const block = play(
+    { kind: "toolStarted", id: "c1", name: "write" },
+    {
+      kind: "toolFinished",
+      id: "c1",
+      name: "write",
+      headline: "Created src/x.ts, 24 lines",
+      text: "Created src/x.ts, 24 lines",
+      detail: null,
+      tokens: 8,
+    }
+  ).blocks[0];
+  if (block.kind !== "tool") throw new Error("expected a tool row");
+  assert.equal(block.tool.meta, "Created src/x.ts, 24 lines");
+  assert.equal(block.tool.output, undefined, "there is nothing to open");
+});
+
+test("a result from a backend that does not send a headline still renders", () => {
+  /*
+    The field is new. A window talking to an older backend — or
+    replaying an event captured before it existed — gets no headline,
+    and the old guess is the right fallback: it is what every row did
+    until now, and it is better than a row with no summary at all.
+  */
+  const block = play(
+    { kind: "toolStarted", id: "c1", name: "read" },
+    {
+      kind: "toolFinished",
+      id: "c1",
+      name: "read",
+      text: "src/main.rs (3 lines)\nfn main() {}\n// and so on",
+      detail: null,
+      tokens: 12,
+    }
+  ).blocks[0];
+  if (block.kind !== "tool") throw new Error("expected a tool row");
+  assert.equal(block.tool.meta, "src/main.rs (3 lines)");
+  assert.deepEqual(block.tool.output, ["fn main() {}", "// and so on"]);
+});
+
+test("a resumed conversation falls back to the first line, and keeps the rest", () => {
+  /*
+    `headline` is not stored: what survives a restart is the
+    conversation, which is the whole result as one string. So the
+    restore path still guesses — and the guess must at least not
+    double the line it took.
+  */
   const commits = Array.from({ length: 10 }, (_, i) => `a1b2c3${i} · c${i}`);
   const state = resumeSession(
     [
@@ -983,13 +1015,19 @@ test("a resumed git_log keeps its ten commits as well", () => {
         calls: [{ id: "g", name: "git_log", arguments: { limit: 10 } }],
         answers: null,
       },
-      { role: "tool", content: commits.join("\n"), calls: [], answers: "g" },
+      {
+        role: "tool",
+        content: `10 commits, newest 2026-11-20\n${commits.join("\n")}`,
+        calls: [],
+        answers: "g",
+      },
     ],
     0
   );
   const block = state.blocks[1];
   if (block.kind !== "tool") throw new Error("expected a tool row");
   assert.equal(block.tool.name, "Git log");
+  assert.equal(block.tool.meta, "10 commits, newest 2026-11-20");
   assert.equal(block.tool.output?.length, 10);
   assert.equal(block.tool.output?.[0], commits[0]);
 });

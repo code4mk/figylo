@@ -54,6 +54,21 @@ export type TurnEvent =
       kind: "toolFinished";
       id: string;
       name: string;
+      /**
+       * The result's first line, which is the row's summary.
+       *
+       * Sent rather than worked out here. The window used to take line
+       * 1 of `text` for the row and start the body at line 2, which is
+       * right only while every tool opens with a summary — five did
+       * not, and their first line was content the row quoted and the
+       * body then skipped. `ToolOutput` in `agent/tools/mod.rs` has
+       * the argument.
+       *
+       * Optional, because a conversation stored before this existed
+       * has only `text`. See `resumeSession`.
+       */
+      headline?: string;
+      /** The whole result, headline included: what the model was handed. */
       text: string;
       detail: unknown | null;
       /** What this result costs on every remaining turn of the session. */
@@ -360,6 +375,8 @@ export function agentClear(surface: Surface): Promise<void> {
 }
 
 export interface ToolResult {
+  /** The result's first line, so a caller does not have to find it. */
+  headline: string;
   text: string;
   detail: unknown | null;
   approxTokens: number;

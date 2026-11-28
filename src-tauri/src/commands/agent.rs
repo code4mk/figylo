@@ -366,6 +366,10 @@ pub fn agent_tools() -> Vec<ToolInfo> {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolResult {
+    /// The result's first line, for whatever draws a row from this.
+    /// Same reason as on `TurnEvent::ToolFinished`: the caller should
+    /// not have to guess which line is the summary.
+    pub headline: String,
     pub text: String,
     pub detail: Option<Value>,
     pub approx_tokens: usize,
@@ -383,9 +387,11 @@ pub fn agent_call_tool(
         .root(&key(window.label(), surface))
         .ok_or_else(|| "No folder is open in FigyCode".to_string())?;
     let out = tools::call(&ToolContext::new(root), &name, &args)?;
+    let text = out.text();
     Ok(ToolResult {
-        approx_tokens: tools::output::approx_tokens(&out.text),
-        text: out.text,
+        approx_tokens: tools::output::approx_tokens(&text),
+        headline: out.headline,
+        text,
         detail: out.detail,
     })
 }

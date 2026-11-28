@@ -86,7 +86,7 @@ impl Tool for Bash {
             let id = shell
                 .start(&command, ctx.root(), &ctx.surface)
                 .map_err(|e| format!("bash: {e}"))?;
-            return Ok(ToolOutput::text(format!(
+            return Ok(ToolOutput::line(format!(
                 "Started `{command}` in the background as {id}. Poll it with \
                  bash_output(id: \"{id}\"), stop it with bash_kill."
             ))
@@ -146,21 +146,21 @@ impl Tool for Bash {
         } else {
             format!("exit {} in {}ms", done.status, done.ms)
         };
-        let mut text = format!("{outcome}\n$ {command}\n");
+        let mut body = format!("$ {command}\n");
         for line in &kept {
-            text.push_str(&clip_line(line, MAX_LINE));
-            text.push('\n');
+            body.push_str(&clip_line(line, MAX_LINE));
+            body.push('\n');
         }
         if dropped > 0 {
-            text.push_str(&truncation_note(
+            body.push_str(&truncation_note(
                 dropped,
                 "line",
                 "re-run with `| grep …` or `| tail -50` for the part you want",
             ));
-            text.push('\n');
+            body.push('\n');
         }
 
-        Ok(ToolOutput::text(text).with_detail(json!({
+        Ok(ToolOutput::new(outcome, body).with_detail(json!({
             "cmd": command,
             "why": why,
             "status": done.status,
@@ -238,20 +238,21 @@ impl Tool for BashOutput {
             (false, _) => "still running".into(),
         };
 
-        let mut text = format!("{id} — {status}, {} lines so far\n", state.total);
+        let headline = format!("{id} — {status}, {} lines so far", state.total);
+        let mut body = String::new();
         for line in &kept {
-            text.push_str(&clip_line(line, MAX_LINE));
-            text.push('\n');
+            body.push_str(&clip_line(line, MAX_LINE));
+            body.push('\n');
         }
         if dropped > 0 {
-            text.push_str(&truncation_note(dropped, "line", "ask again with a later `from`"));
-            text.push('\n');
+            body.push_str(&truncation_note(dropped, "line", "ask again with a later `from`"));
+            body.push('\n');
         }
         if kept.is_empty() {
-            text.push_str("(nothing new)\n");
+            body.push_str("(nothing new)\n");
         }
 
-        Ok(ToolOutput::text(text).with_detail(json!({
+        Ok(ToolOutput::new(headline, body).with_detail(json!({
             "id": id,
             "total": state.total,
             "finished": state.finished,
@@ -377,20 +378,21 @@ impl Tool for BashWait {
             ),
         };
 
-        let mut text = format!("{headline}, {} lines total\n", state.total);
+        let headline = format!("{headline}, {} lines total", state.total);
+        let mut body = String::new();
         for line in &kept {
-            text.push_str(&clip_line(line, MAX_LINE));
-            text.push('\n');
+            body.push_str(&clip_line(line, MAX_LINE));
+            body.push('\n');
         }
         if dropped > 0 {
-            text.push_str(&truncation_note(dropped, "line", "ask again with a later `from`"));
-            text.push('\n');
+            body.push_str(&truncation_note(dropped, "line", "ask again with a later `from`"));
+            body.push('\n');
         }
         if kept.is_empty() {
-            text.push_str("(no output)\n");
+            body.push_str("(no output)\n");
         }
 
-        Ok(ToolOutput::text(text).with_detail(json!({
+        Ok(ToolOutput::new(headline, body).with_detail(json!({
             "id": id,
             "total": state.total,
             "finished": state.finished,
@@ -429,7 +431,7 @@ impl Tool for BashKill {
         ctx.shell()?
             .kill(&id)
             .map_err(|e| format!("bash_kill: {e}"))?;
-        Ok(ToolOutput::text(format!("Stopped {id}.")).with_detail(json!({ "id": id })))
+        Ok(ToolOutput::line(format!("Stopped {id}.")).with_detail(json!({ "id": id })))
     }
 }
 
@@ -552,7 +554,7 @@ mod tests {
             .unwrap();
 
         assert!(*shell.polls.lock().unwrap() >= 4, "it returned before the job finished");
-        assert!(out.text.contains("finished, exit 0"), "{}", out.text);
+        assert!(out.text().contains("finished, exit 0"), "{}", out.text());
         let detail = out.detail.unwrap();
         assert_eq!(detail["finished"], true);
         assert_eq!(detail["status"], 0);
@@ -568,7 +570,7 @@ mod tests {
                 &json!({ "id": "bg_1", "seconds": 30 }),
             )
             .unwrap();
-        assert!(out.text.contains("FAILED, exit 1"), "{}", out.text);
+        assert!(out.text().contains("FAILED, exit 1"), "{}", out.text());
         assert_eq!(out.detail.unwrap()["status"], 1);
     }
 
@@ -587,8 +589,8 @@ mod tests {
                 &json!({ "id": "bg_1", "seconds": 1 }),
             )
             .unwrap();
-        assert!(out.text.contains("still running after 1s"), "{}", out.text);
-        assert!(out.text.contains("Wait again"), "it says what to do next");
+        assert!(out.text().contains("still running after 1s"), "{}", out.text());
+        assert!(out.text().contains("Wait again"), "it says what to do next");
         assert_eq!(out.detail.unwrap()["finished"], false);
     }
 
@@ -652,9 +654,9 @@ mod tests {
             ms: 12,
         });
         let out = Bash.call(&ctx_with(shell), &json!({ "cmd": "npm test" })).unwrap();
-        assert!(out.text.contains("$ npm test"));
-        assert!(out.text.contains("exit 0"));
-        assert!(out.text.contains("ok"));
+        assert!(out.text().contains("$ npm test"));
+        assert!(out.text().contains("exit 0"));
+        assert!(out.text().contains("ok"));
     }
 
     #[test]
@@ -669,8 +671,8 @@ mod tests {
             ms: 900,
         });
         let out = Bash.call(&ctx_with(shell), &json!({ "cmd": "cargo build" })).unwrap();
-        assert!(out.text.contains("exit 101"));
-        assert!(out.text.contains("E0277"));
+        assert!(out.text().contains("exit 101"));
+        assert!(out.text().contains("E0277"));
     }
 
     #[test]
@@ -684,11 +686,11 @@ mod tests {
         });
         let out = Bash.call(&ctx_with(shell), &json!({ "cmd": "cargo test" })).unwrap();
 
-        assert!(out.text.contains("line 1"), "the head is where what ran is said");
-        assert!(out.text.contains("line 5000"), "the tail is where the error is");
-        assert!(!out.text.contains("line 2500"));
-        assert!(out.text.contains("4880 more lines"));
-        assert!(out.text.contains("tail -50"));
+        assert!(out.text().contains("line 1"), "the head is where what ran is said");
+        assert!(out.text().contains("line 5000"), "the tail is where the error is");
+        assert!(!out.text().contains("line 2500"));
+        assert!(out.text().contains("4880 more lines"));
+        assert!(out.text().contains("tail -50"));
     }
 
     #[test]
@@ -703,7 +705,7 @@ mod tests {
         let out = Bash
             .call(&ctx_with(shell), &json!({ "cmd": "npm run dev", "timeout": 120 }))
             .unwrap();
-        assert!(out.text.contains("killed after 120s"));
+        assert!(out.text().contains("killed after 120s"));
     }
 
     #[test]
@@ -716,8 +718,8 @@ mod tests {
             )
             .unwrap();
         assert_eq!(shell.started.lock().unwrap().len(), 1);
-        assert!(out.text.contains("bg_1"));
-        assert!(out.text.contains("bash_output"));
+        assert!(out.text().contains("bg_1"));
+        assert!(out.text().contains("bash_output"));
     }
 
     #[test]
@@ -733,9 +735,9 @@ mod tests {
         let out = BashOutput
             .call(&ctx_with(shell), &json!({ "id": "bg_1" }))
             .unwrap();
-        assert!(out.text.contains("still running"));
-        assert!(out.text.contains("12 lines so far"));
-        assert!(out.text.contains("ready in 412 ms"));
+        assert!(out.text().contains("still running"));
+        assert!(out.text().contains("12 lines so far"));
+        assert!(out.text().contains("ready in 412 ms"));
     }
 
     #[test]
@@ -751,8 +753,8 @@ mod tests {
         let out = BashOutput
             .call(&ctx_with(shell), &json!({ "id": "bg_1", "from": 12 }))
             .unwrap();
-        assert!(out.text.contains("finished, exit 0"));
-        assert!(out.text.contains("(nothing new)"));
+        assert!(out.text().contains("finished, exit 0"));
+        assert!(out.text().contains("(nothing new)"));
     }
 
     #[test]

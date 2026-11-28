@@ -174,7 +174,7 @@ impl Tool for Edit {
         let where_ = first_line_of(&file.content, &old);
         let replaced = if all { count } else { 1 };
 
-        Ok(ToolOutput::text(format!(
+        Ok(ToolOutput::line(format!(
             "Edited {shown}: {replaced} replacement{} at line {where_}, +{added} -{removed}{}",
             if replaced == 1 { "" } else { "s" },
             // Said, not silent. The file now differs from what was
@@ -342,8 +342,8 @@ mod tests {
             )
             .unwrap();
         assert_eq!(fs::read_to_string(&file).unwrap(), "let a = 1;\nlet b = 3;\n");
-        assert!(out.text.contains("1 replacement"));
-        assert!(out.text.contains("line 2"));
+        assert!(out.text().contains("1 replacement"));
+        assert!(out.text().contains("line 2"));
     }
 
     #[test]
@@ -367,7 +367,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(fs::read_to_string(&file).unwrap(), "y();\ny();\n");
-        assert!(out.text.contains("2 replacements"));
+        assert!(out.text().contains("2 replacements"));
     }
 
     #[test]
@@ -407,7 +407,7 @@ mod tests {
             "fn main() {\n    let a = 2;\n}\n"
         );
         // And the model is told, so the next edit is not the same guess.
-        assert!(out.text.contains("indentation you gave did not match"), "{}", out.text);
+        assert!(out.text().contains("indentation you gave did not match"), "{}", out.text());
     }
 
     #[test]

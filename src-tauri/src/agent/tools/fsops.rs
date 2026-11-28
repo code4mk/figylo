@@ -67,7 +67,7 @@ impl Tool for Move {
         operations::rename(&from, &to).map_err(|e| format!("move: {e}"))?;
 
         Ok(
-            ToolOutput::text(format!("Moved {from_shown} → {to_shown}")).with_detail(json!({
+            ToolOutput::line(format!("Moved {from_shown} → {to_shown}")).with_detail(json!({
                 "from": from_shown,
                 "to": to_shown,
             })),
@@ -116,7 +116,7 @@ impl Tool for Delete {
         // `true`: the trash, always. See the module docs.
         operations::delete(&path, true).map_err(|e| format!("delete: {e}"))?;
 
-        Ok(ToolOutput::text(format!(
+        Ok(ToolOutput::line(format!(
             "Moved {shown} to the trash{}",
             if was_dir { " (a folder)" } else { "" }
         ))
@@ -149,7 +149,7 @@ mod tests {
             fs::read_to_string(ctx.root().join("src/deep/a.rs")).unwrap(),
             "a\n"
         );
-        assert!(out.text.contains("src/a.rs → src/deep/a.rs"));
+        assert!(out.text().contains("src/a.rs → src/deep/a.rs"));
     }
 
     #[test]

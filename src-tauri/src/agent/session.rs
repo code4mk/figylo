@@ -255,6 +255,16 @@ pub enum TurnEvent {
     ToolFinished {
         id: String,
         name: String,
+        /// The result's first line, which is also the row's summary.
+        ///
+        /// Carried rather than sliced off `text` at the other end. The
+        /// window did that for a year and it works only while every
+        /// tool opens with a summary — five of them did not, and their
+        /// first line was content the row quoted and the body then
+        /// skipped. `ToolOutput` has the argument in full.
+        headline: String,
+        /// The whole result, headline included: what the model is
+        /// handed and pays for on every remaining turn.
         text: String,
         detail: Option<Value>,
         /// What this result will cost on every remaining turn of the
@@ -1291,12 +1301,23 @@ impl Session {
 
         match outcome {
             Ok(out) => {
+                let text = out.text();
                 let _ = events.send(TurnEvent::ToolFinished {
                     id: call.id.clone(),
                     name: call.name.clone(),
-                    text: out.text.clone(),
+                    /*
+                      Which line of `text` is the summary, said rather
+                      than left to be worked out.
+
+                      The window used to take the first line for the row
+                      and start the body at the second, which is right
+                      for a tool that opens with a summary and silently
+                      deletes a line from the five that do not.
+                    */
+                    headline: out.headline.clone(),
+                    text: text.clone(),
                     detail: out.detail.clone(),
-                    tokens: approx_tokens(&out.text),
+                    tokens: approx_tokens(&text),
                 });
                 /* What the tool itself charged, if it charges. */
                 let charged = out
@@ -1305,7 +1326,7 @@ impl Session {
                     .and_then(|d| d.get("costUsd"))
                     .and_then(Value::as_f64)
                     .unwrap_or(0.0);
-                (out.text, charged)
+                (text, charged)
             }
             Err(error) => {
                 let _ = events.send(TurnEvent::ToolFailed {

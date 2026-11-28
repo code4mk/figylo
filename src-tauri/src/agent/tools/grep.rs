@@ -116,7 +116,7 @@ impl Tool for Grep {
         .map_err(|e| format!("grep: {e}"))?;
 
         if seen == 0 {
-            return Ok(ToolOutput::text(match &glob {
+            return Ok(ToolOutput::line(match &glob {
                 Some(g) => format!("No matches for `{pattern}` in {g}."),
                 None => format!("No matches for `{pattern}`."),
             }));
@@ -137,13 +137,15 @@ impl Tool for Grep {
                 .push((*line, text.clone()));
         }
 
-        let mut out = format!(
-            "{} {} for `{pattern}` in {} {}\n",
+        let headline = format!(
+            "{} {} for `{pattern}` in {} {}",
             seen,
             if seen == 1 { "match" } else { "matches" },
             by_file.len(),
             if by_file.len() == 1 { "file" } else { "files" }
         );
+
+        let mut out = String::new();
         for (path, lines) in &by_file {
             out.push_str(&format!("{path}\n"));
             for (line, text) in lines {
@@ -160,7 +162,7 @@ impl Tool for Grep {
             out.push('\n');
         }
 
-        Ok(ToolOutput::text(out).with_detail(json!({
+        Ok(ToolOutput::new(headline, out).with_detail(json!({
             "pattern": pattern,
             "matches": seen,
             "shown": hits.len(),

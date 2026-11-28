@@ -174,22 +174,23 @@ impl Tool for Read {
             format!("{shown} (lines {}–{end} of {total})", start + 1)
         };
 
-        let mut text = format!("{header}\n{body}");
+        let mut body = body;
         if end < total {
-            text.push_str(&truncation_note(
+            body.push_str(&truncation_note(
                 total - end,
                 "line",
                 &format!("read again with offset {}", end + 1),
             ));
-            text.push('\n');
+            body.push('\n');
         }
 
-        Ok(ToolOutput::text(text).with_detail(json!({
+        let tokens = approx_tokens(&body);
+        Ok(ToolOutput::new(header, body).with_detail(json!({
             "path": shown,
             "from": start + 1,
             "to": end,
             "total": total,
-            "tokens": approx_tokens(&body),
+            "tokens": tokens,
         })))
     }
 }
@@ -260,22 +261,22 @@ mod tests {
     fn a_small_file_comes_back_whole_and_numbered() {
         let ctx = scratch("small", "alpha\nbeta\n");
         let out = Read.call(&ctx, &json!({ "path": "src/main.rs" })).unwrap();
-        assert!(out.text.contains("src/main.rs (2 lines)"));
+        assert!(out.text().contains("src/main.rs (2 lines)"));
         // The bar is the point: two spaces could not be told apart
         // from a line that is itself indented, and a model copying
         // one out had to guess where the gutter stopped.
-        assert!(out.text.contains("1 │ alpha"), "{}", out.text);
-        assert!(out.text.contains("2 │ beta"));
-        assert!(!out.text.contains("truncated"));
+        assert!(out.text().contains("1 │ alpha"), "{}", out.text());
+        assert!(out.text().contains("2 │ beta"));
+        assert!(!out.text().contains("truncated"));
     }
 
     #[test]
     fn a_long_file_stops_at_the_default_and_says_where_to_resume() {
         let ctx = scratch("long", &lines(500));
         let out = Read.call(&ctx, &json!({ "path": "src/main.rs" })).unwrap();
-        assert!(out.text.contains("lines 1–200 of 500"));
-        assert!(out.text.contains("300 more lines"));
-        assert!(out.text.contains("offset 201"));
+        assert!(out.text().contains("lines 1–200 of 500"));
+        assert!(out.text().contains("300 more lines"));
+        assert!(out.text().contains("offset 201"));
     }
 
     #[test]
@@ -284,9 +285,9 @@ mod tests {
         let out = Read
             .call(&ctx, &json!({ "path": "src/main.rs", "offset": 100, "limit": 3 }))
             .unwrap();
-        assert!(out.text.contains("lines 100–102 of 500"));
-        assert!(out.text.contains("100 │ line 100"), "{}", out.text);
-        assert!(!out.text.contains("line 103\n"));
+        assert!(out.text().contains("lines 100–102 of 500"));
+        assert!(out.text().contains("100 │ line 100"), "{}", out.text());
+        assert!(!out.text().contains("line 103\n"));
     }
 
     #[test]
@@ -295,7 +296,7 @@ mod tests {
         let out = Read
             .call(&ctx, &json!({ "path": "src/main.rs", "limit": 999_999 }))
             .unwrap();
-        assert!(out.text.contains("(10 lines)"));
+        assert!(out.text().contains("(10 lines)"));
     }
 
     #[test]
@@ -327,7 +328,7 @@ mod tests {
     fn a_minified_line_is_clipped_rather_than_returned() {
         let ctx = scratch("minified", &"x".repeat(200_000));
         let out = Read.call(&ctx, &json!({ "path": "src/main.rs" })).unwrap();
-        assert!(out.text.len() < 2_000);
-        assert!(out.text.contains("more characters"));
+        assert!(out.text().len() < 2_000);
+        assert!(out.text().contains("more characters"));
     }
 }

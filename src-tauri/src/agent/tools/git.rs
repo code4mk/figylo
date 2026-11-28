@@ -104,7 +104,7 @@ impl Tool for Status {
         }
 
         if repo.files.is_empty() {
-            return Ok(ToolOutput::text(format!("{head}\nNothing changed.")));
+            return Ok(ToolOutput::new(head, "Nothing changed."));
         }
 
         /*
@@ -128,16 +128,20 @@ impl Tool for Status {
 
         let total = lines.len();
         let (kept, note) = cap_lines(lines, MAX_FILES, "ask about a sub-folder");
-        let mut text = format!("{head}\n{} changed\n{}\n", total, kept.join("\n"));
+        // The branch is the headline and the count opens the body.
+        // Phase 3 of `TOOL-PRESENTATION.md` folds them into one line;
+        // this change is only about which line the window is told to
+        // treat as the summary.
+        let mut body = format!("{} changed\n{}\n", total, kept.join("\n"));
         if let Some(note) = note {
-            text.push_str(&note);
-            text.push('\n');
+            body.push_str(&note);
+            body.push('\n');
         }
         if repo.truncated {
-            text.push_str("--- git stopped listing: too many changes ---\n");
+            body.push_str("--- git stopped listing: too many changes ---\n");
         }
 
-        Ok(ToolOutput::text(text).with_detail(json!({
+        Ok(ToolOutput::new(head, body).with_detail(json!({
             "branch": repo.branch,
             "ahead": repo.ahead,
             "behind": repo.behind,
@@ -191,7 +195,7 @@ impl Tool for Diff {
         };
 
         if relatives.is_empty() {
-            return Ok(ToolOutput::text("Nothing has changed in the working tree."));
+            return Ok(ToolOutput::line("Nothing has changed in the working tree."));
         }
 
         let mut lines: Vec<String> = Vec::new();
@@ -207,14 +211,29 @@ impl Tool for Diff {
         }
 
         let (kept, note) = cap_lines(lines, MAX_DIFF_LINES, "ask for one file with `path`");
-        let mut text = kept.join("\n");
-        text.push('\n');
+
+        /*
+          A headline, where this used to open with `diff --git a/… b/…`.
+
+          That line is content — it is the first file's header — and
+          the transcript put it on the row and then started the body
+          underneath it, so the diff everybody opened the row to read
+          was missing its own first line. What the row wants is the
+          scale: how many files, how much of a change.
+        */
+        let files = relatives.len();
+        let headline = format!(
+            "{files} file{} changed",
+            if files == 1 { "" } else { "s" }
+        );
+        let mut body = kept.join("\n");
+        body.push('\n');
         if let Some(note) = note {
-            text.push_str(&note);
-            text.push('\n');
+            body.push_str(&note);
+            body.push('\n');
         }
 
-        Ok(ToolOutput::text(text).with_detail(json!({ "files": relatives.len() })))
+        Ok(ToolOutput::new(headline, body).with_detail(json!({ "files": files })))
     }
 }
 
@@ -259,7 +278,7 @@ impl Tool for Log {
 
         let commits = operations::log(&root, limit, 0).map_err(|e| format!("git_log: {e}"))?;
         if commits.is_empty() {
-            return Ok(ToolOutput::text("No commits yet."));
+            return Ok(ToolOutput::line("No commits yet."));
         }
 
         let lines: Vec<String> = commits
@@ -278,7 +297,28 @@ impl Tool for Log {
             })
             .collect();
 
-        Ok(ToolOutput::text(lines.join("\n")).with_detail(json!({ "commits": commits.len() })))
+        /*
+          A headline, where this used to open with the newest commit.
+
+          That is the bug in its plainest form: the row quoted commit
+          one and the body started at commit two, so asking for ten
+          and opening the row got you nine.
+        */
+        let total = commits.len();
+        let newest = commits[0]
+            .date
+            .split('T')
+            .next()
+            .unwrap_or(&commits[0].date)
+            .to_string();
+        Ok(ToolOutput::new(
+            format!(
+                "{total} commit{}, newest {newest}",
+                if total == 1 { "" } else { "s" }
+            ),
+            format!("{}\n", lines.join("\n")),
+        )
+        .with_detail(json!({ "commits": total })))
     }
 }
 
@@ -328,18 +368,21 @@ impl Tool for Blame {
         };
 
         if commit.uncommitted {
-            return Ok(ToolOutput::text(format!(
+            return Ok(ToolOutput::line(format!(
                 "{relative}:{line} is uncommitted — it was changed in the working tree."
             )));
         }
 
-        Ok(ToolOutput::text(format!(
-            "{relative}:{line}\n{} · {} · {}\n{}",
-            commit.short,
-            commit.author,
-            day(commit.time),
-            commit.summary
-        ))
+        Ok(ToolOutput::new(
+            format!("{relative}:{line}"),
+            format!(
+                "{} · {} · {}\n{}",
+                commit.short,
+                commit.author,
+                day(commit.time),
+                commit.summary
+            ),
+        )
         .with_detail(json!({ "sha": commit.sha, "author": commit.author })))
     }
 }
@@ -417,10 +460,10 @@ impl Tool for Show {
         let found =
             operations::commit_detail(&root, &sha).map_err(|e| format!("git_show: {e}"))?;
 
+        let headline = format!("{} {}", found.commit.short, found.commit.subject);
         let mut text = format!(
-            "{} {}\n{} · {}\n\n{}\n",
-            found.commit.short, found.commit.subject, found.commit.author, found.commit.date,
-            found.commit.subject
+            "{} · {}\n\n{}\n",
+            found.commit.author, found.commit.date, found.commit.subject
         );
         if !found.body.trim().is_empty() {
             text.push('\n');
@@ -454,7 +497,7 @@ impl Tool for Show {
             text.push('\n');
         }
 
-        Ok(ToolOutput::text(text).with_detail(json!({
+        Ok(ToolOutput::new(headline, text).with_detail(json!({
             "sha": found.commit.short,
             "subject": found.commit.subject,
             "hasBody": !found.body.trim().is_empty(),
@@ -543,16 +586,19 @@ impl Tool for Commit {
         let result = operations::commit(&root, &message).map_err(|e| format!("git_commit: {e}"))?;
 
         let lines = message.lines().count();
-        Ok(ToolOutput::text(format!(
-            "{result}\n{} file{} committed, {} message. Nothing was pushed.",
-            relatives.len(),
-            if relatives.len() == 1 { "" } else { "s" },
-            if lines > 1 {
-                format!("{lines}-line")
-            } else {
-                "one-line".to_string()
-            }
-        ))
+        Ok(ToolOutput::new(
+            result,
+            format!(
+                "{} file{} committed, {} message. Nothing was pushed.",
+                relatives.len(),
+                if relatives.len() == 1 { "" } else { "s" },
+                if lines > 1 {
+                    format!("{lines}-line")
+                } else {
+                    "one-line".to_string()
+                }
+            ),
+        )
         .with_detail(json!({ "files": relatives, "message": message })))
     }
 }
@@ -661,8 +707,8 @@ mod tests {
     fn a_clean_repository_says_nothing_changed() {
         let Some(ctx) = repo_at("clean") else { return };
         let out = Status.call(&ctx, &json!({})).unwrap();
-        assert!(out.text.contains("Nothing changed."));
-        assert!(out.text.starts_with("On "), "the branch comes first: {}", out.text);
+        assert!(out.text().contains("Nothing changed."));
+        assert!(out.text().starts_with("On "), "the branch comes first: {}", out.text());
     }
 
     #[test]
@@ -672,8 +718,8 @@ mod tests {
 
         let out = Status.call(&ctx, &json!({})).unwrap();
         // Unstaged modification: a space, then `M`.
-        assert!(out.text.contains(" M src/main.rs"), "got: {}", out.text);
-        assert!(out.text.contains("1 changed"));
+        assert!(out.text().contains(" M src/main.rs"), "got: {}", out.text());
+        assert!(out.text().contains("1 changed"));
     }
 
     #[test]
@@ -682,25 +728,25 @@ mod tests {
         std::fs::write(ctx.root().join("src/main.rs"), "fn main() { go(); }\n").unwrap();
 
         let out = Diff.call(&ctx, &json!({})).unwrap();
-        assert!(out.text.contains("-fn main() {}"), "got: {}", out.text);
-        assert!(out.text.contains("+fn main() { go(); }"));
+        assert!(out.text().contains("-fn main() {}"), "got: {}", out.text());
+        assert!(out.text().contains("+fn main() { go(); }"));
     }
 
     #[test]
     fn a_clean_tree_has_no_diff_and_says_so() {
         let Some(ctx) = repo_at("nodiff") else { return };
         let out = Diff.call(&ctx, &json!({})).unwrap();
-        assert!(out.text.contains("Nothing has changed"));
+        assert!(out.text().contains("Nothing has changed"));
     }
 
     #[test]
     fn the_log_is_one_line_per_commit() {
         let Some(ctx) = repo_at("log") else { return };
         let out = Log.call(&ctx, &json!({})).unwrap();
-        assert!(out.text.contains("First commit"));
-        assert!(out.text.contains("Test"));
+        assert!(out.text().contains("First commit"));
+        assert!(out.text().contains("Test"));
         // The day, not the second.
-        assert!(!out.text.contains(":00:"), "a timestamp is noise: {}", out.text);
+        assert!(!out.text().contains(":00:"), "a timestamp is noise: {}", out.text());
     }
 
     #[test]
@@ -709,8 +755,8 @@ mod tests {
         let out = Blame
             .call(&ctx, &json!({ "path": "src/main.rs", "line": 1 }))
             .unwrap();
-        assert!(out.text.contains("First commit"));
-        assert!(out.text.contains("src/main.rs:1"));
+        assert!(out.text().contains("First commit"));
+        assert!(out.text().contains("src/main.rs:1"));
     }
 
     #[test]
@@ -720,7 +766,7 @@ mod tests {
         let out = Blame
             .call(&ctx, &json!({ "path": "src/main.rs", "line": 2 }))
             .unwrap();
-        assert!(out.text.contains("uncommitted"), "got: {}", out.text);
+        assert!(out.text().contains("uncommitted"), "got: {}", out.text());
     }
 
     #[test]
@@ -737,8 +783,8 @@ mod tests {
                 }),
             )
             .unwrap();
-        assert!(out.text.contains("Nothing was pushed."));
-        assert!(out.text.contains("3-line message"), "got: {}", out.text);
+        assert!(out.text().contains("Nothing was pushed."));
+        assert!(out.text().contains("3-line message"), "got: {}", out.text());
 
         // The body is in the commit, under a blank line, which is
         // the shape `git log --oneline` depends on.
@@ -758,7 +804,7 @@ mod tests {
 
         // And the tree is clean afterwards, which is the actual assertion.
         let after = Status.call(&ctx, &json!({})).unwrap();
-        assert!(after.text.contains("Nothing changed."), "got: {}", after.text);
+        assert!(after.text().contains("Nothing changed."), "got: {}", after.text());
     }
 
     /*
@@ -790,9 +836,8 @@ mod tests {
             )
             .unwrap();
 
-        let log = Log.call(&ctx, &json!({ "limit": 1 })).unwrap();
+        let log = Log.call(&ctx, &json!({ "limit": 1 })).unwrap().text();
         let sha = log
-            .text
             .lines()
             .find(|line| line.contains("Add a file"))
             .and_then(|line| line.split_whitespace().next())
@@ -800,9 +845,9 @@ mod tests {
             .to_string();
 
         let out = Show.call(&ctx, &json!({ "sha": sha })).unwrap();
-        assert!(out.text.contains("Add a file"));
-        assert!(out.text.contains("Because the test needed one."), "got: {}", out.text);
-        assert!(out.text.contains("src/new.rs"));
+        assert!(out.text().contains("Add a file"));
+        assert!(out.text().contains("Because the test needed one."), "got: {}", out.text());
+        assert!(out.text().contains("src/new.rs"));
         assert_eq!(out.detail.unwrap()["hasBody"], true);
     }
 

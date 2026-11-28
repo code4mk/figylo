@@ -131,7 +131,7 @@ impl Tool for Write {
             .join("\n");
 
         Ok(
-            ToolOutput::text(format!("{verb} {shown}, {lines} lines")).with_detail(json!({
+            ToolOutput::line(format!("{verb} {shown}, {lines} lines")).with_detail(json!({
                 "path": shown,
                 "lines": lines,
                 "bytes": content.len(),
@@ -169,7 +169,7 @@ mod tests {
             fs::read_to_string(ctx.root().join("src/deep/new.rs")).unwrap(),
             "fn main() {}\n"
         );
-        assert!(out.text.contains("Created src/deep/new.rs"));
+        assert!(out.text().contains("Created src/deep/new.rs"));
     }
 
     #[test]
@@ -201,7 +201,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(fs::read_to_string(ctx.root().join("gen.ts")).unwrap(), "new\n");
-        assert!(out.text.contains("Replaced"));
+        assert!(out.text().contains("Replaced"));
     }
 
     #[test]

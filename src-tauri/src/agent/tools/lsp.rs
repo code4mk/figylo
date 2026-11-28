@@ -139,11 +139,27 @@ impl Tool for Definition {
             .collect();
 
         if found.is_empty() {
-            return Ok(ToolOutput::text(format!(
+            return Ok(ToolOutput::line(format!(
                 "No definition found for that position in {shown}."
             )));
         }
-        Ok(ToolOutput::text(found.join("\n")).with_detail(json!({ "locations": found })))
+
+        /*
+          A headline, where this used to return locations and nothing
+          else — so the transcript put the first location on the row
+          and then opened to the ones after it. With one definition,
+          which is the usual answer, the row said where it was and the
+          body was empty.
+        */
+        let total = found.len();
+        Ok(ToolOutput::new(
+            format!(
+                "{total} definition{} for that position in {shown}",
+                if total == 1 { "" } else { "s" }
+            ),
+            format!("{}\n", found.join("\n")),
+        )
+        .with_detail(json!({ "locations": found })))
     }
 }
 
@@ -183,17 +199,18 @@ impl Tool for References {
             .collect();
 
         if found.is_empty() {
-            return Ok(ToolOutput::text(format!("No references found from {shown}.")));
+            return Ok(ToolOutput::line(format!("No references found from {shown}.")));
         }
 
         let total = found.len();
         let (kept, note) = cap_lines(found, MAX_REFERENCES, "ask about a narrower symbol");
-        let mut text = format!("{total} reference{}\n{}\n", if total == 1 { "" } else { "s" }, kept.join("\n"));
+        let headline = format!("{total} reference{}", if total == 1 { "" } else { "s" });
+        let mut body = format!("{}\n", kept.join("\n"));
         if let Some(note) = note {
-            text.push_str(&note);
-            text.push('\n');
+            body.push_str(&note);
+            body.push('\n');
         }
-        Ok(ToolOutput::text(text).with_detail(json!({ "count": total })))
+        Ok(ToolOutput::new(headline, body).with_detail(json!({ "count": total })))
     }
 }
 
@@ -226,7 +243,7 @@ impl Tool for Diagnostics {
 
         let items = answer.as_array().cloned().unwrap_or_default();
         if items.is_empty() {
-            return Ok(ToolOutput::text(format!("{shown}: no errors or warnings.")));
+            return Ok(ToolOutput::line(format!("{shown}: no errors or warnings.")));
         }
 
         let lines: Vec<String> = items
@@ -257,12 +274,15 @@ impl Tool for Diagnostics {
 
         let total = lines.len();
         let (kept, note) = cap_lines(lines, MAX_DIAGNOSTICS, "fix these first and ask again");
-        let mut text = format!("{shown} — {total} problem{}\n{}\n", if total == 1 { "" } else { "s" }, kept.join("\n"));
+        let headline =
+            format!("{shown} — {total} problem{}", if total == 1 { "" } else { "s" });
+        let mut body = format!("{}\n", kept.join("\n"));
         if let Some(note) = note {
-            text.push_str(&note);
-            text.push('\n');
+            body.push_str(&note);
+            body.push('\n');
         }
-        Ok(ToolOutput::text(text).with_detail(json!({ "path": shown, "count": total })))
+        Ok(ToolOutput::new(headline, body)
+            .with_detail(json!({ "path": shown, "count": total })))
     }
 }
 
@@ -328,7 +348,12 @@ mod tests {
             .call(&ctx, &json!({ "path": "src/main.rs", "line": 2, "column": 5 }))
             .unwrap();
         // 0-based on the wire, 1-based everywhere the model reads.
-        assert_eq!(out.text, "src/lib.rs:42:8");
+        //
+        // The location is the *body* now. It used to be the whole
+        // result, which meant the transcript took it for the row's
+        // summary and then had nothing left to open.
+        assert_eq!(out.body.trim(), "src/lib.rs:42:8");
+        assert_eq!(out.headline, "1 definition for that position in src/main.rs");
     }
 
     #[test]
@@ -349,7 +374,7 @@ mod tests {
         let out = Definition
             .call(&ctx, &json!({ "path": "src/main.rs", "line": 1 }))
             .unwrap();
-        assert!(out.text.contains("No definition found"));
+        assert!(out.text().contains("No definition found"));
     }
 
     #[test]
@@ -366,9 +391,9 @@ mod tests {
         let out = References
             .call(&ctx, &json!({ "path": "src/main.rs", "line": 2 }))
             .unwrap();
-        assert!(out.text.starts_with("2 references"));
-        assert!(out.text.contains(":2:8"));
-        assert!(out.text.contains(":10:8"));
+        assert!(out.text().starts_with("2 references"));
+        assert!(out.text().contains(":2:8"));
+        assert!(out.text().contains(":10:8"));
     }
 
     #[test]
@@ -380,8 +405,8 @@ mod tests {
         let out = References
             .call(&ctx, &json!({ "path": "src/main.rs", "line": 2 }))
             .unwrap();
-        assert!(out.text.starts_with("200 references"));
-        assert!(out.text.contains("140 more lines"));
+        assert!(out.text().starts_with("200 references"));
+        assert!(out.text().contains("140 more lines"));
     }
 
     #[test]
@@ -393,9 +418,9 @@ mod tests {
               "severity": 2, "message": "unused import" }
         ]));
         let out = Diagnostics.call(&ctx, &json!({ "path": "src/main.rs" })).unwrap();
-        assert!(out.text.contains("2 problems"));
-        assert!(out.text.contains("2: error: cannot find function `go`"));
-        assert!(out.text.contains("1: warning: unused import"));
+        assert!(out.text().contains("2 problems"));
+        assert!(out.text().contains("2: error: cannot find function `go`"));
+        assert!(out.text().contains("1: warning: unused import"));
     }
 
     #[test]
@@ -403,7 +428,7 @@ mod tests {
         // The cheapest possible answer to "did my edit break anything".
         let (ctx, _) = ctx_with("clean", json!([]));
         let out = Diagnostics.call(&ctx, &json!({ "path": "src/main.rs" })).unwrap();
-        assert_eq!(out.text, "src/main.rs: no errors or warnings.");
+        assert_eq!(out.text(), "src/main.rs: no errors or warnings.");
     }
 
     #[test]

@@ -90,9 +90,10 @@ impl Tool for AskUser {
           twenty turns later — to the model re-reading its own history
           as much as to anybody looking at a transcript.
         */
-        Ok(ToolOutput::text(format!(
-            "Asked: {question}\nThey answered: {answer}\n"
-        ))
+        Ok(ToolOutput::new(
+            format!("Asked: {question}"),
+            format!("They answered: {answer}\n"),
+        )
         .with_detail(json!({ "question": question, "answer": answer })))
     }
 }
@@ -189,10 +190,10 @@ mod tests {
             )
             .unwrap();
 
-        assert!(out.text.contains("They answered: Rename it"));
+        assert!(out.text().contains("They answered: Rename it"));
         // Readable twenty turns later, to the model as much as to anybody
         // reading the transcript.
-        assert!(out.text.contains("Rename both?"));
+        assert!(out.text().contains("Rename both?"));
 
         let asked = picks.seen.lock().unwrap().clone().unwrap();
         assert_eq!(asked.options.len(), 2);

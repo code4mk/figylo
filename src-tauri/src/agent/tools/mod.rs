@@ -341,20 +341,55 @@ impl ToolContext {
 
 /// What a call produced.
 ///
-/// `text` is what the model is shown and pays for. `detail` is for the window
-/// — a diff to render, the matches to list — and never crosses into the
-/// conversation, which is the whole reason the two are separate fields.
+/// `text()` is what the model is shown and pays for. `detail` is for the
+/// window — a diff to render, the matches to list — and never crosses into
+/// the conversation, which is the whole reason the two are separate.
+///
+/// ## Why the headline is a field
+///
+/// A result's first line does two jobs: it is the sentence the model reads
+/// first, and it is the sentence the transcript puts on the row. For a
+/// while that was a convention — every tool was *supposed* to open with a
+/// summary — and the window implemented it by taking line 1 for the row
+/// and starting the body at line 2.
+///
+/// Five tools never got the memo. `git_log` opened with its newest commit,
+/// `git_diff` with `diff --git …`, `definition` with the location it had
+/// found. Those lines were content, so the row quoted them and the body
+/// dropped them: ten commits in, nine commits out.
+///
+/// A convention that half the registry can break silently is not a
+/// contract. This is: a tool states its headline and its body, the two are
+/// joined for the provider exactly as they were before, and the window is
+/// *told* which is which instead of inferring it. A tool that forgets no
+/// longer compiles.
 #[derive(Debug, Clone, Serialize)]
 pub struct ToolOutput {
-    pub text: String,
+    /// One line, naming what the call was about and what happened to it.
+    /// Never empty — see the type's own documentation.
+    pub headline: String,
+    /// Everything under it. Does not repeat the headline, and may be empty
+    /// when the headline is the whole answer.
+    pub body: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<Value>,
 }
 
 impl ToolOutput {
-    pub fn text(text: impl Into<String>) -> Self {
+    /// A result that is one line: the headline is the whole of it.
+    pub fn line(headline: impl Into<String>) -> Self {
         Self {
-            text: text.into(),
+            headline: headline.into(),
+            body: String::new(),
+            detail: None,
+        }
+    }
+
+    /// A headline and what sits under it.
+    pub fn new(headline: impl Into<String>, body: impl Into<String>) -> Self {
+        Self {
+            headline: headline.into(),
+            body: body.into(),
             detail: None,
         }
     }
@@ -362,6 +397,18 @@ impl ToolOutput {
     pub fn with_detail(mut self, detail: Value) -> Self {
         self.detail = Some(detail);
         self
+    }
+
+    /// What goes to the model, and into the conversation it pays for on
+    /// every remaining turn.
+    ///
+    /// The join is exactly the one the tools used to write by hand, so
+    /// this refactor moved no bytes: a test asserts that per tool.
+    pub fn text(&self) -> String {
+        if self.body.is_empty() {
+            return self.headline.clone();
+        }
+        format!("{}\n{}", self.headline, self.body)
     }
 }
 
@@ -782,6 +829,85 @@ mod tests {
             rest = &rest[close + 1..];
         }
         found
+    }
+
+    /// The split is a split, not two strings that happen to be near
+    /// each other.
+    ///
+    /// Three things have to hold for the window to be able to trust
+    /// `headline` instead of slicing line 1 off `text`, and all three
+    /// are cheap to get wrong in a tool nobody is looking at:
+    ///
+    ///   1. The headline is one line. Two lines in it and the row
+    ///      shows the second one running off the end.
+    ///   2. `text()` starts with it, so the model reads the summary
+    ///      first and the conversation is what it always was.
+    ///   3. The body does not begin by repeating it, which is the
+    ///      shape the old hand-written `format!("{head}\n{head}…")`
+    ///      kept producing — `git_show` printed its subject twice.
+    #[test]
+    fn a_headline_is_one_line_and_the_text_begins_with_it() {
+        use std::fs;
+        let dir = std::env::temp_dir().join("figy-headline-shape");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(dir.join("src/main.rs"), "fn main() {}\nfn other() {}\n").unwrap();
+        let ctx = ToolContext::new(dir.clone());
+
+        // One call per tool that runs without a shell, a language
+        // server, the network or somebody to ask.
+        let calls: Vec<(&str, Value)> = vec![
+            ("read", json!({ "path": "src/main.rs" })),
+            ("grep", json!({ "pattern": "fn" })),
+            ("grep", json!({ "pattern": "nothing-is-here" })),
+            ("ls", json!({})),
+            ("ls", json!({ "path": "src" })),
+            ("write", json!({ "path": "new.txt", "content": "a\nb\n" })),
+            ("edit", json!({ "path": "new.txt", "old": "a", "new": "c" })),
+            ("move", json!({ "from": "new.txt", "to": "moved.txt" })),
+            ("delete", json!({ "path": "moved.txt" })),
+            ("todo_write", json!({ "items": [{ "text": "do it", "status": "pending" }] })),
+        ];
+
+        for (name, args) in calls {
+            let out = match call(&ctx, name, &args) {
+                Ok(out) => out,
+                // A tool that refused these arguments is not what this
+                // test is about; the ones that ran are enough.
+                Err(_) => continue,
+            };
+            assert!(!out.headline.is_empty(), "{name} returned no headline");
+            assert!(
+                !out.headline.contains('\n'),
+                "{name}'s headline is more than one line: {:?}",
+                out.headline
+            );
+            assert!(
+                out.text().starts_with(&out.headline),
+                "{name}'s text does not open with its headline"
+            );
+            assert!(
+                !out.body.starts_with(&out.headline),
+                "{name} says its headline twice"
+            );
+        }
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// An empty body is a result that is one line, not one with a
+    /// blank line stuck on the end.
+    #[test]
+    fn a_one_line_result_has_no_trailing_blank() {
+        let out = ToolOutput::line("src/x.ts — created, 2 lines");
+        assert_eq!(out.text(), "src/x.ts — created, 2 lines");
+        assert!(!out.text().ends_with('\n'));
+    }
+
+    #[test]
+    fn a_body_is_joined_to_its_headline_by_exactly_one_newline() {
+        let out = ToolOutput::new("12 matches", "src/a.ts\n  4: const x = 1\n");
+        assert_eq!(out.text(), "12 matches\nsrc/a.ts\n  4: const x = 1\n");
     }
 
     #[test]

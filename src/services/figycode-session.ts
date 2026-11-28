@@ -229,10 +229,25 @@ export function resumeSession(messages: PastMessage[], spentUsd: number): Sessio
 
     blocks[at as number] = {
       ...block,
+      /*
+        A stored conversation has the text and nothing else.
+
+        `headline` is not stored — the conversation is what survives,
+        and that is the whole result as one string — so this is the
+        one place the old guess still lives: line 1 for the row, the
+        rest for the body. It is wrong in exactly the way it always
+        was for the handful of tools whose first line is content, and
+        it is wrong about a transcript somebody is re-reading rather
+        than about every new turn.
+      */
       tool: {
         ...block.tool,
-        meta: summarise(message.content, called),
-        ...body(message.content, null, called),
+        meta: firstLine(message.content),
+        // The *whole* first line, not the shortened one the row
+        // shows: `body` strips the headline by matching it, and a
+        // summary cut at 120 characters would match nothing and leave
+        // the line in twice.
+        ...body(message.content, null, message.content.split("\n")[0] ?? ""),
       },
     };
   }
@@ -505,7 +520,14 @@ export function applyEvent(state: SessionState, event: TurnEvent): SessionState 
         live: undefined,
         writing: undefined,
         args: undefined,
-        meta: summarise(event.text, event.name),
+        /*
+          The summary the tool wrote, not the one the window guessed.
+
+          A result that arrives without one is a backend older than
+          this field, which is a case worth surviving rather than
+          crashing on: fall back to what the window always did.
+        */
+        meta: event.headline ?? firstLine(event.text),
         /*
           The body, so every row can be opened.
 
@@ -515,7 +537,9 @@ export function applyEvent(state: SessionState, event: TurnEvent): SessionState 
           difference between watching an agent work and watching it claim
           to have worked.
         */
-        ...body(event.text, event.detail, event.name),
+        // Same fallback as the row's: with no headline to go by, the
+        // body starts after line 1, which is what it always did.
+        ...body(event.text, event.detail, event.headline ?? event.text.split("\n")[0] ?? ""),
         ...fromDetail(event.detail),
       }));
     }
@@ -873,7 +897,7 @@ const LIVE_LINES = 8;
  * a command's output, a page's text — is already laid out the way it
  * should be read.
  */
-function body(text: string, detail: unknown, tool: string): Partial<ToolRow> {
+function body(text: string, detail: unknown, headline: string): Partial<ToolRow> {
   const d = (detail && typeof detail === "object" ? detail : {}) as Record<string, unknown>;
 
   if (typeof d.old === "string" && typeof d.new === "string") {
@@ -886,13 +910,24 @@ function body(text: string, detail: unknown, tool: string): Partial<ToolRow> {
     return { diff };
   }
 
-  // The first line is the summary on the row itself; repeating it inside
-  // the body is a heading nobody asked for — *unless* the tool never
-  // wrote a summary, in which case that line is the result.
-  const lines = text.split("\n");
-  const rest = (HEADLESS.has(tool) ? lines : lines.slice(1)).filter(
-    (line) => line.trim().length > 0
-  );
+  /*
+    Everything under the headline.
+
+    The tool said where that line ends, so this takes the text after
+    it rather than guessing that it was line 1. The guess was right
+    for twenty-one tools and a silent deletion for the five that
+    opened with content — `git_log` of ten commits opened to nine.
+
+    A result with no headline at all is a stored conversation from
+    before the field existed: the whole text is the body, and the row
+    keeps the old first-line summary. Losing a line on a transcript
+    somebody is re-reading is better than hiding one on every new
+    turn, and this is the only place the old shape survives.
+  */
+  const rest = (headline && text.startsWith(headline) ? text.slice(headline.length) : text)
+    .split("\n")
+    .filter((line) => line.trim().length > 0);
+
   if (rest.length === 0) return {};
   return {
     output:
@@ -903,55 +938,16 @@ function body(text: string, detail: unknown, tool: string): Partial<ToolRow> {
 }
 
 /**
- * The five tools whose first line is content rather than a headline.
+ * The row's summary, for a result that did not bring one.
  *
- * `git_log` opens with its newest commit, `git_diff` with `diff --git …`,
- * `definition` with the location it found, `task` with the first line of
- * the sub-agent's answer, and `fetch_url` with the page's title. The row
- * put each of those in its summary and the body then started at line 2 —
- * so a `git_log` of ten commits opened to nine, and the definition a
- * model had just been handed was readable only as a truncated row.
- *
- * This is the interim half of the fix: those results keep their whole
- * text, and the row gets a count instead of a stolen line. The real fix
- * is `headline` as a field on `ToolOutput`, which makes the distinction
- * something a tool declares rather than something this file remembers —
- * phase 2 of `docs/figy-code-plan/TOOL-TASKS.md`. **Delete this set when
- * that lands.**
+ * Only `resumeSession` needs this now. A live turn is told the
+ * headline by the tool that wrote it; a conversation stored before
+ * that field existed has nothing but the text, and its first line is
+ * the best guess available — which is exactly what the window used to
+ * do for everything.
  */
-const HEADLESS = new Set(["git_log", "git_diff", "definition", "task", "fetch_url"]);
-
-/** What `HEADLESS` tools get on the row instead of their first line. */
-const HEADLESS_UNIT: Record<string, [one: string, many: string]> = {
-  git_log: ["commit", "commits"],
-  git_diff: ["line of diff", "lines of diff"],
-  definition: ["definition", "definitions"],
-  task: ["line answered", "lines answered"],
-  fetch_url: ["line", "lines"],
-};
-
-/**
- * The first line of a tool's result, as the row's summary.
- *
- * The whole result is in the conversation and costs tokens there; showing
- * it again in the row would be a wall of text per call. The first line is
- * what most tools here write their headline on — and it names its own
- * subject, which is why the row drops the target once this arrives rather
- * than printing the path twice.
- *
- * For the five that write no headline, a count of what is inside. It is
- * the honest version of what the row was doing before: saying how much
- * there is to open, rather than quoting the first line of it and then
- * hiding that line from the body.
- */
-function summarise(text: string, tool: string): string {
-  const lines = text.split("\n").filter((line) => line.trim().length > 0);
-  const unit = HEADLESS_UNIT[tool];
-  if (unit) {
-    const n = lines.length;
-    return `${n} ${n === 1 ? unit[0] : unit[1]}`;
-  }
-  const first = lines[0] ?? "";
+function firstLine(text: string): string {
+  const first = text.split("\n").find((line) => line.trim()) ?? "";
   return first.length > 120 ? `${first.slice(0, 119)}…` : first;
 }
 

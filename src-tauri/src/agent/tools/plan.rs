@@ -116,19 +116,24 @@ impl Tool for Plan {
             .collect::<Vec<_>>()
             .join("\n");
 
-        let text = if approved {
-            format!(
+        let (headline, body) = if approved {
+            (
                 "The plan was approved. Plan mode is lifted — carry it out now, in this \
-                 turn, without asking again.\n{listed}\n"
+                 turn, without asking again."
+                    .to_string(),
+                format!("{listed}\n"),
             )
         } else {
-            format!(
-                "The plan was not approved: {answer}\nStay in plan mode. Wait for what \
-                 they say, then propose a changed plan.\nWhat was proposed:\n{listed}\n"
+            (
+                format!("The plan was not approved: {answer}"),
+                format!(
+                    "Stay in plan mode. Wait for what they say, then propose a changed \
+                     plan.\nWhat was proposed:\n{listed}\n"
+                ),
             )
         };
 
-        Ok(ToolOutput::text(text).with_detail(json!({
+        Ok(ToolOutput::new(headline, body).with_detail(json!({
             "approved": approved,
             "answer": answer,
             "steps": steps,
@@ -212,11 +217,11 @@ mod tests {
         let out = Plan.call(&ctx, &two_steps()).unwrap();
 
         assert_eq!(out.detail.as_ref().unwrap()["approved"], true);
-        assert!(out.text.contains("Plan mode is lifted"));
+        assert!(out.text().contains("Plan mode is lifted"));
         // The only copy: the steps went out in an event the conversation
         // never sees.
-        assert!(out.text.contains("1. add the field to Config"));
-        assert!(out.text.contains("2. read it in agent_send"));
+        assert!(out.text().contains("1. add the field to Config"));
+        assert!(out.text().contains("2. read it in agent_send"));
 
         let question = asked.seen.lock().unwrap().clone().unwrap();
         assert_eq!(question.steps.len(), 2, "the card draws them above the options");
@@ -228,8 +233,8 @@ mod tests {
         let (ctx, _) = asking(NOT_YET);
         let out = Plan.call(&ctx, &two_steps()).unwrap();
         assert_eq!(out.detail.as_ref().unwrap()["approved"], false);
-        assert!(out.text.contains("Stay in plan mode"));
-        assert!(out.text.contains("What was proposed:"));
+        assert!(out.text().contains("Stay in plan mode"));
+        assert!(out.text().contains("What was proposed:"));
     }
 
     #[test]

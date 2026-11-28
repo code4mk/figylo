@@ -126,20 +126,29 @@ impl Tool for Ls {
         }
 
         let (kept, note) = cap_lines(lines, limit, "list a sub-folder, or grep for the name");
-        let mut text = format!(
-            "{shown} — {folders} folder{}, {files} file{}\n{}\n",
-            if folders == 1 { "" } else { "s" },
-            if files == 1 { "" } else { "s" },
-            kept.join("\n")
-        );
-        if let Some(note) = note {
-            text.push_str(&note);
-            text.push('\n');
-        } else if entries.is_empty() {
-            text = format!("{shown} is empty\n");
+
+        // An empty folder is a headline and nothing under it: the one
+        // fact there is about it is the whole result.
+        if entries.is_empty() && note.is_none() {
+            return Ok(ToolOutput::line(format!("{shown} is empty")).with_detail(json!({
+                "path": shown,
+                "folders": 0,
+                "files": 0,
+            })));
         }
 
-        Ok(ToolOutput::text(text).with_detail(json!({
+        let headline = format!(
+            "{shown} — {folders} folder{}, {files} file{}",
+            if folders == 1 { "" } else { "s" },
+            if files == 1 { "" } else { "s" },
+        );
+        let mut body = format!("{}\n", kept.join("\n"));
+        if let Some(note) = note {
+            body.push_str(&note);
+            body.push('\n');
+        }
+
+        Ok(ToolOutput::new(headline, body).with_detail(json!({
             "path": shown,
             "folders": folders,
             "files": files,
@@ -178,7 +187,8 @@ mod tests {
     fn the_root_is_the_default_and_folders_come_first() {
         let ctx = scratch("default");
         let out = Ls.call(&ctx, &json!({})).unwrap();
-        let lines: Vec<&str> = out.text.lines().collect();
+        let text = out.text();
+        let lines: Vec<&str> = text.lines().collect();
         assert!(lines[0].contains("2 folders, 2 files"));
         assert_eq!(lines[1], "docs/");
         assert_eq!(lines[2], "src/");
@@ -189,19 +199,19 @@ mod tests {
     fn the_same_listing_twice_is_the_same_bytes() {
         // Unstable order would rewrite the cache prefix for nothing.
         let ctx = scratch("stable");
-        let first = Ls.call(&ctx, &json!({})).unwrap().text;
-        let second = Ls.call(&ctx, &json!({})).unwrap().text;
+        let first = Ls.call(&ctx, &json!({})).unwrap().text();
+        let second = Ls.call(&ctx, &json!({})).unwrap().text();
         assert_eq!(first, second);
     }
 
     #[test]
     fn dotfiles_are_left_out_until_they_are_asked_for() {
         let ctx = scratch("hidden");
-        assert!(!Ls.call(&ctx, &json!({})).unwrap().text.contains(".hidden"));
+        assert!(!Ls.call(&ctx, &json!({})).unwrap().text().contains(".hidden"));
         assert!(Ls
             .call(&ctx, &json!({ "hidden": true }))
             .unwrap()
-            .text
+            .text()
             .contains(".hidden"));
     }
 
@@ -212,10 +222,10 @@ mod tests {
             fs::write(ctx.root().join(format!("f{i:03}.txt")), "x").unwrap();
         }
         let out = Ls.call(&ctx, &json!({ "limit": 10 })).unwrap();
-        assert!(out.text.contains("more lines"));
+        assert!(out.text().contains("more lines"));
         // The advice has to name a tool that exists. It used to say
         // `glob`, which is in `TOOLS.md` and not in the registry.
-        assert!(out.text.contains("grep"));
+        assert!(out.text().contains("grep"));
     }
 
     /// Nothing `ls` says may send the model to a tool that is not there.
@@ -231,7 +241,7 @@ mod tests {
             fs::write(ctx.root().join(format!("f{i:03}.txt")), "x").unwrap();
         }
         let out = Ls.call(&ctx, &json!({ "limit": 10 })).unwrap();
-        assert!(!out.text.contains("glob"));
+        assert!(!out.text().contains("glob"));
         assert!(!Ls.spec().description.contains("glob"));
     }
 
@@ -248,7 +258,7 @@ mod tests {
         let ctx = scratch("empty");
         fs::create_dir_all(ctx.root().join("nothing")).unwrap();
         let out = Ls.call(&ctx, &json!({ "path": "nothing" })).unwrap();
-        assert!(out.text.contains("is empty"));
+        assert!(out.text().contains("is empty"));
     }
 
     #[test]

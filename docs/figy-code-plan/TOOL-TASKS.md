@@ -8,8 +8,9 @@ task with no test is not done. `TASKS.md` stays the record for the agent
 itself — sections 1–11 — and this file is the presentation layer over it, kept
 separate because it is one piece of work with its own order and its own end.
 
-**Where it stands (2026-11-29): phase 1 is in.** `cargo test --lib` is 549
-passing and `npm test` 761, with ten of those new. Phases 2–7 are open.
+**Where it stands (2026-11-29): phases 1 and 2 are in.** `cargo test --lib` is
+552 passing and `npm test` 762. Phases 3–7 are open; phase 3 is the grammar,
+and it is the one with the size guard on it.
 
 Each phase leaves the tree working and is shippable on its own. Phases 4 and 5
 are independent of each other and can run in either order.
@@ -56,24 +57,52 @@ anything else.
       slowed and `.figy-tool-spinner` is a different class. A transcript can
       have a dozen turning at once
 
-## 2 · `headline` becomes a field
+## 2 · `headline` becomes a field — **done, 2026-11-29**
 
 The centrepiece. Everything after this depends on the window being *told*
 which line is the headline instead of slicing for it.
 
-- [ ] `ToolOutput { headline, body, detail }` in `tools/mod.rs:347`.
-      `text` for the provider stays `headline\n` + `body`, so the wire format
-      and the cache prefix do not change
-- [ ] All 26 tools converted. Mechanical, and the compiler finds every one
-- [ ] `TurnEvent::ToolFinished` carries `headline` (`session.rs:278`), mirrored
-      in `figycode-agent.ts:50`
-- [ ] The reducer stops guessing: `summarise()` and the `.slice(1)` in `body()`
-      both go, and A1's interim fix with them
-- [ ] A stored conversation from before this change still renders — the
-      restore path (`figycode-session.ts:180–221`) has only `text`, so it keeps
-      a first-line fallback. Test it with a fixture written by the old shape
-- [ ] Test: `ToolOutput`'s `text` is byte-identical to what each tool returned
-      before the change, for one call per tool
+- [x] `ToolOutput { headline, body, detail }`, with `text()` joining the two.
+      What goes to the provider is the same string it always was, so the wire
+      format and the cache prefix did not move
+- [x] `ToolOutput::text(…)` as a *constructor* is gone, replaced by `line()`
+      for a one-line result and `new(headline, body)` for the rest. Deliberate:
+      keeping the old name would have let a tool skip the split, and renaming
+      it turned every one of the 36 construction sites into a compile error
+- [x] All 26 tools converted
+- [x] The five that had no headline now declare one — `git_log` says how many
+      commits and which is newest, `git_diff` how many files, `definition` how
+      many it found, `task` how long the answer is, `fetch_url` the address and
+      the size. This is the only place text changed, and it is the fix
+      completing itself: those are the results whose first line was content
+- [x] `git_show` stops printing its subject twice, which fell out of splitting
+      it — the duplicate *was* the hand-written headline
+- [x] `TurnEvent::ToolFinished` carries `headline`, mirrored in
+      `figycode-agent.ts`. So does `ToolResult`, for `agent_call_tool`
+- [x] The reducer stops guessing: `summarise()` is gone and `body()` strips
+      the headline it was handed. `HEADLESS` and `HEADLESS_UNIT` — phase 1's
+      interim fix — are deleted
+- [x] The `!` shell path took the same slice by hand and then took line 1 of
+      *that* for the row, so the outcome went on the row and the command went
+      nowhere. It uses the headline now
+- [x] A result with no headline still renders: an older backend, or a replayed
+      event, falls back to line 1 — which is what the window always did. Tested
+- [x] A stored conversation keeps the fallback, because `headline` is not
+      stored: what survives a restart is the conversation, and that is the
+      whole result as one string. It is wrong there in exactly the way it was
+      wrong everywhere before, and only for a transcript being re-read
+- [x] Three invariants, tested across the tools that run without a shell: a
+      headline is one line, `text()` opens with it, and the body does not
+      repeat it
+
+**One task was done differently.** The plan asked for a test that each tool's
+`text` is byte-identical to what it returned before. That test was not written,
+because the existing 150 tool tests already assert on `text()` — they are the
+regression suite, and three of them caught exactly the five-tool change above
+when it landed. What went in instead is the shape test: the three invariants,
+which are what the window actually relies on and what a *future* tool can get
+wrong. The one byte that did move: a one-line result no longer carries a
+trailing newline, since there is no body to separate it from.
 
 ## 3 · One grammar, one error shape
 
