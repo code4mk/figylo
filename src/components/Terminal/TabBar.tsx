@@ -336,7 +336,18 @@ export function TabBar({
         */}
         <div className={`flex-1 self-stretch ${onDragHandle ? "" : "drag-region"}`} />
 
-        {controls && <div className="flex items-center gap-0.5 flex-shrink-0 ml-1">{controls}</div>}
+        {/*
+          `h-[32px]`, like the title, the menu and the tabs beside it.
+
+          The strip is `items-end`, because tabs sit on a baseline rather than
+          in the middle of it. A wrapper with no height is only as tall as the
+          buttons inside it, so these three were bottom-aligned to the strip
+          and rode a few pixels below the row everything else sits in. Given
+          the row's height they centre in it instead.
+        */}
+        {controls && (
+          <div className="flex items-center h-[32px] gap-0.5 flex-shrink-0 ml-1">{controls}</div>
+        )}
       </div>
 
       {/* Floating drag ghost */}
