@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { SHORTCUTS, text, type Shortcut } from "../../services/shortcuts";
+import { OverlayPortal } from "../Overlay/OverlayPortal";
+import { OVERLAY_Z_MAX } from "../../services/overlay-stack";
 
 /**
  * Everything the terminal can do to itself, in its own bar.
@@ -34,10 +36,36 @@ export interface ShellMenuProps {
   onCommandPalette: () => void;
 }
 
+/** Roughly the panel's size, for keeping it inside the window. */
+const MENU_W = 250;
+const MENU_H = 232;
+
 export function ShellMenu(props: ShellMenuProps) {
-  const [open, setOpen] = useState(false);
+  /*
+    Where the panel goes, in viewport coordinates, or null when closed.
+
+    It cannot simply hang below the button. The tab strip is `overflow-x-auto`
+    so that many tabs can scroll, and any overflow other than `visible`
+    establishes a clipping context — on both axes, because a non-visible value
+    on one computes the other to `auto`. An absolutely positioned panel inside
+    the strip was therefore clipped to a 40px-tall bar and never seen.
+
+    So it is measured off the button and rendered in the overlay portal, which
+    is a sibling of `#root` and clipped by nothing.
+  */
+  const [at, setAt] = useState<{ x: number; y: number } | null>(null);
+  const open = at !== null;
   const menuRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
+
+  const place = useCallback(() => {
+    const rect = buttonRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    setAt({
+      x: Math.min(rect.left, window.innerWidth - MENU_W - 8),
+      y: Math.min(rect.bottom + 4, window.innerHeight - MENU_H - 8),
+    });
+  }, []);
 
   /*
     Dismissed by a click anywhere else, or by Escape.
@@ -46,6 +74,8 @@ export function ShellMenu(props: ShellMenuProps) {
     on click lets the same click through to whatever is beneath it, and what
     is beneath this one is a terminal, where a stray click moves the selection.
   */
+  const close = useCallback(() => setAt(null), []);
+
   useEffect(() => {
     if (!open) return;
 
@@ -53,27 +83,36 @@ export function ShellMenu(props: ShellMenuProps) {
       const target = event.target as Node;
       if (menuRef.current?.contains(target)) return;
       if (buttonRef.current?.contains(target)) return;
-      setOpen(false);
+      close();
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       event.stopPropagation();
-      setOpen(false);
+      close();
       buttonRef.current?.focus();
     };
 
     document.addEventListener("pointerdown", onPointerDown, true);
     document.addEventListener("keydown", onKeyDown, true);
+    // The panel is placed in viewport coordinates, so anything that moves the
+    // button out from under it has to close it rather than leave it behind.
+    window.addEventListener("resize", close);
+    window.addEventListener("scroll", close, true);
     return () => {
       document.removeEventListener("pointerdown", onPointerDown, true);
       document.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("resize", close);
+      window.removeEventListener("scroll", close, true);
     };
-  }, [open]);
+  }, [open, close]);
 
-  const choose = useCallback((run: () => void) => {
-    setOpen(false);
-    run();
-  }, []);
+  const choose = useCallback(
+    (run: () => void) => {
+      setAt(null);
+      run();
+    },
+    []
+  );
 
   const items: Item[] = [
     { label: "New Tab", shortcut: SHORTCUTS.newTab, run: props.onNewTab },
@@ -104,7 +143,7 @@ export function ShellMenu(props: ShellMenuProps) {
         ref={buttonRef}
         type="button"
         onPointerDown={(e) => e.stopPropagation()}
-        onClick={() => setOpen((was) => !was)}
+        onClick={() => (open ? close() : place())}
         aria-haspopup="menu"
         aria-expanded={open}
         className={`flex h-[22px] items-center gap-1 rounded px-1.5 text-[11px] transition-colors ${
@@ -117,39 +156,42 @@ export function ShellMenu(props: ShellMenuProps) {
         <ChevronDown size={11} className="opacity-60" />
       </button>
 
-      {open && (
-        <div
-          ref={menuRef}
-          role="menu"
-          aria-label="Shell"
-          /*
-            Above the tab strip it hangs from, and above the panes below it.
-            It is inside the terminal's own frame, so it needs no part of the
-            overlay stack — nothing of another window can come between a menu
-            and the bar it was opened from.
-          */
-          className="absolute left-0 top-full z-50 mt-1 w-[250px] overflow-hidden rounded-lg border border-ft-border bg-ft-surface py-1 shadow-2xl"
-          onPointerDown={(e) => e.stopPropagation()}
-        >
-          {items.map((item) => (
-            <div key={item.label}>
-              {item.divide && <div className="my-1 h-px bg-ft-border-subtle" />}
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => choose(item.run)}
-                className="flex w-full items-center justify-between gap-6 px-2.5 py-1.5 text-left text-[11.5px] text-ft-text transition-colors hover:bg-ft-elevated"
-              >
-                <span className="truncate">{item.label}</span>
-                {item.shortcut && (
-                  <span className="shrink-0 font-sans text-[10px] text-ft-text-muted">
-                    {text(item.shortcut)}
-                  </span>
-                )}
-              </button>
-            </div>
-          ))}
-        </div>
+      {at && (
+        <OverlayPortal>
+          <div
+            ref={menuRef}
+            role="menu"
+            aria-label="Shell"
+            /*
+              Fixed in viewport coordinates, measured off the button, and in
+              the overlay portal so the tab strip's `overflow-x-auto` cannot
+              clip it. Above the windows for the reason every menu is: a menu
+              that something can come between is not a menu.
+            */
+            className="fixed w-[250px] overflow-hidden rounded-lg border border-ft-border bg-ft-surface py-1 shadow-2xl"
+            style={{ left: at.x, top: at.y, zIndex: OVERLAY_Z_MAX + 2 }}
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            {items.map((item) => (
+              <div key={item.label}>
+                {item.divide && <div className="my-1 h-px bg-ft-border-subtle" />}
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => choose(item.run)}
+                  className="flex w-full items-center justify-between gap-6 px-2.5 py-1.5 text-left text-[11.5px] text-ft-text transition-colors hover:bg-ft-elevated"
+                >
+                  <span className="truncate">{item.label}</span>
+                  {item.shortcut && (
+                    <span className="shrink-0 font-sans text-[10px] text-ft-text-muted">
+                      {text(item.shortcut)}
+                    </span>
+                  )}
+                </button>
+              </div>
+            ))}
+          </div>
+        </OverlayPortal>
       )}
     </div>
   );

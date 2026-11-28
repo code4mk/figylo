@@ -24,16 +24,15 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { MakePrimary, PrimaryHome } from "../AppShell/PrimaryChrome";
+import { WindowControls } from "../Shared/WindowControls";
+import { ServiceTitle } from "../Shared/ServiceTitle";
+import { PrimaryHome } from "../AppShell/PrimaryChrome";
 import { open as openFolderDialog } from "@tauri-apps/plugin-dialog";
 import {
   ChevronRight,
   FolderOpen,
   FolderPlus,
-  Maximize2,
-  Minimize2,
   Settings2,
-  X,
 } from "lucide-react";
 import { OverlayPortal } from "../Overlay/OverlayPortal";
 import {
@@ -845,7 +844,7 @@ export function FigyCodeModal({
       role="dialog"
       aria-modal={false}
       aria-label="Figy Harness"
-      className={`figy-modal pointer-events-auto flex flex-col overflow-hidden ${
+      className={`figy-modal service-window pointer-events-auto flex flex-col overflow-hidden ${
         fullscreen || docked ? "rounded-none" : "rounded-xl"
       }`}
       style={style}
@@ -865,8 +864,7 @@ export function FigyCodeModal({
       >
         <div className="flex items-center gap-1.5 shrink-0" onPointerDown={(e) => e.stopPropagation()}>
           {docked && <PrimaryHome />}
-          <span className="figy-mark">ƒ</span>
-          <span className="figy-brand-title">Figy Harness</span>
+          <ServiceTitle id="figy-harness" />
         </div>
 
         <span className="figy-sep" />
@@ -913,24 +911,14 @@ export function FigyCodeModal({
             <>
               <span className="figy-sep" />
 
-              <MakePrimary id="figy-harness" />
-              <button
-                className={`figy-iconbtn ${fullscreen ? "on" : ""}`}
-                onClick={toggleFullscreen}
-                title={fullscreen ? "Restore" : "Maximize"}
-                aria-label={fullscreen ? "Restore" : "Maximize"}
-                aria-pressed={fullscreen}
-              >
-                {fullscreen ? <Minimize2 size={12} /> : <Maximize2 size={12} />}
-              </button>
-              <button
-                className="figy-iconbtn danger"
-                onClick={onClose}
-                title="Close (Esc) — the conversation is kept"
-                aria-label="Close"
-              >
-                <X size={13} />
-              </button>
+              <WindowControls
+                id="figy-harness"
+                docked={docked}
+                fullscreen={fullscreen}
+                onToggleFullscreen={toggleFullscreen}
+                onClose={onClose}
+                closeTitle="Close (Esc) — the conversation is kept"
+              />
             </>
           )}
         </div>

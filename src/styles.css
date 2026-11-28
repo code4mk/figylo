@@ -1400,8 +1400,6 @@
 .browser-modal {
   position: relative;
   background: #1e2228;
-  border: 1px solid #353b44;
-  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.6);
   isolation: isolate;
 }
 
@@ -1695,8 +1693,6 @@
 
 .light .browser-modal {
   background: #ffffff;
-  border: 1px solid #e2e5eb;
-  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.12);
 }
 
 
@@ -1773,8 +1769,6 @@
 .editor-modal {
   position: relative;
   background: #1e2228;
-  border: 1px solid #353b44;
-  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.6);
   isolation: isolate;
 }
 
@@ -3110,8 +3104,6 @@
 
 .light .editor-modal {
   background: #ffffff;
-  border: 1px solid #e2e5eb;
-  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.12);
 }
 
 .light .editor-tabstrip {
@@ -4142,6 +4134,40 @@
   pointer-events: auto;
 }
 
+/* ─── The frame every service window wears ───────────────────────────────────
+ *
+ * Seven windows had four frames between them. FigyCode and Drawing cast a
+ * two-layer shadow off `--ft-*` tokens; the browser, the editor and Claude
+ * cast a flatter one off hardcoded `#1e2228`/`#353b44`, with a second set of
+ * hardcoded values for light mode; Figy Man and the terminal had no rule at
+ * all and wore Tailwind's `shadow-2xl`. Put two of them on screen together and
+ * they did not look like the same application.
+ *
+ * This is the frame — the border, the depth and the stacking. Background is
+ * deliberately not here: each service keeps its own, because that is about
+ * what the window contains rather than what it is, and FigyCode's surface is
+ * not the editor's for good reasons of its own.
+ *
+ * The two shadows are the cast one for depth and a hairline for the lit top
+ * edge, which is the pair the token-based windows already used and the one
+ * that has a light variant worth having.
+ * ─────────────────────────────────────────────────────────────────────────── */
+
+.service-window {
+  position: relative;
+  isolation: isolate;
+  border: 1px solid var(--ft-border);
+  box-shadow:
+    0 32px 80px -16px rgba(0, 0, 0, 0.7),
+    0 0 0 1px rgba(255, 255, 255, 0.03);
+}
+
+.light .service-window {
+  box-shadow:
+    0 32px 80px -16px rgba(15, 23, 42, 0.22),
+    0 0 0 1px rgba(15, 23, 42, 0.04);
+}
+
 /* ─── Edge-to-edge windows ─── */
 
 /*
@@ -4157,11 +4183,7 @@
   those two still looked like popups when they were the primary while the
   other five did not.
 */
-.editor-modal.editor-fullscreen,
-.browser-modal.browser-fullscreen,
-.figy-modal.rounded-none,
-.drawing-modal.rounded-none,
-.api-modal.rounded-none {
+.service-window.rounded-none {
   border-radius: 0;
   border-color: transparent;
   box-shadow: none;
@@ -7538,9 +7560,9 @@
 /* ────────────────────────────────────────────────────────────────────────────
    Claude Code window
 
-   The window keeps the editor's shell — `.editor-modal`, `.editor-fullscreen`
-   and the dialog classes are shared verbatim — and draws its own chrome on top
-   of it.
+   The window keeps the editor's shell — `.editor-modal` and the dialog
+   classes are shared verbatim — and draws its own chrome on top of it. The
+   frame itself comes from `.service-window`, which all seven wear.
 
    Two loans were tried and dropped before this one. The browser's tab strip
    went first: a conversation is not a page and a project is not a URL, and the
@@ -8796,11 +8818,7 @@
 .drawing-modal {
   position: relative;
   background: var(--ft-bg);
-  border: 1px solid var(--ft-border);
   isolation: isolate;
-  box-shadow:
-    0 32px 80px -16px rgba(0, 0, 0, 0.7),
-    0 0 0 1px rgba(255, 255, 255, 0.03);
 }
 
 .drawing-header {
@@ -9960,9 +9978,6 @@
 
 .light .drawing-modal {
   background: var(--ft-surface);
-  box-shadow:
-    0 32px 80px -16px rgba(15, 23, 42, 0.22),
-    0 0 0 1px rgba(15, 23, 42, 0.04);
 }
 
 .light .drawing-header {
@@ -12786,11 +12801,6 @@ body > .cm-api-completions .cm-completionDetail {
   position: relative;
   isolation: isolate;
   background: var(--ft-surface);
-  border: 1px solid var(--ft-border);
-  /* Two shadows: the cast one for depth, a hairline for the lit top edge. */
-  box-shadow:
-    0 32px 80px -16px rgba(0, 0, 0, 0.7),
-    0 0 0 1px rgba(255, 255, 255, 0.03);
 
   /* Tones the transcript needs and the app's tokens don't carry. */
   --figy-add: #6ee7a8;

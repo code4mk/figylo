@@ -15,18 +15,16 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { FigyMark } from "../Shared/FigyMark";
-import { MakePrimary, PrimaryHome } from "../AppShell/PrimaryChrome";
+import { WindowControls } from "../Shared/WindowControls";
+import { ServiceTitle } from "../Shared/ServiceTitle";
+import { PrimaryHome } from "../AppShell/PrimaryChrome";
 import {
   Ban,
-  Maximize2,
-  Minimize2,
   PanelBottom,
   PanelRight,
   Save,
   Send,
   TriangleAlert,
-  X,
 } from "lucide-react";
 import { Group, Panel, Separator } from "react-resizable-panels";
 import { OverlayPortal } from "../Overlay/OverlayPortal";
@@ -557,7 +555,7 @@ export function ApiModal({
   const modal = (
     <div
       ref={modalRef}
-      className={`api-modal flex flex-col overflow-hidden bg-ft-bg border border-ft-border shadow-2xl ${
+      className={`api-modal service-window flex flex-col overflow-hidden bg-ft-bg ${
         fullscreen || docked ? "rounded-none" : "rounded-xl"
       }`}
       style={style}
@@ -595,12 +593,7 @@ export function ApiModal({
         onPointerDown={docked ? undefined : onDragStart}
       >
         {docked && <PrimaryHome className="mr-1" />}
-        <div className="browser-brand flex items-center gap-2 pl-1 pr-2.5 mr-1 shrink-0">
-          <FigyMark size={16} />
-          <span className="browser-brand-title text-[11px] font-semibold whitespace-nowrap">
-            Figy Man
-          </span>
-        </div>
+        <ServiceTitle id="figy-man" className="pl-1 pr-2.5 mr-1" />
 
         <div className="flex-1 min-w-0" />
 
@@ -632,25 +625,14 @@ export function ApiModal({
           */}
           {!docked && (
             <>
-              <MakePrimary id="figy-man" />
-              <button
-                className={`p-1.5 rounded hover:bg-ft-surface ${fullscreen ? "text-ft-accent" : "text-ft-text-muted"}`}
-                onPointerDown={(e) => e.stopPropagation()}
-                onClick={toggleFullscreen}
-                title={fullscreen ? "Exit fullscreen" : "Fullscreen"}
-                aria-label={fullscreen ? "Exit fullscreen" : "Fullscreen"}
-              >
-                {fullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
-              </button>
-              <button
-                className="p-1.5 rounded text-ft-text-muted hover:bg-red-500/20 hover:text-red-400"
-                onPointerDown={(e) => e.stopPropagation()}
-                onClick={onClose}
-                title="Close API client"
-                aria-label="Close API client"
-              >
-                <X size={14} />
-              </button>
+              <WindowControls
+                id="figy-man"
+                docked={docked}
+                fullscreen={fullscreen}
+                onToggleFullscreen={toggleFullscreen}
+                onClose={onClose}
+                closeTitle="Close Figy Man"
+              />
             </>
           )}
         </div>

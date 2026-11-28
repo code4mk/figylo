@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { FigyMark } from "../Shared/FigyMark";
-import { MakePrimary, PrimaryHome } from "../AppShell/PrimaryChrome";
+import { WindowControls } from "../Shared/WindowControls";
+import { ServiceTitle } from "../Shared/ServiceTitle";
+import { PrimaryHome } from "../AppShell/PrimaryChrome";
 import { invoke } from "@tauri-apps/api/core";
 import {
   AlignLeft,
@@ -22,8 +23,6 @@ import {
   FolderTree,
   GitBranch,
   ListOrdered,
-  Maximize2,
-  Minimize2,
   PanelLeftClose,
   PanelLeftOpen,
   PanelRightClose,
@@ -3034,8 +3033,8 @@ export function EditorModal({
             so ⌘P, ⌘B and Escape had nowhere to land.
           */
           tabIndex={-1}
-          className={`editor-modal overflow-hidden shadow-2xl flex flex-col focus:outline-none ${
-            fullscreen || docked ? "editor-fullscreen" : "rounded-xl"
+          className={`editor-modal service-window overflow-hidden flex flex-col focus:outline-none ${
+            fullscreen || docked ? "rounded-none" : "rounded-xl"
           }`}
           style={modalStyle}
           onMouseDown={(e) => e.stopPropagation()}
@@ -3053,10 +3052,7 @@ export function EditorModal({
               onPointerDown={docked ? undefined : onDragStart}
             >
               {docked && <PrimaryHome className="-ml-1 mr-0.5" />}
-              <FigyMark size={16} />
-              <span className="editor-brand-title text-[11px] font-semibold whitespace-nowrap">
-                Figy Code Editor
-              </span>
+              <ServiceTitle id="figy-code-editor" />
             </div>
             <div className="flex-1 min-w-0">
               <EditorTabs
@@ -3104,23 +3100,14 @@ export function EditorModal({
               */}
               {!docked && (
                 <>
-                  <MakePrimary id="figy-code-editor" />
-                  <button
-                    className={`editor-btn p-1 rounded ${fullscreen ? "on" : ""}`}
-                    onClick={toggleFullscreen}
-                    title={fullscreen ? "Exit fullscreen" : "Fullscreen"}
-                    aria-label={fullscreen ? "Exit fullscreen" : "Fullscreen"}
-                  >
-                    {fullscreen ? <Minimize2 size={12} /> : <Maximize2 size={12} />}
-                  </button>
-                  <button
-                    className="editor-btn editor-btn-close p-1 rounded"
-                    onClick={onClose}
-                    title="Close editor"
-                    aria-label="Close editor"
-                  >
-                    <X size={13} />
-                  </button>
+                  <WindowControls
+                    id="figy-code-editor"
+                    docked={docked}
+                    fullscreen={fullscreen}
+                    onToggleFullscreen={toggleFullscreen}
+                    onClose={onClose}
+                    closeTitle="Close — open files and undo history are kept"
+                  />
                 </>
               )}
             </div>

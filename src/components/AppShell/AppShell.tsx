@@ -942,12 +942,13 @@ export function AppShell() {
   useEffect(() => {
     const unlisteners = [
       listenToSelf("menu://new-window", () => handleNewWindow()),
-      listenToSelf("menu://new-tab", () => handleNewTab()),
-      listenToSelf("menu://new-tab-same-dir", () => handleNewTabInSameDir()),
-      listenToSelf("menu://split-right", () => handleSplitPane("horizontal")),
-      listenToSelf("menu://split-down", () => handleSplitPane("vertical")),
-      listenToSelf("menu://close-pane", () => handleClosePane()),
-      listenToSelf("menu://clear-terminal", () => handleClearTerminal()),
+      /*
+        New Tab, the splits, Close Pane, Clear Terminal and the palette were
+        listened for here. They left the native Menu with the rest of the
+        terminal's own verbs — see `menu.rs` — and nothing emits them now.
+        Their chords are unaffected: the keydown handler below binds every one
+        of them, which is what answered them off macOS all along.
+      */
       listenToSelf("menu://all-services", () => setLauncherOpen(true)),
       listenToSelf("menu://terminal", () => toggleTerminal()),
       listenToSelf("menu://browser", () => setBrowserOpen((open) => !open)),
@@ -957,7 +958,6 @@ export function AppShell() {
       listenToSelf("menu://drawing", () => toggleDrawing()),
       listenToSelf("menu://api", () => toggleApi()),
       listenToSelf("menu://monitor", () => setMonitorOpen((open) => !open)),
-      listenToSelf("menu://command-palette", () => setCommandPaletteOpen((open) => !open)),
       listenToSelf("menu://settings", () => openSettings()),
       listenToSelf("menu://toggle-theme", () => toggleTheme()),
       listenToSelf("menu://check-updates", () => handleOpenUpdates()),

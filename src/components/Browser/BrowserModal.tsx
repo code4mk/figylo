@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
-import { FigyMark } from "../Shared/FigyMark";
-import { MakePrimary, PrimaryHome } from "../AppShell/PrimaryChrome";
+import { WindowControls } from "../Shared/WindowControls";
+import { ServiceTitle } from "../Shared/ServiceTitle";
+import { PrimaryHome } from "../AppShell/PrimaryChrome";
 import { open as openExternal } from "@tauri-apps/plugin-shell";
 import { useThemeStore } from "../../stores/themeStore";
 import { OverlayPortal } from "../Overlay/OverlayPortal";
@@ -24,8 +25,6 @@ import {
   Plus,
   Globe,
   ExternalLink,
-  Maximize2,
-  Minimize2,
   Lock,
   TriangleAlert,
 } from "lucide-react";
@@ -588,8 +587,8 @@ export function BrowserModal({
       aria-label={
         activeTab ? `Figy Browser — ${activeTab.title || hostLabel(activeTab.url)}` : "Figy Browser"
       }
-      className={`browser-modal overflow-hidden shadow-2xl flex flex-col ${
-        fullscreen || docked ? "browser-fullscreen" : "rounded-xl"
+      className={`browser-modal service-window overflow-hidden flex flex-col ${
+        fullscreen || docked ? "rounded-none" : "rounded-xl"
       }`}
       style={modalStyle}
       onPointerDownCapture={raise}
@@ -614,12 +613,7 @@ export function BrowserModal({
           handler already on the parent.
         */}
         {docked && <PrimaryHome className="mr-1 self-center" />}
-        <div className="browser-brand flex items-center gap-2 pl-1 pr-2.5 mr-1 pb-1.5 shrink-0">
-          <FigyMark size={16} />
-          <span className="browser-brand-title text-[11px] font-semibold whitespace-nowrap">
-            Figy Browser
-          </span>
-        </div>
+        <ServiceTitle id="figy-browser" className="self-center pl-1 pr-2.5 mr-1 pb-1.5" />
 
         <div className="flex items-end gap-1 flex-1 min-w-0 overflow-x-auto browser-tabstrip-scroll">
           {tabs.map((tab) => (
@@ -681,25 +675,14 @@ export function BrowserModal({
           */}
           {!docked && (
             <>
-              <MakePrimary id="figy-browser" />
-              <button
-                className={`browser-btn p-1 rounded ${fullscreen ? "on" : ""}`}
-                onPointerDown={(e) => e.stopPropagation()}
-                onClick={toggleFullscreen}
-                title={fullscreen ? "Exit fullscreen" : "Fullscreen"}
-                aria-label={fullscreen ? "Exit fullscreen" : "Fullscreen"}
-              >
-                {fullscreen ? <Minimize2 size={12} /> : <Maximize2 size={12} />}
-              </button>
-              <button
-                className="browser-btn browser-btn-close p-1 rounded"
-                onPointerDown={(e) => e.stopPropagation()}
-                onClick={onClose}
-                title="Close browser"
-                aria-label="Close browser"
-              >
-                <X size={13} />
-              </button>
+              <WindowControls
+                id="figy-browser"
+                docked={docked}
+                fullscreen={fullscreen}
+                onToggleFullscreen={toggleFullscreen}
+                onClose={onClose}
+                closeTitle="Close Figy Browser"
+              />
             </>
           )}
         </div>

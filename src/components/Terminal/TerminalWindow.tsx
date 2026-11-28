@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { Maximize2, Minimize2, Settings as SettingsIcon, X } from "lucide-react";
+import { Settings as SettingsIcon } from "lucide-react";
 import { OverlayPortal } from "../Overlay/OverlayPortal";
 import { claimFront, releaseFront } from "../../services/overlay-stack";
 import { useOverlayRect } from "../../hooks/useOverlayRect";
 import { useOverlayZSync } from "../../hooks/useOverlayZSync";
 import { fullscreenRect, useDraggableModal } from "../../hooks/useDraggableModal";
 import { BASE_SLOT_Z, useBaseSlot } from "../../hooks/useBaseSlot";
-import { MakePrimary, PrimaryHome } from "../AppShell/PrimaryChrome";
+import { PrimaryHome } from "../AppShell/PrimaryChrome";
+import { WindowControls } from "../Shared/WindowControls";
 
 /**
  * The frame the terminal lives in — the base slot, or a window above it.
@@ -140,35 +141,15 @@ export function TerminalWindow({
     return () => window.removeEventListener("resize", follow);
   }, [fullscreen, place]);
 
-  /*
-    Maximize and close only as a window — both are answers to "put this away",
-    and the primary is what is left when everything is put away. Settings is
-    not up here at all any more; it is in the footer, where the other services
-    keep theirs.
-  */
-  const controls = docked ? null : (
-    <>
-      <MakePrimary id="figy-terminal" />
-      <button
-        className="tab-nav-btn flex items-center justify-center w-6 h-6 rounded"
-        onPointerDown={(e) => e.stopPropagation()}
-        onClick={toggleFullscreen}
-        title={fullscreen ? "Restore" : "Maximize"}
-        aria-label={fullscreen ? "Restore" : "Maximize"}
-        aria-pressed={fullscreen}
-      >
-        {fullscreen ? <Minimize2 size={12} /> : <Maximize2 size={12} />}
-      </button>
-      <button
-        className="tab-nav-btn flex items-center justify-center w-6 h-6 rounded"
-        onPointerDown={(e) => e.stopPropagation()}
-        onClick={onClose}
-        title="Close — the shells keep running"
-        aria-label="Close"
-      >
-        <X size={13} />
-      </button>
-    </>
+  const controls = (
+    <WindowControls
+      id="figy-terminal"
+      docked={docked}
+      fullscreen={fullscreen}
+      onToggleFullscreen={toggleFullscreen}
+      onClose={onClose}
+      closeTitle="Close — the shells keep running"
+    />
   );
 
   const frame = (
@@ -177,9 +158,9 @@ export function TerminalWindow({
       role="dialog"
       aria-modal={false}
       aria-label="Terminal"
-      className={`pointer-events-auto relative flex flex-col overflow-hidden bg-ft-bg ${
-        docked ? "" : "border border-ft-border shadow-2xl"
-      } ${fullscreen || docked ? "rounded-none" : "rounded-xl"}`}
+      className={`service-window pointer-events-auto flex flex-col overflow-hidden bg-ft-bg ${
+        fullscreen || docked ? "rounded-none" : "rounded-xl"
+      }`}
       style={style}
       onPointerDownCapture={raise}
       /*

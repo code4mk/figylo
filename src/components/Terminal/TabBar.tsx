@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect, Fragment, useCallback, type ReactNode } from "react";
-import { FigyMark } from "../Shared/FigyMark";
+import { ServiceTitle } from "../Shared/ServiceTitle";
 import { Dialog, Transition } from "@headlessui/react";
 import { TerminalSquare, X, Plus, Pencil, Columns2, ChevronLeft, ChevronRight } from "lucide-react";
 import { SHORTCUTS, text } from "../../services/shortcuts";
@@ -183,7 +183,28 @@ export function TabBar({
 
   return (
     <>
-      <div className="tab-bar flex items-end h-[40px] pt-[6px] pl-2 pr-2 gap-0 overflow-x-auto no-drag select-none">
+      {/*
+        The whole strip is the drag handle, and says so on hover — which is
+        what the other six windows' title bars do and this one did not,
+        because only the empty stretch at the end carried the handler. A bar
+        you can drag but that never offers to be dragged is a bar nobody tries.
+
+        `onPointerDownCapture` rather than `onPointerDown`, so the strip is
+        asked before a tab is: tabs reorder on pointer-down and do not stop
+        propagation, so bubbling would have let one drag do both. The guard is
+        what keeps them theirs.
+      */}
+      <div
+        className={`tab-bar flex items-end h-[40px] pt-[6px] pl-2 pr-2 gap-0 overflow-x-auto no-drag select-none ${
+          onDragHandle ? "cursor-grab active:cursor-grabbing" : ""
+        }`}
+        onPointerDownCapture={(event) => {
+          if (!onDragHandle) return;
+          const target = event.target as HTMLElement;
+          if (target.closest("button, [data-tab-index]")) return;
+          onDragHandle(event);
+        }}
+      >
         {leading && (
           <div className="flex items-center h-[32px] flex-shrink-0">{leading}</div>
         )}
@@ -196,12 +217,7 @@ export function TabBar({
           seven and it says which — a window titled "FigyCode" beside one
           titled nothing was the inconsistency.
         */}
-        <div className="flex items-center gap-2 h-[32px] px-2 flex-shrink-0">
-          <FigyMark size={16} />
-          <span className="text-[11px] font-semibold whitespace-nowrap text-ft-text">
-            Figy Terminal
-          </span>
-        </div>
+        <ServiceTitle id="figy-terminal" className="h-[32px] px-2" />
 
         {menu && <div className="flex items-center h-[32px] mr-1 flex-shrink-0">{menu}</div>}
 
@@ -314,16 +330,11 @@ export function TabBar({
         </button>
 
         {/*
-          The empty stretch is the drag handle, the way it is in every tab
-          strip. As a floating window that means this frame, through
-          `onDragHandle`; as the primary there is no frame to move, so it means
-          the OS window — which is what the strip meant before the terminal had
-          a frame at all.
+          The empty stretch, which as the primary is what moves the OS window
+          — there is no frame to move then, and this is what the strip meant
+          before the terminal had one. As a window the strip above handles it.
         */}
-        <div
-          className={`flex-1 self-stretch ${onDragHandle ? "" : "drag-region"}`}
-          onPointerDown={onDragHandle}
-        />
+        <div className={`flex-1 self-stretch ${onDragHandle ? "" : "drag-region"}`} />
 
         {controls && <div className="flex items-center gap-0.5 flex-shrink-0 ml-1">{controls}</div>}
       </div>

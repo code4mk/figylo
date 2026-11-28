@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { MakePrimary, PrimaryHome } from "../AppShell/PrimaryChrome";
+import { WindowControls } from "../Shared/WindowControls";
+import { ServiceTitle } from "../Shared/ServiceTitle";
+import { PrimaryHome } from "../AppShell/PrimaryChrome";
 import { open as openFolderDialog } from "@tauri-apps/plugin-dialog";
 import {
   AlertTriangle,
@@ -7,12 +9,9 @@ import {
   FolderOpen,
   FolderPlus,
   History,
-  Maximize2,
-  Minimize2,
   PanelLeft,
   Plus,
   RotateCcw,
-  X,
 } from "lucide-react";
 import { OverlayPortal } from "../Overlay/OverlayPortal";
 import { claimFront, releaseFront } from "../../services/overlay-stack";
@@ -1081,8 +1080,8 @@ export function ClaudeModal({
           role="dialog"
           aria-modal={false}
           aria-label={project ? `Claude Code — ${projectName(project)}` : "Claude Code"}
-          className={`editor-modal claude-window overflow-hidden flex flex-col focus:outline-none ${
-            fullscreen || docked ? "editor-fullscreen" : "rounded-xl"
+          className={`editor-modal claude-window service-window overflow-hidden flex flex-col focus:outline-none ${
+            fullscreen || docked ? "rounded-none" : "rounded-xl"
           }`}
           style={modalStyle}
           onMouseDown={(e) => e.stopPropagation()}
@@ -1119,10 +1118,7 @@ export function ClaudeModal({
               >
                 <PanelLeft size={13} />
               </button>
-              <span className="claude-mark">
-                <img src="/claude-code.png" alt="" />
-              </span>
-              <span className="claude-brand-title">Claude Code</span>
+              <ServiceTitle id="claude-code" />
             </div>
 
             <span className="claude-sep" />
@@ -1190,24 +1186,14 @@ export function ClaudeModal({
                 <>
                   <span className="claude-sep" />
 
-                  <MakePrimary id="claude-code" />
-                  <button
-                    className={`claude-iconbtn ${fullscreen ? "on" : ""}`}
-                    onClick={toggleFullscreen}
-                    title={fullscreen ? "Restore" : "Maximize"}
-                    aria-label={fullscreen ? "Restore" : "Maximize"}
-                    aria-pressed={fullscreen}
-                  >
-                    {fullscreen ? <Minimize2 size={12} /> : <Maximize2 size={12} />}
-                  </button>
-                  <button
-                    className="claude-iconbtn danger"
-                    onClick={onClose}
-                    title="Close — conversations keep running"
-                    aria-label="Close"
-                  >
-                    <X size={13} />
-                  </button>
+                  <WindowControls
+                    id="claude-code"
+                    docked={docked}
+                    fullscreen={fullscreen}
+                    onToggleFullscreen={toggleFullscreen}
+                    onClose={onClose}
+                    closeTitle="Close — conversations keep running"
+                  />
                 </>
               )}
             </div>
