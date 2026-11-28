@@ -26,7 +26,7 @@ from then on.
 ## Option 1 — install script
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/code4mk/figyterm/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/code4mk/figylo/main/install.sh | sh
 ```
 
 That's it. The script detects whether you're on Apple Silicon or Intel, downloads the
@@ -40,10 +40,10 @@ applications folder.
 
 ```bash
 # Install a specific version
-FIGYTERM_VERSION=v0.1.0 sh -c "$(curl -fsSL https://raw.githubusercontent.com/code4mk/figyterm/main/install.sh)"
+FIGYTERM_VERSION=v0.1.0 sh -c "$(curl -fsSL https://raw.githubusercontent.com/code4mk/figylo/main/install.sh)"
 
 # Install somewhere other than /Applications
-FIGYTERM_INSTALL_DIR="$HOME/Applications" sh -c "$(curl -fsSL https://raw.githubusercontent.com/code4mk/figyterm/main/install.sh)"
+FIGYTERM_INSTALL_DIR="$HOME/Applications" sh -c "$(curl -fsSL https://raw.githubusercontent.com/code4mk/figylo/main/install.sh)"
 ```
 
 ### What it does
@@ -66,7 +66,7 @@ If your install directory isn't writable it will ask for your password via `sudo
 
 ## Option 2 — manual .dmg
 
-1. Go to [Releases](https://github.com/code4mk/figyterm/releases) and download the build
+1. Go to [Releases](https://github.com/code4mk/figylo/releases) and download the build
    for your Mac:
    - **Apple Silicon** (M1/M2/M3/M4) — `Figylo_x.x.x_aarch64.dmg`
    - **Intel** — `Figylo_x.x.x_x64.dmg`
@@ -117,7 +117,7 @@ macOS-specific and has no Linux equivalent — there's nothing to clear.
 ### AppImage (recommended)
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/code4mk/figyterm/main/install-linux.sh | sh
+curl -fsSL https://raw.githubusercontent.com/code4mk/figylo/main/install-linux.sh | sh
 ```
 
 The script downloads the AppImage, installs it to `~/.local/bin/figy-term`, and adds a

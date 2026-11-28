@@ -155,7 +155,7 @@ Since we can't remove the toll, we change which door users walk through. The hea
 deliverable is an **`install.sh` one-liner**:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/code4mk/figyterm/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/code4mk/figylo/main/install.sh | sh
 ```
 
 Because curl doesn't set the quarantine flag, this install has **no Gatekeeper dialog and
@@ -209,7 +209,7 @@ Implementation notes:
   `reqwest = { version = "0.12", features = ["json", "rustls-tls"] }` and
   `semver = "1"` to `src-tauri/Cargo.toml`.
 - **Endpoint:**
-  - stable channel → `GET https://api.github.com/repos/code4mk/figyterm/releases/latest`
+  - stable channel → `GET https://api.github.com/repos/code4mk/figylo/releases/latest`
     (GitHub excludes prereleases from `/latest` automatically)
   - prerelease channel → `GET .../releases?per_page=10`, take the first entry
 - **Headers:** `User-Agent: Figylo/<version>` (GitHub rejects requests without one) and
@@ -364,7 +364,7 @@ consequence artifact in the whole system.
     "updater": {
       "pubkey": "<public key>",
       "endpoints": [
-        "https://github.com/code4mk/figyterm/releases/latest/download/latest.json"
+        "https://github.com/code4mk/figylo/releases/latest/download/latest.json"
       ]
     }
   }
@@ -445,7 +445,7 @@ the first updater-enabled release manually. So:
 Hosted in the repo, invoked as:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/code4mk/figyterm/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/code4mk/figylo/main/install.sh | sh
 ```
 
 Steps: detect arch → resolve the latest tag from the GitHub API → download the matching

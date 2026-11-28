@@ -48,7 +48,7 @@ packages meant to be managed by something else: a Linux `.deb`/`.rpm` and the Wi
 **macOS**
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/code4mk/figyterm/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/code4mk/figylo/main/install.sh | sh
 ```
 
 One line, no security dialog, no `xattr` step. [Read the script first](install.sh) —
@@ -57,14 +57,14 @@ you should read anything you pipe to a shell.
 **Linux**
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/code4mk/figyterm/main/install-linux.sh | sh
+curl -fsSL https://raw.githubusercontent.com/code4mk/figylo/main/install-linux.sh | sh
 ```
 
 Installs the AppImage to `~/.local/bin` with a desktop entry.
 [Read the script first](install-linux.sh).
 
 **Windows** — download `Figylo_*_x64-setup.exe` from
-[Releases](https://github.com/code4mk/figyterm/releases) and run it. It installs for the
+[Releases](https://github.com/code4mk/figylo/releases) and run it. It installs for the
 current user and needs no administrator rights.
 
 Manual downloads, package installs, and what to do when Gatekeeper or SmartScreen
@@ -73,8 +73,8 @@ objects: **[docs/INSTALLATION.md](docs/INSTALLATION.md)**.
 ## Development
 
 ```bash
-git clone https://github.com/code4mk/figyterm.git
-cd figyterm
+git clone https://github.com/code4mk/figylo.git
+cd figylo
 npm install
 
 npm run tauri dev      # hot-reload frontend + Rust rebuild

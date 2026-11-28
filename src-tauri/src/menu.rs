@@ -8,10 +8,10 @@ pub const MENU_HELP_RELEASES: &str = "help_releases";
 pub const MENU_HELP_ISSUE: &str = "help_report_issue";
 pub const MENU_HELP_LICENSE: &str = "help_license";
 
-const URL_DOCS: &str = "https://github.com/code4mk/figyterm#readme";
-const URL_RELEASES: &str = "https://github.com/code4mk/figyterm/releases";
-const URL_ISSUE: &str = "https://github.com/code4mk/figyterm/issues/new";
-const URL_LICENSE: &str = "https://github.com/code4mk/figyterm/blob/main/LICENSE";
+const URL_DOCS: &str = "https://github.com/code4mk/figylo#readme";
+const URL_RELEASES: &str = "https://github.com/code4mk/figylo/releases";
+const URL_ISSUE: &str = "https://github.com/code4mk/figylo/issues/new";
+const URL_LICENSE: &str = "https://github.com/code4mk/figylo/blob/main/LICENSE";
 
 pub const MENU_NEW_WINDOW: &str = "shell_new_window";
 pub const MENU_ALL_SERVICES: &str = "shell_all_services";

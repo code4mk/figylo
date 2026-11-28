@@ -494,7 +494,7 @@ jobs:
 ```markdown
 # figy-specs
 
-Community-driven autocomplete specs for [Figylo](https://github.com/code4mk/figyterm).
+Community-driven autocomplete specs for [Figylo](https://github.com/code4mk/figylo).
 
 ## Usage
 
@@ -509,7 +509,7 @@ In Figylo, go to **Settings > Specs** and click "Load Specs" to browse and insta
 5. Run `node scripts/validate.js`
 6. Open a PR
 
-See [Figylo Spec Authoring Guide](https://github.com/code4mk/figyterm/blob/main/docs/SPECS.md) for spec format docs.
+See [Figylo Spec Authoring Guide](https://github.com/code4mk/figylo/blob/main/docs/SPECS.md) for spec format docs.
 
 ## Porting from Fig
 

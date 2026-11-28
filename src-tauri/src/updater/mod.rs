@@ -13,7 +13,7 @@ use semver::Version;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
 
-const REPO: &str = "code4mk/figyterm";
+const REPO: &str = "code4mk/figylo";
 const CACHE_TTL: Duration = Duration::from_secs(60 * 60);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -565,7 +565,7 @@ mod tests {
         // r###"…"### because the release body itself opens with `"##`.
         let payload = r###"{
             "tag_name": "v0.0.6",
-            "html_url": "https://github.com/code4mk/figyterm/releases/tag/v0.0.6",
+            "html_url": "https://github.com/code4mk/figylo/releases/tag/v0.0.6",
             "body": "## Figylo v0.0.6\n\n### What's New\nStuff.",
             "published_at": "2026-09-03T06:53:20Z",
             "prerelease": false,

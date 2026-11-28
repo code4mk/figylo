@@ -24,11 +24,11 @@ This project follows a standard Code of Conduct. Be respectful, constructive, an
 2. **Clone** your fork locally:
    ```bash
    git clone https://github.com/YOUR_USERNAME/figyterm.git
-   cd figyterm
+   cd figylo
    ```
 3. **Add upstream** remote:
    ```bash
-   git remote add upstream https://github.com/code4mk/figyterm.git
+   git remote add upstream https://github.com/code4mk/figylo.git
    ```
 
 ## Development Setup
@@ -196,7 +196,7 @@ When filing a bug report, please include:
 6. **Actual behavior**
 7. **Screenshots** (if visual bug)
 
-Use the [Bug Report](https://github.com/code4mk/figyterm/issues/new?template=bug_report.md) issue template.
+Use the [Bug Report](https://github.com/code4mk/figylo/issues/new?template=bug_report.md) issue template.
 
 ## Feature Requests
 
@@ -206,7 +206,7 @@ We welcome ideas! When requesting a feature:
 2. **Describe the use case** — what problem does it solve?
 3. **Suggest an approach** (optional) — how might it work?
 
-Use the [Feature Request](https://github.com/code4mk/figyterm/issues/new?template=feature_request.md) issue template.
+Use the [Feature Request](https://github.com/code4mk/figylo/issues/new?template=feature_request.md) issue template.
 
 ## Architecture Overview
 
@@ -232,4 +232,4 @@ User types → xterm.js onData → inputBuffer → triggerAutocomplete()
 
 ## Questions?
 
-Open a [Discussion](https://github.com/code4mk/figyterm/discussions) or reach out in issues. We're happy to help!
+Open a [Discussion](https://github.com/code4mk/figylo/discussions) or reach out in issues. We're happy to help!

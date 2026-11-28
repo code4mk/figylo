@@ -33,7 +33,7 @@ export interface UpdateInfo {
   checkedAt: number;
 }
 
-export const RELEASES_URL = "https://github.com/code4mk/figyterm/releases";
+export const RELEASES_URL = "https://github.com/code4mk/figylo/releases";
 
 /** macOS only: clears the quarantine flag a browser download leaves behind. */
 export const XATTR_COMMAND = "xattr -cr /Applications/Figylo.app";

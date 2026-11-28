@@ -7,10 +7,10 @@
   "homepage": "https://figylo.dev",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/code4mk/figyterm.git"
+    "url": "git+https://github.com/code4mk/figylo.git"
   },
   "bugs": {
-    "url": "https://github.com/code4mk/figyterm/issues"
+    "url": "https://github.com/code4mk/figylo/issues"
   },
   "license": "MIT",
   "author": "code4mk (https://code4mk.org)",

@@ -2,7 +2,7 @@
 #
 # Figylo installer for macOS.
 #
-#   curl -fsSL https://raw.githubusercontent.com/code4mk/figyterm/main/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/code4mk/figylo/main/install.sh | sh
 #
 # Why this exists: Figylo is not code-signed with an Apple Developer ID, so a
 # .dmg downloaded through a browser gets flagged with com.apple.quarantine and
@@ -23,7 +23,7 @@
 
 set -eu
 
-REPO="code4mk/figyterm"
+REPO="code4mk/figylo"
 APP_NAME="Figylo"
 BINARY_NAME="figy-term"
 # The app as it was called before the rename. Still installed on machines that

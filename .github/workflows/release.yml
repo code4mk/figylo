@@ -137,7 +137,7 @@ jobs:
           #### Option 1 — install script (recommended)
 
           ```
-          curl -fsSL https://raw.githubusercontent.com/code4mk/figyterm/main/install.sh | sh
+          curl -fsSL https://raw.githubusercontent.com/code4mk/figylo/main/install.sh | sh
           ```
 
           One line, no security dialog, no `xattr` step. It picks the right build for
@@ -146,7 +146,7 @@ jobs:
           Why it's simpler: Figylo isn't code-signed with an Apple Developer ID, and
           macOS quarantines anything downloaded by a **browser**. `curl` isn't a
           browser, so this route avoids the problem rather than working around it.
-          [Read the script](https://github.com/code4mk/figyterm/blob/main/install.sh)
+          [Read the script](https://github.com/code4mk/figylo/blob/main/install.sh)
           before running it.
 
           #### Option 2 — download the .dmg manually
@@ -205,7 +205,7 @@ jobs:
           Group Policy or Intune. It does *not* self-update — a managed install
           stays managed by whatever pushed it.
 
-          Full details: [Installation guide](https://github.com/code4mk/figyterm/blob/main/docs/INSTALLATION.md)
+          Full details: [Installation guide](https://github.com/code4mk/figylo/blob/main/docs/INSTALLATION.md)
 
           ### Troubleshooting
 
@@ -224,7 +224,7 @@ jobs:
           macOS may ask to access your keychain. Click **Allow** or **Always Allow**. This is normal for apps that interact with system credentials.
 
           ### What's New
-          See [CHANGELOG](https://github.com/code4mk/figyterm/blob/main/CHANGELOG.md) for details.
+          See [CHANGELOG](https://github.com/code4mk/figylo/blob/main/CHANGELOG.md) for details.
           NOTES
           perl -pi -e 's/__VERSION__/$ENV{VERSION}/g' "$RUNNER_TEMP/notes.md"
 

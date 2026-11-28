@@ -2,7 +2,7 @@
 #
 # Figylo installer for Linux.
 #
-#   curl -fsSL https://raw.githubusercontent.com/code4mk/figyterm/main/install-linux.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/code4mk/figylo/main/install-linux.sh | sh
 #
 # Installs the AppImage build. Of the three Linux formats Figylo publishes, the
 # AppImage is the one that updates itself: a .deb or .rpm install belongs to your
@@ -23,7 +23,7 @@
 
 set -eu
 
-REPO="code4mk/figyterm"
+REPO="code4mk/figylo"
 APP_NAME="Figylo"
 # Unchanged by the rename, and deliberately so: it is the Cargo package name,
 # so the installed file, the desktop entry and the command you type are all
