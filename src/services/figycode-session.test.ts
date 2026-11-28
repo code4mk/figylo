@@ -25,6 +25,8 @@ import {
   pushUser,
   resumeSession,
   subjectOf,
+  TOOL_KIND,
+  TOOL_NAME,
   type SessionState,
 } from "./figycode-session";
 
@@ -822,6 +824,174 @@ test("what is about to leave the machine is named on the card", () => {
   // without the query or the address in it.
   assert.equal(subjectOf("search_web", { query: "tokio spawn_blocking" }), "tokio spawn_blocking");
   assert.equal(subjectOf("fetch_url", { url: "https://docs.rs/tokio" }), "https://docs.rs/tokio");
+});
+
+/* ─── The row's glyph, its name, and the line it used to eat ──────────────── */
+
+/**
+ * Every tool in the registry, and what it does to the world.
+ *
+ * The names are pinned on the other side too — `the_order_is_the
+ * _declaration_order_and_not_sorted` in `agent/tools/mod.rs` — and that
+ * test's comment says to update this file when a tool is added. The
+ * classes are `Class` in the same file.
+ */
+const REGISTRY: [name: string, cls: "read" | "write" | "exec" | "net"][] = [
+  ["read", "read"],
+  ["grep", "read"],
+  ["edit", "write"],
+  ["write", "write"],
+  ["ls", "read"],
+  ["move", "write"],
+  ["delete", "write"],
+  ["bash", "exec"],
+  ["bash_output", "read"],
+  ["bash_wait", "read"],
+  ["bash_kill", "exec"],
+  ["definition", "read"],
+  ["references", "read"],
+  ["diagnostics", "read"],
+  ["search_web", "net"],
+  ["fetch_url", "net"],
+  ["git_status", "read"],
+  ["git_diff", "read"],
+  ["git_log", "read"],
+  ["git_blame", "read"],
+  ["git_show", "read"],
+  ["git_commit", "write"],
+  ["todo_write", "read"],
+  ["ask_user", "read"],
+  ["plan", "read"],
+  ["task", "read"],
+];
+
+test("every tool in the registry has a glyph and a written name", () => {
+  // A tool added to the backend and not to these tables comes out drawn
+  // as a write and named by a regex, which is how the window came to say
+  // "Fetch url" in amber.
+  for (const [name] of REGISTRY) {
+    assert.ok(TOOL_KIND[name], `${name} has no glyph`);
+    assert.ok(TOOL_NAME[name], `${name} has no written name`);
+  }
+  assert.equal(Object.keys(TOOL_KIND).length, REGISTRY.length, "TOOL_KIND has a stranger in it");
+  assert.equal(Object.keys(TOOL_NAME).length, REGISTRY.length, "TOOL_NAME has a stranger in it");
+});
+
+test("nothing that only looks is drawn as something that changed the world", () => {
+  /*
+    The glyph is the row's one signal and it was wrong for twelve of
+    twenty-six: `kindOf` named eleven tools and defaulted the other
+    fifteen to `bash`, the filled amber mark. Every git read, all three
+    language-server tools, both web tools and the two that look at a
+    background job were drawn exactly like `git_commit`.
+  */
+  const FILLED = new Set(["edit", "write", "bash"]);
+  for (const [name, cls] of REGISTRY) {
+    const changes = FILLED.has(TOOL_KIND[name]);
+    if (cls === "write" || cls === "exec") {
+      assert.ok(changes, `${name} changes things and must be drawn as filled`);
+    } else {
+      assert.ok(!changes, `${name} only looks and must not be drawn as filled`);
+    }
+  }
+});
+
+test("the row writes a tool's name rather than de-snake-casing it", () => {
+  const state = play(
+    { kind: "toolStarted", id: "c1", name: "fetch_url" },
+    { kind: "toolStarted", id: "c2", name: "todo_write" },
+    { kind: "toolStarted", id: "c3", name: "bash_wait" }
+  );
+  const names = state.blocks.map((block) => (block.kind === "tool" ? block.tool.name : ""));
+  assert.deepEqual(names, ["Fetch", "To-dos", "Wait"]);
+});
+
+test("a result whose first line is content keeps that line when the row is opened", () => {
+  /*
+    The bug this is here for: ask `git_log` for ten commits, open the
+    row, count nine. The row's summary was the result's first line and
+    the body started at line 2 — right for the tools that write a
+    headline, and a deletion for the five that do not.
+  */
+  const commits = Array.from({ length: 10 }, (_, i) => `a1b2c3${i} 2026-11-2${i} · Mostafa · c${i}`);
+  const state = play(
+    { kind: "toolStarted", id: "c1", name: "git_log" },
+    {
+      kind: "toolFinished",
+      id: "c1",
+      name: "git_log",
+      text: commits.join("\n"),
+      detail: { commits: 10 },
+      tokens: 80,
+    }
+  );
+  const block = state.blocks[0];
+  if (block.kind !== "tool") throw new Error("expected a tool row");
+  assert.equal(block.tool.output?.length, 10, "all ten commits are there to open");
+  assert.equal(block.tool.output?.[0], commits[0], "the newest one did not become the summary");
+  // And the row says how much there is rather than quoting a line it hid.
+  assert.equal(block.tool.meta, "10 commits");
+});
+
+test("the four other headless tools keep their first line too", () => {
+  const cases: [name: string, text: string, meta: string][] = [
+    ["definition", "src/y.ts:12:9", "1 definition"],
+    ["git_diff", "diff --git a/x.ts b/x.ts\n@@ -1 +1 @@\n-a\n+b", "4 lines of diff"],
+    ["task", "The handler is in src/net/api.rs:88.\nIt ignores the timeout.", "2 lines answered"],
+    ["fetch_url", "Tokio docs\nhttps://docs.rs/tokio\nSpawn blocking work.", "3 lines"],
+  ];
+  for (const [name, text, meta] of cases) {
+    const block = play(
+      { kind: "toolStarted", id: "c1", name },
+      { kind: "toolFinished", id: "c1", name, text, detail: null, tokens: 10 }
+    ).blocks[0];
+    if (block.kind !== "tool") throw new Error("expected a tool row");
+    assert.equal(block.tool.output?.[0], text.split("\n")[0], `${name} lost its first line`);
+    assert.equal(block.tool.meta, meta, `${name}'s row says the wrong thing`);
+  }
+});
+
+test("a tool that does write a headline still does not repeat it in the body", () => {
+  // The other half of the same fix: nothing above should have changed
+  // for the twenty-one tools that were always right.
+  const block = play(
+    { kind: "toolStarted", id: "c1", name: "grep" },
+    {
+      kind: "toolFinished",
+      id: "c1",
+      name: "grep",
+      text: "12 matches for `x` in 2 files\nsrc/a.ts\n  4: const x = 1",
+      detail: { pattern: "x" },
+      tokens: 20,
+    }
+  ).blocks[0];
+  if (block.kind !== "tool") throw new Error("expected a tool row");
+  assert.equal(block.tool.meta, "12 matches for `x` in 2 files");
+  assert.deepEqual(block.tool.output, ["src/a.ts", "  4: const x = 1"]);
+});
+
+test("a resumed git_log keeps its ten commits as well", () => {
+  // The restore path reads the stored conversation rather than events,
+  // and it had its own copy of the same mistake.
+  const commits = Array.from({ length: 10 }, (_, i) => `a1b2c3${i} · c${i}`);
+  const state = resumeSession(
+    [
+      { role: "user", content: "what has been happening?", calls: [], answers: null },
+      {
+        role: "assistant",
+        content: "",
+        calls: [{ id: "g", name: "git_log", arguments: { limit: 10 } }],
+        answers: null,
+      },
+      { role: "tool", content: commits.join("\n"), calls: [], answers: "g" },
+    ],
+    0
+  );
+  const block = state.blocks[1];
+  if (block.kind !== "tool") throw new Error("expected a tool row");
+  assert.equal(block.tool.name, "Git log");
+  assert.equal(block.tool.output?.length, 10);
+  assert.equal(block.tool.output?.[0], commits[0]);
 });
 
 process.exit(failures ? 1 : 0);

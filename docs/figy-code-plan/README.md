@@ -8,6 +8,8 @@ This folder is the detail underneath it, one subject per file.
 | File | What it settles |
 |---|---|
 | [`TOOLS.md`](./TOOLS.md) | Every tool the agent gets, what backs it, what it may return, and what it is not allowed to do |
+| [`TOOL-PRESENTATION.md`](./TOOL-PRESENTATION.md) | How a result *reads* and how it *looks* — one headline grammar across all 26 tools, and the rows that draw them |
+| [`TOOL-TASKS.md`](./TOOL-TASKS.md) | That work in order, as things to tick off. Separate from `TASKS.md`, which stays the record for the agent itself |
 | [`TASKS.md`](./TASKS.md) | The order it is built in, and what is actually done. Sections 1–8 are the agent; 9–11 are what makes it a harness |
 
 **Status (2026-11-25): the agent works, and the panel does not exist.**

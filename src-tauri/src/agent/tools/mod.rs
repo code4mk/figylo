@@ -689,10 +689,21 @@ mod tests {
         assert!(first["function"]["parameters"]["type"] == "object");
     }
 
+    /// The registry, pinned.
+    ///
+    /// Two reasons, and the second one is newer. The order is part of the
+    /// cache prefix, so a sort would reorder it the day somebody renames a
+    /// tool — that is what this was for.
+    ///
+    /// It is now also the drift guard for the window. `TOOL_KIND` and
+    /// `TOOL_NAME` in `src/services/figycode-session.ts` have a row per
+    /// name in this list: one decides whether the row's glyph says *this
+    /// changed something*, the other decides what the row calls it. A tool
+    /// added here and not there comes out drawn as a write and named by a
+    /// regex. **If this test fails because you added a tool, add it to
+    /// both of those tables too.**
     #[test]
     fn the_order_is_the_declaration_order_and_not_sorted() {
-        // It is part of the cache prefix; a sort would reorder it the day
-        // somebody renames a tool.
         let names: Vec<&str> = specs().iter().map(|s| s.name).collect();
         assert_eq!(
             names,
@@ -705,6 +716,72 @@ mod tests {
                 "task"
             ]
         );
+    }
+
+    /// Words that appear in backticks in a description and are not tools.
+    ///
+    /// Parameters, files and flags. The list is short on purpose: a new
+    /// entry here is a decision that a bare lower-case word in backticks
+    /// is *not* a tool, and that is worth typing out once.
+    const NOT_TOOLS: &[&str] = &[
+        // Parameters.
+        "path", "paths", "old", "new", "all", "cmd", "id", "from", "to", "limit",
+        "pattern", "glob", "query", "url", "sha", "line", "col", "hidden", "staged",
+        "context", "message", "prompt", "steps", "question", "options", "why",
+        "seconds", "timeout", "background", "items", "content", "depth", "ref",
+        // Values a parameter takes.
+        "pending", "running", "done", "true", "false",
+        // Files and literals.
+        "figy.md", "readme.md",
+    ];
+
+    /// No description sends the model to a tool that is not there.
+    ///
+    /// `ls` told it to "use `glob`" for months. `glob` is in `TOOLS.md`
+    /// and was never built, so the advice was a dead end — and a dead end
+    /// in a description is the expensive kind, because every description
+    /// sits in the cached prefix of every request for the whole session.
+    ///
+    /// This looks at every backticked lower-case word in every
+    /// description and insists it is either a tool or a known
+    /// non-tool. A word that is neither fails here rather than in a
+    /// transcript three weeks later.
+    #[test]
+    fn no_description_names_a_tool_that_does_not_exist() {
+        let all = specs();
+        let names: Vec<&str> = all.iter().map(|s| s.name).collect();
+
+        for spec in &all {
+            for word in backticked(spec.description) {
+                // Not an identifier — a shell snippet, a path, a flag.
+                if !word.chars().all(|c| c.is_ascii_lowercase() || c == '_') {
+                    continue;
+                }
+                if names.contains(&word.as_str()) {
+                    continue;
+                }
+                assert!(
+                    NOT_TOOLS.contains(&word.as_str()),
+                    "`{}` says `{word}`, which is not a tool and is not in NOT_TOOLS. \
+                     Either it is advice pointing at nothing — the `glob` bug — or it \
+                     is a parameter that belongs in that list.",
+                    spec.name
+                );
+            }
+        }
+    }
+
+    /// Everything between pairs of backticks, lower-cased.
+    fn backticked(text: &str) -> Vec<String> {
+        let mut found = Vec::new();
+        let mut rest = text;
+        while let Some(open) = rest.find('`') {
+            rest = &rest[open + 1..];
+            let Some(close) = rest.find('`') else { break };
+            found.push(rest[..close].trim().to_lowercase());
+            rest = &rest[close + 1..];
+        }
+        found
     }
 
     #[test]

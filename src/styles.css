@@ -13311,6 +13311,17 @@ body > .cm-api-completions .cm-completionDetail {
   animation: figy-spin 0.8s linear infinite;
 }
 
+/* The same courtesy `.figy-spinner` gets further down this file, which
+   this one missed by being a different class: a transcript can have a
+   dozen of these turning at once, and at 0.8s that is the fastest thing
+   on the screen. Slowed rather than stopped — a still ring reads as a
+   row that has finished and found nothing. */
+@media (prefers-reduced-motion: reduce) {
+  .figy-tool-spinner {
+    animation-duration: 2.4s;
+  }
+}
+
 .figy-tool-glyph.read,
 .figy-tool-glyph.search {
   color: var(--ft-text-muted);

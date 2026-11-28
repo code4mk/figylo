@@ -159,6 +159,16 @@ export function resumeSession(messages: PastMessage[], spentUsd: number): Sessio
   let nextId = 1;
   /** Where each call's row landed, so its result can find it. */
   const rowOf = new Map<string, number>();
+  /**
+   * What the tool was actually called, which the row no longer says.
+   *
+   * The row carries the *written* name — `To-dos`, `Git log` — and how a
+   * result is read depends on the registry name underneath it. Comparing
+   * against `title("todo_write")`, which is what this used to do, broke
+   * the moment a tool's written name stopped being a function of its
+   * registry name.
+   */
+  const nameOf = new Map<string, string>();
 
   for (const message of messages) {
     if (message.role === "system") continue;
@@ -174,6 +184,7 @@ export function resumeSession(messages: PastMessage[], spentUsd: number): Sessio
       }
       for (const call of message.calls) {
         rowOf.set(call.id, blocks.length);
+        nameOf.set(call.id, call.name);
         blocks.push({
           id: nextId++,
           kind: "tool",
@@ -192,6 +203,7 @@ export function resumeSession(messages: PastMessage[], spentUsd: number): Sessio
     const at = message.answers != null ? rowOf.get(message.answers) : undefined;
     const block = at != null ? blocks[at] : undefined;
     if (!block || block.kind !== "tool") continue;
+    const called = (message.answers != null ? nameOf.get(message.answers) : "") ?? "";
 
     /*
       The plan, recovered from the only copy that was kept.
@@ -201,7 +213,7 @@ export function resumeSession(messages: PastMessage[], spentUsd: number): Sessio
       The row it was going to be becomes the list, and the earlier copy
       goes, exactly as it would have live.
     */
-    if (block.tool.name === title("todo_write")) {
+    if (called === "todo_write") {
       const items = todosFromText(message.content);
       if (items.length > 0) {
         // Earlier copies are emptied here and dropped below, so the one
@@ -217,7 +229,11 @@ export function resumeSession(messages: PastMessage[], spentUsd: number): Sessio
 
     blocks[at as number] = {
       ...block,
-      tool: { ...block.tool, meta: summarise(message.content), ...body(message.content, null) },
+      tool: {
+        ...block.tool,
+        meta: summarise(message.content, called),
+        ...body(message.content, null, called),
+      },
     };
   }
 
@@ -237,34 +253,119 @@ export function resumeSession(messages: PastMessage[], spentUsd: number): Sessio
  * Which glyph a tool row wears: hollow for the ones that only look, filled
  * for the ones that change something. The distinction is what a reader
  * scans for, so it is carried by the shape rather than by the verb.
+ *
+ * **Every tool in the registry is named here**, and that is the point of
+ * the table. It was a `switch` with eleven cases and a `default` of
+ * `"bash"`, so the fifteen it did not name all came out filled and amber —
+ * the mark that means *this changed something* — and twelve of them change
+ * nothing at all. Every git read, all three language-server tools, both
+ * web tools and the two that look at a background job were drawn exactly
+ * like `git_commit`.
+ *
+ * A default cannot be right for both halves of a registry, so there is a
+ * table instead and `tools/mod.rs` has a test that fails when a tool is
+ * added without a row in it.
+ *
+ * The two `net` tools are hollow: the glyph's question is whether the
+ * project changed, and fetching a page does not change it. Leaving the
+ * machine is a different fact and it gets its own colour in phase 4 of
+ * `docs/figy-code-plan/TOOL-TASKS.md`; until then the permission card is
+ * where that is said, which is where it matters.
+ */
+export const TOOL_KIND: Record<string, ToolKind> = {
+  /* Read — hollow. */
+  read: "read",
+  ls: "read",
+  grep: "search",
+  // A sub-agent is a search with a model in it: it reads, it reports,
+  // and it changes nothing.
+  task: "search",
+  ask_user: "read",
+  plan: "read",
+  todo_write: "read",
+  definition: "search",
+  references: "search",
+  diagnostics: "search",
+  // A glance at a job, and a wait on one. Neither starts anything.
+  bash_output: "read",
+  bash_wait: "read",
+  git_status: "read",
+  git_diff: "read",
+  git_log: "read",
+  git_blame: "read",
+  git_show: "read",
+  /* Net — hollow, for now. See the note above. */
+  search_web: "search",
+  fetch_url: "search",
+  /* Write — filled, teal. */
+  edit: "edit",
+  move: "edit",
+  delete: "edit",
+  write: "write",
+  git_commit: "write",
+  /* Exec — filled, amber. */
+  bash: "bash",
+  bash_kill: "bash",
+};
+
+/**
+ * The glyph for a call, with the cautious answer for a name we do not know.
+ *
+ * An unnamed tool is one the backend has and the window has not heard of,
+ * which is a tool that was added without reading the table above. Drawing
+ * it as something that changes the world is the mistake that costs least.
  */
 function kindOf(tool: string): ToolKind {
-  switch (tool) {
-    case "read":
-    case "ls":
-      return "read";
-    case "grep":
-    // A sub-agent is a search with a model in it: it reads, it reports,
-    // and it changes nothing.
-    case "task":
-      return "search";
-    case "ask_user":
-    case "plan":
-    case "todo_write":
-      return "read";
-    case "edit":
-    case "move":
-    case "delete":
-      return "edit";
-    case "write":
-      return "write";
-    default:
-      return "bash";
-  }
+  return TOOL_KIND[tool] ?? "bash";
 }
 
-/** `read` → `Read`, `bash_output` → `Bash output`. */
+/**
+ * What the row calls a tool.
+ *
+ * It was `tool.replace(/_/g, " ")` with the first letter upper-cased,
+ * which is how a transcript comes to say **Fetch url**, **Todo write** and
+ * **Search web**. The names are read by a person, several times a turn, in
+ * the one part of this window nobody can avoid looking at — so they are
+ * written out rather than derived.
+ *
+ * Short where a short word is unambiguous. The subject beside it carries
+ * the rest: `Wait job-3`, `Fetch example.com/docs`.
+ */
+export const TOOL_NAME: Record<string, string> = {
+  read: "Read",
+  grep: "Grep",
+  ls: "List",
+  edit: "Edit",
+  write: "Write",
+  move: "Move",
+  delete: "Delete",
+  bash: "Bash",
+  bash_output: "Output",
+  bash_wait: "Wait",
+  bash_kill: "Stop",
+  definition: "Definition",
+  references: "References",
+  diagnostics: "Diagnostics",
+  search_web: "Web search",
+  fetch_url: "Fetch",
+  git_status: "Git status",
+  git_diff: "Git diff",
+  git_log: "Git log",
+  git_blame: "Git blame",
+  git_show: "Git show",
+  git_commit: "Git commit",
+  // `plan` is the one the model proposes and this is the list it keeps,
+  // so they must not both be called "Plan".
+  todo_write: "To-dos",
+  ask_user: "Ask",
+  plan: "Plan",
+  task: "Task",
+};
+
+/** `read` → `Read`. An unknown name falls back to what it is called. */
 function title(tool: string): string {
+  const written = TOOL_NAME[tool];
+  if (written) return written;
   const words = tool.replace(/_/g, " ");
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
@@ -404,7 +505,7 @@ export function applyEvent(state: SessionState, event: TurnEvent): SessionState 
         live: undefined,
         writing: undefined,
         args: undefined,
-        meta: summarise(event.text),
+        meta: summarise(event.text, event.name),
         /*
           The body, so every row can be opened.
 
@@ -414,7 +515,7 @@ export function applyEvent(state: SessionState, event: TurnEvent): SessionState 
           difference between watching an agent work and watching it claim
           to have worked.
         */
-        ...body(event.text, event.detail),
+        ...body(event.text, event.detail, event.name),
         ...fromDetail(event.detail),
       }));
     }
@@ -772,7 +873,7 @@ const LIVE_LINES = 8;
  * a command's output, a page's text — is already laid out the way it
  * should be read.
  */
-function body(text: string, detail: unknown): Partial<ToolRow> {
+function body(text: string, detail: unknown, tool: string): Partial<ToolRow> {
   const d = (detail && typeof detail === "object" ? detail : {}) as Record<string, unknown>;
 
   if (typeof d.old === "string" && typeof d.new === "string") {
@@ -786,8 +887,12 @@ function body(text: string, detail: unknown): Partial<ToolRow> {
   }
 
   // The first line is the summary on the row itself; repeating it inside
-  // the body is a heading nobody asked for.
-  const rest = text.split("\n").slice(1).filter((line) => line.trim().length > 0);
+  // the body is a heading nobody asked for — *unless* the tool never
+  // wrote a summary, in which case that line is the result.
+  const lines = text.split("\n");
+  const rest = (HEADLESS.has(tool) ? lines : lines.slice(1)).filter(
+    (line) => line.trim().length > 0
+  );
   if (rest.length === 0) return {};
   return {
     output:
@@ -798,16 +903,55 @@ function body(text: string, detail: unknown): Partial<ToolRow> {
 }
 
 /**
+ * The five tools whose first line is content rather than a headline.
+ *
+ * `git_log` opens with its newest commit, `git_diff` with `diff --git …`,
+ * `definition` with the location it found, `task` with the first line of
+ * the sub-agent's answer, and `fetch_url` with the page's title. The row
+ * put each of those in its summary and the body then started at line 2 —
+ * so a `git_log` of ten commits opened to nine, and the definition a
+ * model had just been handed was readable only as a truncated row.
+ *
+ * This is the interim half of the fix: those results keep their whole
+ * text, and the row gets a count instead of a stolen line. The real fix
+ * is `headline` as a field on `ToolOutput`, which makes the distinction
+ * something a tool declares rather than something this file remembers —
+ * phase 2 of `docs/figy-code-plan/TOOL-TASKS.md`. **Delete this set when
+ * that lands.**
+ */
+const HEADLESS = new Set(["git_log", "git_diff", "definition", "task", "fetch_url"]);
+
+/** What `HEADLESS` tools get on the row instead of their first line. */
+const HEADLESS_UNIT: Record<string, [one: string, many: string]> = {
+  git_log: ["commit", "commits"],
+  git_diff: ["line of diff", "lines of diff"],
+  definition: ["definition", "definitions"],
+  task: ["line answered", "lines answered"],
+  fetch_url: ["line", "lines"],
+};
+
+/**
  * The first line of a tool's result, as the row's summary.
  *
  * The whole result is in the conversation and costs tokens there; showing
  * it again in the row would be a wall of text per call. The first line is
- * what every tool here writes its headline on — and it names its own
- * subject, which is why the row drops the target once this arrives
- * rather than printing the path twice.
+ * what most tools here write their headline on — and it names its own
+ * subject, which is why the row drops the target once this arrives rather
+ * than printing the path twice.
+ *
+ * For the five that write no headline, a count of what is inside. It is
+ * the honest version of what the row was doing before: saying how much
+ * there is to open, rather than quoting the first line of it and then
+ * hiding that line from the body.
  */
-function summarise(text: string): string {
-  const first = text.split("\n").find((line) => line.trim()) ?? "";
+function summarise(text: string, tool: string): string {
+  const lines = text.split("\n").filter((line) => line.trim().length > 0);
+  const unit = HEADLESS_UNIT[tool];
+  if (unit) {
+    const n = lines.length;
+    return `${n} ${n === 1 ? unit[0] : unit[1]}`;
+  }
+  const first = lines[0] ?? "";
   return first.length > 120 ? `${first.slice(0, 119)}…` : first;
 }
 

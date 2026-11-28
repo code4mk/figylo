@@ -25,10 +25,15 @@ impl Tool for Ls {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "ls",
+            // Both this and the truncation note below used to send the
+            // model to `glob`, which `TOOLS.md` lists and nothing
+            // implements — advice with no tool behind it, sitting in the
+            // cached prefix of every request of the session. `grep` is
+            // the tool that is actually there.
             description: "List what is in a folder: sub-folders first, then files with their \
                 sizes. Hidden entries are included only when asked for. Use it to find \
-                your way around a project; use `glob` when you know the shape of the \
-                name you want.",
+                your way around a project; use `grep` when you know some of the text \
+                you are looking for.",
             parameters: json!({
                 "type": "object",
                 "properties": {
@@ -120,7 +125,7 @@ impl Tool for Ls {
             }
         }
 
-        let (kept, note) = cap_lines(lines, limit, "list a sub-folder, or use glob");
+        let (kept, note) = cap_lines(lines, limit, "list a sub-folder, or grep for the name");
         let mut text = format!(
             "{shown} — {folders} folder{}, {files} file{}\n{}\n",
             if folders == 1 { "" } else { "s" },
@@ -208,7 +213,26 @@ mod tests {
         }
         let out = Ls.call(&ctx, &json!({ "limit": 10 })).unwrap();
         assert!(out.text.contains("more lines"));
-        assert!(out.text.contains("glob"));
+        // The advice has to name a tool that exists. It used to say
+        // `glob`, which is in `TOOLS.md` and not in the registry.
+        assert!(out.text.contains("grep"));
+    }
+
+    /// Nothing `ls` says may send the model to a tool that is not there.
+    ///
+    /// Both halves — the schema the model reads before calling, and the
+    /// note it reads after a capped call — named `glob`. A dead end in
+    /// the description is the expensive kind: it is in the cached prefix
+    /// of every request for the whole session.
+    #[test]
+    fn nothing_it_says_names_a_tool_that_does_not_exist() {
+        let ctx = scratch("advice");
+        for i in 0..50 {
+            fs::write(ctx.root().join(format!("f{i:03}.txt")), "x").unwrap();
+        }
+        let out = Ls.call(&ctx, &json!({ "limit": 10 })).unwrap();
+        assert!(!out.text.contains("glob"));
+        assert!(!Ls.spec().description.contains("glob"));
     }
 
     #[test]

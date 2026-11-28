@@ -1,0 +1,185 @@
+# Tool presentation — tasks
+
+The work in [`TOOL-PRESENTATION.md`](./TOOL-PRESENTATION.md), as things to tick
+off. That document is the argument; this one is the order and the state.
+
+Same rule as [`TASKS.md`](./TASKS.md): **checked means written and tested.** A
+task with no test is not done. `TASKS.md` stays the record for the agent
+itself — sections 1–11 — and this file is the presentation layer over it, kept
+separate because it is one piece of work with its own order and its own end.
+
+**Where it stands (2026-11-29): phase 1 is in.** `cargo test --lib` is 549
+passing and `npm test` 761, with ten of those new. Phases 2–7 are open.
+
+Each phase leaves the tree working and is shippable on its own. Phases 4 and 5
+are independent of each other and can run in either order.
+
+---
+
+## 1 · The four defects — **done, 2026-11-29**
+
+Bugs, not polish. No design decisions in this phase, and nothing here waits on
+anything else.
+
+- [x] **A1 — opening a row loses the first line.** `body()` dropped line 1
+      because `summarise()` put it on the row. For the five tools that write no
+      headline that line is content: ask `git_log` for ten commits, open the
+      row, count nine. A `HEADLESS` set of those five keeps their whole text
+      and gives the row a count instead — `10 commits`, `4 lines of diff`. It
+      is the interim half, marked for deletion when phase 2 makes the headline
+      a field a tool declares
+- [x] It was **five**, not four: `fetch_url` opens with the page's title, which
+      the body then started below
+- [x] Reducer test: a `git_log` result with ten commits keeps ten in `output`,
+      live **and** through `resumeSession`, which had its own copy of the bug
+- [x] **A2 — twelve of twenty-six tools wear the "this changed something"
+      mark.** The `switch` named eleven and defaulted *fifteen* to `"bash"`;
+      three of those had earned it. `TOOL_KIND` names all twenty-six, and the
+      default is kept only for a tool the window has never heard of
+- [x] The two web tools are `Class::Net`, not `Class::Read` — they are hollow
+      because the glyph's question is whether the *project* changed. Net gets
+      its own colour in phase 4
+- [x] Test: every registry name has a glyph whose fill matches its `Class`,
+      and the tables have no stranger in them. The registry list is pinned in
+      `tools/mod.rs`, whose comment now says to update both tables
+- [x] **A3 — `ls` sent the model to a tool that does not exist.** Both the
+      description and the truncation note said "use `glob`"; both say `grep`
+      now. Building `glob` properly is phase 7
+- [x] And a guard against the next one: `no_description_names_a_tool_that_does
+      _not_exist` reads every backticked lower-case word in every description
+      and insists it is a tool or a listed non-tool. It caught one on its first
+      run
+- [x] **A4 — `title()` was `snake_case` with one letter capitalised**, so the
+      transcript said "Fetch url", "Todo write", "Bash output". `TOOL_NAME`
+      writes all twenty-six out: `Fetch`, `To-dos`, `Wait`, `Web search`
+- [x] **A4b — the row's spinner ignored reduced motion.** `.figy-spinner` was
+      slowed and `.figy-tool-spinner` is a different class. A transcript can
+      have a dozen turning at once
+
+## 2 · `headline` becomes a field
+
+The centrepiece. Everything after this depends on the window being *told*
+which line is the headline instead of slicing for it.
+
+- [ ] `ToolOutput { headline, body, detail }` in `tools/mod.rs:347`.
+      `text` for the provider stays `headline\n` + `body`, so the wire format
+      and the cache prefix do not change
+- [ ] All 26 tools converted. Mechanical, and the compiler finds every one
+- [ ] `TurnEvent::ToolFinished` carries `headline` (`session.rs:278`), mirrored
+      in `figycode-agent.ts:50`
+- [ ] The reducer stops guessing: `summarise()` and the `.slice(1)` in `body()`
+      both go, and A1's interim fix with them
+- [ ] A stored conversation from before this change still renders — the
+      restore path (`figycode-session.ts:180–221`) has only `text`, so it keeps
+      a first-line fallback. Test it with a fixture written by the old shape
+- [ ] Test: `ToolOutput`'s `text` is byte-identical to what each tool returned
+      before the change, for one call per tool
+
+## 3 · One grammar, one error shape
+
+- [ ] `headline(subject, outcome)` and `headline_with(subject, outcome, scale)`
+      in `tools/output.rs`
+- [ ] The 26 headlines rewritten to `<subject> — <outcome>[, <scale>]`, per the
+      table in `TOOL-PRESENTATION.md` §B2
+- [ ] `bash` gains its command back (dropped at `bash.rs:129` because the row
+      printed it three times — phase 4's row shows subject *or* headline, never
+      both, so that reasoning expires)
+- [ ] `git_show` stops printing its subject twice (`git.rs:419–421`)
+- [ ] `delete` stops saying "Moved", which is `move`'s verb
+- [ ] `assert_headline(&out)` — shape, ≤ 100 chars, no trailing stop — called
+      from **every tool's own test module**. The test is the deliverable here;
+      a convention with no test is this document again in six months
+- [ ] Every error reads `<tool>: <one line>[ — <next step>]`, lower case after
+      the prefix. Two in `mod.rs` (`:299`, `:308`) have no prefix today
+- [ ] **A size guard**: total result bytes for a fixed set of calls across the
+      registry does not grow. Every byte is re-sent on every remaining turn, so
+      a prettier result that is longer is a worse result
+
+## 4 · The row
+
+The visible half. Independent of phase 5.
+
+- [ ] `Class` rides on `ToolStarted` so the window has it without loading
+      `agent_tools()` (which it does only for `/tools` today,
+      `useAgentSurface.ts:224`). This is A2's real fix
+- [ ] `.figy-tool-row` becomes a 4-column grid — icon, verb, subject, scale +
+      caret — so a run of twenty calls aligns. It is `display: flex` with nine
+      conditional children today (`FigyBlocks.tsx:217–273`) and nothing after
+      the glyph lines up
+- [ ] Measure the verb column rather than guessing it: longest is
+      `Diagnostics` at 11.5px mono
+- [ ] `why` sits in the subject column's right half behind a `·`, so prose
+      never pushes the numbers around
+- [ ] lucide icons replace the nine Unicode glyphs (`◇ ◆ ▸ ▾ ○ ✓ ⌞ ◔ ✕ ›`),
+      13px, `strokeWidth={1.75}`, one per family — the mapping is in
+      `TOOL-PRESENTATION.md` §D2. `lucide-react` is already a dependency
+- [ ] Colour from `Class`: read muted, write teal, exec amber, net violet
+- [ ] The five states drawn deliberately — running, ok, empty, failed, refused.
+      `failed` and `refused` differ only by italics today
+      (`styles.css:13413–13420`)
+- [ ] **Copy and Retry on a failed row.** It is the row somebody looks at
+      longest and the only one with nothing to do about it
+- [ ] The row's scale comes from `detail` rather than from counting lines of
+      text (`FigyBlocks.tsx:203`) — `12 matches`, `3 problems`, `+84 −19`.
+      Needs phase 5's tagged detail for most tools; counts for the rest
+
+## 5 · The detail channel
+
+Tools fill `detail` well and the window reads six keys of it
+(`figycode-session.ts:837`). Ships tool by tool behind the existing `<pre>`,
+so a tool that has not been converted still works.
+
+- [ ] `detail` carries a `view` tag. Unknown or missing falls back to today's
+      `<pre>` — the fallback is what makes this incremental
+- [ ] `FigyToolViews.tsx`, one component per view
+- [ ] `file` — `read`. Numbered source, language-highlighted, range in the head
+- [ ] `matches` — `grep`, `references`. Path headers, and line numbers that
+      **open the editor at that line**
+- [ ] `diff` — `edit`, `write`, `git_diff`. The existing `<Diff>`, per file
+- [ ] `tree` — `ls`. Folders first, sizes right-aligned
+- [ ] `terminal` — `bash`, `bash_output`, `bash_wait`. `$ cmd`, output, exit badge
+- [ ] `problems` — `diagnostics`. Severity dot, line link, errors before warnings
+- [ ] `commits` — `git_log`, `git_show`, `git_blame`
+- [ ] `files` — `git_status`, `git_commit`. Status column, path, `+n −m`
+- [ ] `page` — `fetch_url`, `search_web`. Title, host, external link
+- [ ] A reducer test per view, plus one asserting the fallback on an unknown
+      `view`
+
+## 6 · Runs, and the card
+
+- [ ] Consecutive rows of the same family collapse after the third —
+      `Read · 4 files ▸`, opening to the individual rows. The biggest reduction
+      in transcript noise available, and pure frontend. Only worth doing once
+      rows align, which is why it is here and not in phase 4
+- [ ] The approval card takes phase 4's icons, so what you approved and what
+      ran wear the same mark. Its `◆ ▲ ?` (`FigyPrompt.tsx:62`) is a fourth
+      glyph vocabulary, and the comment at `:108` already says they should
+      match
+- [ ] A written question for each of the five tools that can ask.
+      `questionFor`'s fallback (`figycode-session.ts:963`) shows the person
+      `Run git_commit on …?` — the tool name, raw
+- [ ] An option carries an `effect` field. `answerOf` decides what "accept
+      edits" means by running `/allow all edits/i` over the label (`:986`) —
+      it works, and it is one copy-edit from silently not working
+
+## 7 · `glob`, if A3 is settled that way
+
+- [ ] `tools/glob.rs` — `(pattern, limit?)` over `fs_list_files`.
+      `TOOLS.md` §A has it; it is the cheapest tool in the registry and it
+      closes the dead-end advice properly rather than by deleting a sentence
+      the model benefits from
+- [ ] `ls`'s description and truncation note say `glob` again, truthfully
+
+---
+
+## What would make this not worth finishing
+
+Written down now, while it is still cheap to stop.
+
+- **Phase 3 makes results longer.** The size guard is not a formality; if one
+  grammar costs tokens on every turn of every session, the grammar is wrong and
+  not the guard.
+- **Phase 5 turns into a design project.** Nine views, each a day. If the
+  third one is taking a week, ship phases 1–4 and leave the `<pre>`: the
+  headline grammar is most of what this is for, and the views are the part
+  people notice second.
