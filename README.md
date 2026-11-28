@@ -1,21 +1,24 @@
 <p align="center">
-  <img src="public/logo.png" alt="Figylo icon" height="64" />
-  &nbsp;&nbsp;
-  <img src="public/figyterm.png" alt="Figylo" height="64" />
+  <img src="public/figylo-mark.png" alt="" height="72" />
+</p>
+
+<h1 align="center">Figylo</h1>
+
+<p align="center">
+  <strong>Seven programs in one window — a terminal, two coding agents, an editor,
+  a REST client, a drawing board and a browser. Fully local, MIT licensed.</strong>
 </p>
 
 <p align="center">
-  <strong>The open-source Fig alternative — a modern, intelligent terminal for macOS, Linux and Windows with autocomplete superpowers.</strong>
+  <a href="https://figylo.dev"><strong>figylo.dev</strong></a> —
+  <a href="https://figylo.dev/download">Download</a> ·
+  <a href="https://figylo.dev/services">Services</a> ·
+  <a href="https://figylo.dev/shortcuts">Shortcuts</a> ·
+  <a href="https://figylo.dev/faq">FAQ</a>
 </p>
 
 <p align="center">
-  <a href="https://figyterm.code4mk.org"><strong>figyterm.code4mk.org</strong></a> —
-  <a href="https://figyterm.code4mk.org/download">Download</a> ·
-  <a href="https://figyterm.code4mk.org/features">All features</a> ·
-  <a href="https://figyterm.code4mk.org/fig-alternative">vs Fig</a>
-</p>
-
-<p align="center">
+  <a href="#services">Services</a> •
   <a href="#features">Features</a> •
   <a href="#installation">Installation</a> •
   <a href="#code-editor">Editor</a> •
@@ -27,11 +30,28 @@
 
 ---
 
-Figylo is a fully local desktop terminal built with **Tauri 2**, **React**, and **Rust**. It brings IDE-level autocomplete to your command line — context-aware suggestions for git, docker, pnpm, npm, uv, and more — all running natively with zero network dependency.
+Figylo is a fully local desktop app built with **Tauri 2**, **React**, and **Rust**. It
+started as a terminal with IDE-level autocomplete — context-aware suggestions for git,
+docker, pnpm, npm, uv and more, running natively with zero network dependency — and grew
+into seven programs sharing one window.
 
-**Figylo is the open-source successor to [Fig](https://github.com/withfig/autocomplete)**, whose standalone autocomplete app was acquired by AWS in 2023 and [sunset on 1 September 2024](https://github.com/aws/amazon-q-developer-cli-autocomplete). Figylo reads the same completion spec format Fig used, so the community specs written for it still work — without an account, a login or a network connection, and on Linux and Windows as well as macOS.
+## Services
 
-> **Not to be confused with:** *Fig* (withfig/fig.io, discontinued) or *figterm*, Fig's shell integration shim. Figylo is an independent MIT-licensed project, unaffiliated with Fig or Amazon Web Services.
+Every launch opens on the services screen. Click one to open it in a window; set a
+**primary** from that window's own title bar and it fills the app, with everything else
+floating over it. Minimized windows collect in a dock you can drag out of the way, and
+nothing stops when a window is closed — a pty, a request in flight and an unsaved buffer
+all carry on.
+
+| Service | What it is | Shortcut |
+|---------|-----------|----------|
+| **Figy Terminal** | Panes, tabs, search, history and a command palette — the terminal fundamentals, done properly | `⌘⇧S` |
+| **Claude Code** | A project-shaped window for the Claude Code CLI, where switching projects never kills the conversation you left running | `⌘⇧A` |
+| **Figy Harness** | Figylo's own coding agent: a turn loop in Rust, a sandbox that already existed, and language-server tools no CLI agent can offer | `⌘⇧G` |
+| **Figy Code Editor** | A real editor over the shell — CodeMirror 6, file tabs, a file tree, a fuzzy finder and project-wide search | `⌘⇧E` |
+| **Figy Man** | A REST client in the terminal, with your existing collections imported and exported unharmed | `⌘⇧H` |
+| **Figy Drawing** | An Excalidraw canvas and a rich-text notes pane, saved as named projects, autosaved as you draw | `⌘⇧X` |
+| **Figy Browser** | A real native webview with tabs and an address bar — not an iframe, so sites that refuse to be framed load normally | `⌘⇧B` |
 
 ## Features
 
@@ -39,12 +59,12 @@ Figylo is a fully local desktop terminal built with **Tauri 2**, **React**, and 
 - **Spec-based Engine** — Compatible with Fig's spec format for community-driven command completions
 - **Split Panes** — Up to 4 resizable terminal panes per tab (Cmd+D / Cmd+Shift+D)
 - **Multiple Tabs** — Browser-style tab bar with drag-to-reorder and rename support
-- **Embedded Browser** — In-app browser modal with tabs, address bar, and back/forward/reload (`⌘⇧B`); uses a native child webview so real sites load (not an iframe). On Linux it's positioned through a `gtk::Fixed` of our own, since Tauri can't place child webviews on GTK ([tauri#10420](https://github.com/tauri-apps/tauri/issues/10420))
-- **Embedded Code Editor** — A real editor beside the shell (`⌘⇧E`): CodeMirror 6, file tabs, a breadcrumb, and a resizable file tree. Opt-in [language server support](docs/LSP.md) for diagnostics, hover, completion, go-to-definition and rename, using the servers you already have installed. Click a `path:line:col` in terminal output and it opens there. Atomic saves with conflict detection, CRLF and BOM preserved, crash-safe drafts. Workspaces remember their own open tabs; fuzzy file finder (`⌘P`) and streamed project search (`⌘⇧F`). Loaded on first open, so it costs nothing at launch — see [the design notes](docs/CODE-EDITOR.md)
+- **Figy Browser** — In-app browser with tabs, address bar, and back/forward/reload (`⌘⇧B`); uses a native child webview so real sites load (not an iframe). On Linux it's positioned through a `gtk::Fixed` of our own, since Tauri can't place child webviews on GTK ([tauri#10420](https://github.com/tauri-apps/tauri/issues/10420))
+- **Figy Code Editor** — A real editor beside the shell (`⌘⇧E`): CodeMirror 6, file tabs, a breadcrumb, and a resizable file tree. Opt-in [language server support](docs/LSP.md) for diagnostics, hover, completion, go-to-definition and rename, using the servers you already have installed. Click a `path:line:col` in terminal output and it opens there. Atomic saves with conflict detection, CRLF and BOM preserved, crash-safe drafts. Workspaces remember their own open tabs; fuzzy file finder (`⌘P`) and streamed project search (`⌘⇧F`). Loaded on first open, so it costs nothing at launch — see [the design notes](docs/CODE-EDITOR.md)
 - **Git in the Editor** — Changed files badged in the tree, changed lines marked in the gutter, a branch indicator in the status bar, and a GitHub Desktop-style panel: tick the files, write a summary, commit. A history tab where a commit opens into a drawer with its message and files, plus fetch and push. Discards to the trash, and runs your own `git`, so your hooks and credential helper apply
 - **A Real Diff Viewer** — Unified or split, with word-level highlighting inside changed lines, and five presets (GitHub, GitLab, VS Code, delta, plain `git diff`) so it reads like the tool you already use
 - **Markdown Preview** — GitHub-flavoured rendering with a live outline, scroll synced both ways, and clickable in-page and sibling-file links. No `dangerouslySetInnerHTML` anywhere, so a document can't inject markup
-- **Command History Search** — Fuzzy-search past commands with picture-in-picture mode (`⌘R`)
+- **Command History Search** — Fuzzy-search past commands (`⌘R`)
 - **System Monitor** — Live CPU and memory charts in a draggable modal (`⌘⇧M`)
 - **Terminal Search** — Find text in the active pane (`⌘F`)
 - **Command Palette** — Every action the app has, searchable, each spelled for the platform you're on (`⌘⇧P`)
@@ -228,8 +248,6 @@ After install:
 | `⌘ R` | `Ctrl+Shift+R` | Search command history |
 | `⌘ C` | `Ctrl+Shift+C` | Copy selection |
 | `⌘ V` | `Ctrl+Shift+V` | Paste |
-| `⌘ ⇧ B` | `Ctrl+Shift+B` | Open browser |
-| `⌘ ⇧ E` | `Ctrl+Shift+E` | Open code editor |
 | `⌘ ⇧ M` | `Ctrl+Shift+M` | System monitor |
 | `⌘ ⇧ L` | `Ctrl+Shift+L` | Toggle light/dark theme |
 | `⌘ ⇧ P` | `Ctrl+Shift+P` | Command palette |
@@ -240,6 +258,24 @@ After install:
 | `Tab` | `Tab` | Accept autocomplete suggestion |
 | `↑ ↓` | `↑ ↓` | Navigate suggestions |
 | `Esc` | `Esc` | Dismiss suggestions |
+
+### Opening a service
+
+Each opens in a window over whatever is primary. Pressing the chord again closes it.
+
+| macOS | Linux / Windows | Service |
+|-------|----------------|---------|
+| `⌘ ⇧ S` | `Ctrl+Shift+S` | Figy Terminal |
+| `⌘ ⇧ A` | `Ctrl+Shift+A` | Claude Code |
+| `⌘ ⇧ G` | `Ctrl+Shift+G` | Figy Harness |
+| `⌘ ⇧ E` | `Ctrl+Shift+E` | Figy Code Editor |
+| `⌘ ⇧ H` | `Ctrl+Shift+H` | Figy Man |
+| `⌘ ⇧ X` | `Ctrl+Shift+X` | Figy Drawing |
+| `⌘ ⇧ B` | `Ctrl+Shift+B` | Figy Browser |
+
+`S` is for shell: `T` and `D`, the letters the terminal would want, are new-tab and
+split. The terminal's own verbs — new tab, the splits, close pane, clear, the palette —
+live in the **Shell** menu in its tab strip as well as on these chords.
 
 Shell-native shortcuts (`Ctrl+C`, `Ctrl+D`, `Ctrl+Z`, `Ctrl+L`, `Ctrl+R`) pass through
 directly. That's why the second column uses `Ctrl+Shift` rather than plain `Ctrl`, the
@@ -375,11 +411,10 @@ is a feature of its own.
 
 **Workspaces** each remember their own open tabs and expanded folders, can be
 starred, and are switched from a picker (click the folder name in the
-breadcrumb). Both the editor and the browser can go picture-in-picture or
-fullscreen, and clicking one brings it to the front.
+breadcrumb). Like every service it can be maximized, minimized, made the
+primary, or left floating — clicking one brings it to the front.
 
-Deliberately absent for now: git decorations in the tree, diffing, and a
-language server. Reasons and a plan are in [docs/CODE-EDITOR.md](docs/CODE-EDITOR.md).
+Design notes and what is still unproven: [docs/CODE-EDITOR.md](docs/CODE-EDITOR.md).
 
 ## Supported Command Specs
 
@@ -406,7 +441,8 @@ Adding a new spec is straightforward — see the [Spec Authoring Guide](docs/SPE
 │  ├── xterm.js (terminal rendering)         │
 │  ├── Autocomplete engine (spec-based)      │
 │  ├── Split panes (react-resizable-panels)  │
-│  ├── Browser modal (native child webview)  │
+│  ├── Service catalogue (names, chords)     │
+│  ├── Browser (native child webview)        │
 │  ├── Code editor (CodeMirror 6, in-webview)│
 │  └── Settings & theme management           │
 ├─────────────────────────────────────────────┤
@@ -458,18 +494,24 @@ npm run tauri build
 ### Project Structure
 
 ```
-figyterm/
+figyterm/                         # the clone directory; the repo kept its name
 ├── src/                          # Frontend (React + TypeScript)
 │   ├── components/
-│   │   ├── AppShell/             # Main layout, tab & pane management
-│   │   ├── Browser/              # Embedded browser modal
-│   │   ├── Editor/               # Code editor: surface, tabs, tree, preview
+│   │   ├── AppShell/             # Shell: panes, the primary slot, minimized dock
+│   │   ├── Services/             # The services screen every launch opens on
+│   │   ├── Shared/               # One mark, one title, one set of window controls
+│   │   ├── Api/                  # Figy Man — REST client
+│   │   ├── Browser/              # Figy Browser — native child webview
+│   │   ├── Claude/               # Claude Code window
+│   │   ├── Drawing/              # Figy Drawing — Excalidraw + notes
+│   │   ├── Editor/               # Figy Code Editor: surface, tabs, tree, preview
 │   │   │   └── lsp/              # CodeMirror ⇄ LSP: diagnostics, hover, actions
-│   │   ├── Overlay/              # Overlay portal & error boundary
-│   │   ├── Terminal/             # Terminal, TabBar, HistorySearch, SystemMonitor
-│   │   └── Settings/             # Settings modal (tabbed)
-│   ├── hooks/                    # Draggable modals, file watching
-│   ├── services/                 # Autocomplete, browser & editor IPC, specs
+│   │   ├── FigyCode/             # Figy Harness — Figylo's own coding agent
+│   │   ├── Overlay/              # Overlay portal, stacking & error boundary
+│   │   ├── Terminal/             # Figy Terminal: panes, tab strip, Shell menu
+│   │   └── Settings/             # Settings, scoped to the app or the terminal
+│   ├── hooks/                    # Draggable windows, the primary slot, file watching
+│   ├── services/                 # The service catalogue, autocomplete, IPC, specs
 │   │   └── lsp/                  # Language-server client, lifecycle, positions
 │   ├── specs/                    # Command completion specs (git, docker, etc.)
 │   ├── stores/                   # Zustand stores (settings, theme, editor)
@@ -516,7 +558,8 @@ figyterm/
 - [x] Embedded code editor with file tree (`⌘⇧E`)
 - [x] Markdown preview with a synced outline
 - [x] Language server support in the editor, opt-in per language
-- [ ] Git status in the editor's file tree and gutter
+- [x] Git status in the editor's file tree and gutter
+- [x] Seven services in one window, any of them primary
 - [ ] Plugin system for custom specs
 - [ ] AI-powered command suggestions (local models)
 - [ ] Snippet management
