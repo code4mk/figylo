@@ -38,6 +38,13 @@ interface TabBarProps {
    * terminal that put it on the right would be the odd one.
    */
   leading?: ReactNode;
+  /**
+   * The Shell menu, right after the name of the thing it acts on.
+   *
+   * Before the tabs rather than after them: it belongs to the terminal, and
+   * the tabs are the terminal's content.
+   */
+  menu?: ReactNode;
   /** Drags the frame, when this strip is a floating window's handle. */
   onDragHandle?: (e: React.PointerEvent) => void;
 }
@@ -53,6 +60,7 @@ export function TabBar({
   onNextTab,
   controls,
   leading,
+  menu,
   onDragHandle,
 }: TabBarProps) {
   const [renameModal, setRenameModal] = useState<{ id: string; title: string } | null>(null);
@@ -194,6 +202,8 @@ export function TabBar({
             Figy Terminal
           </span>
         </div>
+
+        {menu && <div className="flex items-center h-[32px] mr-1 flex-shrink-0">{menu}</div>}
 
         {/* Global nav arrows */}
         {tabs.length > 1 && (

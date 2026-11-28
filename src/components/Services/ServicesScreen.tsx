@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
+import { open as openExternal } from "@tauri-apps/plugin-shell";
 import { FigyMark } from "../Shared/FigyMark";
 import { ArrowLeft, Undo2 } from "lucide-react";
 import { OverlayPortal } from "../Overlay/OverlayPortal";
@@ -10,6 +18,7 @@ import {
   type ServiceId,
 } from "../../services/catalog";
 import { keys } from "../../services/shortcuts";
+import { AUTHOR, AUTHOR_URL, SITE_URL, currentYear } from "../../services/site";
 
 /**
  * The screen every launch opens on: everything this app can be.
@@ -59,6 +68,29 @@ interface ServicesScreenProps {
   onRemovePrimary?: () => void;
   /** Over a primary rather than instead of one. */
   asModal?: boolean;
+}
+
+/**
+ * A link out of the app, to a browser.
+ *
+ * A real anchor, so it is announced as a link and its address can be copied,
+ * but the default is prevented: following it in place would navigate the
+ * webview off the app and leave no way back. `openExternal` hands it to the
+ * system browser, which is where a website belongs.
+ */
+function SiteLink({ href, children }: { href: string; children: ReactNode }) {
+  return (
+    <a
+      href={href}
+      onClick={(event) => {
+        event.preventDefault();
+        void openExternal(href).catch(() => {});
+      }}
+      className="rounded text-ft-text-secondary underline-offset-2 transition-colors hover:text-ft-text hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-ft-accent"
+    >
+      {children}
+    </a>
+  );
 }
 
 export function ServicesScreen({
@@ -298,6 +330,23 @@ export function ServicesScreen({
             );
           })}
         </div>
+
+        {/*
+          The footer belongs to the page, not to the modal.
+
+          As a modal this list is a picker raised over work in progress, and a
+          copyright line at the bottom of a picker is clutter. As the page the
+          window opens on, with nothing behind it, it is the one surface this
+          app has that can say whose it is.
+        */}
+        {!asModal && (
+          <footer className="mt-10 flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-t border-ft-border-subtle pt-6 text-[11.5px] text-ft-text-muted">
+            <span>
+              © {currentYear()} <SiteLink href={AUTHOR_URL}>{AUTHOR}</SiteLink>
+            </span>
+            <SiteLink href={SITE_URL}>Figylo</SiteLink>
+          </footer>
+        )}
       </div>
     </div>
   );

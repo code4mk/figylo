@@ -140,28 +140,14 @@ export function TerminalWindow({
     return () => window.removeEventListener("resize", follow);
   }, [fullscreen, place]);
 
-  const settingsButton = (
-    <button
-      className="tab-nav-btn flex items-center justify-center w-6 h-6 rounded"
-      onPointerDown={(e) => e.stopPropagation()}
-      onClick={onOpenSettings}
-      title="Terminal settings"
-      aria-label="Terminal settings"
-    >
-      <SettingsIcon size={12} />
-    </button>
-  );
-
   /*
-    The terminal's own settings either way; maximize and close only as a
-    window. Both of those are answers to "put this away", and the primary is
-    what is left when everything is put away.
+    Maximize and close only as a window — both are answers to "put this away",
+    and the primary is what is left when everything is put away. Settings is
+    not up here at all any more; it is in the footer, where the other services
+    keep theirs.
   */
-  const controls = docked ? (
-    settingsButton
-  ) : (
+  const controls = docked ? null : (
     <>
-      {settingsButton}
       <MakePrimary id="figy-terminal" />
       <button
         className="tab-nav-btn flex items-center justify-center w-6 h-6 rounded"
@@ -221,31 +207,55 @@ export function TerminalWindow({
       <div className="flex-1 relative min-h-0 overflow-hidden">{children}</div>
 
       {/*
-        Resizable like the other six, and in the same corner.
+        The terminal's own footer.
 
-        `.editor-resize-handle` carries no position of its own — everywhere
-        else it is the last child of a horizontal status bar, which lands it
-        bottom-right for free. This window has no status bar, so as a child of
-        a column it sat bottom-*left*. Pinning it to the frame's corner puts it
-        where the other six are, and costs the terminal no height.
+        Every other service draws a bar along its bottom and keeps its own
+        settings in it; the terminal had neither, because the app's status bar
+        used to stand in for one. It does not any more, and a settings button
+        wedged between maximize and close was the terminal asking the window
+        chrome to hold something that belongs to the terminal.
 
-        Absent as the primary for the same reason the drag handle is: the
-        primary is the size of the slot and there is nothing to resize it
-        against.
+        `h-7` matches the status bars the other six draw, so a service swapped
+        into the slot does not change height.
       */}
-      {!docked && (
-        <div
-          className="editor-resize-handle absolute bottom-0 right-0 z-10"
-          onPointerDown={(e) => onResizeStart(e, "se")}
-          title="Resize"
-          role="separator"
-          aria-orientation="horizontal"
+      <div className="flex h-7 shrink-0 items-center justify-end gap-1 border-t border-ft-border-subtle bg-ft-surface px-2">
+        <button
+          className="tab-nav-btn flex h-[18px] items-center gap-1.5 rounded px-1.5 text-[10px]"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={onOpenSettings}
+          title="Terminal settings — font, cursor, shell, prompt"
+          aria-label="Terminal settings"
         >
-          <svg width="10" height="10" viewBox="0 0 10 10" className="editor-resize-icon">
-            <path d="M9 1L1 9M9 5L5 9" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
-          </svg>
-        </div>
-      )}
+          <SettingsIcon size={11} />
+          Settings
+        </button>
+
+        {/*
+          And the grip, last in the bar, which is where the other six put
+          theirs — `.editor-resize-handle` carries no position of its own, so
+          being the last child of a horizontal bar is what lands it in the
+          corner. It had to be pinned there by hand while the terminal had no
+          bar to be last in.
+
+          Absent as the primary for the same reason the drag handle is: the
+          primary is the size of the slot and there is nothing to resize it
+          against.
+        */}
+        {!docked && (
+          <div
+            className="editor-resize-handle -mr-1"
+            onPointerDown={(e) => onResizeStart(e, "se")}
+            title="Resize"
+            role="separator"
+            aria-orientation="horizontal"
+          >
+            <svg width="10" height="10" viewBox="0 0 10 10" className="editor-resize-icon">
+              <path d="M9 1L1 9M9 5L5 9" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+            </svg>
+          </div>
+        )}
+      </div>
+
     </div>
   );
 

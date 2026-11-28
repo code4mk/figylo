@@ -30,6 +30,7 @@ import type { EditorOpenRequest } from "../Editor/EditorModal";
 import type { ClaudeMentionRequest } from "../Claude/ClaudeModal";
 import { isMac, EMBEDDED_BROWSER_SUPPORTED } from "../../services/platform";
 import { TerminalWindow } from "../Terminal/TerminalWindow";
+import { ShellMenu } from "../Terminal/ShellMenu";
 import { ServicesScreen } from "../Services/ServicesScreen";
 import { type ServiceId } from "../../services/catalog";
 import { PrimaryChromeProvider } from "./PrimaryChrome";
@@ -1248,6 +1249,17 @@ export function AppShell() {
                 onNextTab={switchToNextTab}
                 controls={controls}
                 leading={leading}
+                menu={
+                  <ShellMenu
+                    onNewTab={handleNewTab}
+                    onNewTabSameDir={handleNewTabInSameDir}
+                    onSplitRight={() => handleSplitPane("horizontal")}
+                    onSplitDown={() => handleSplitPane("vertical")}
+                    onClosePane={() => handleClosePane()}
+                    onClearTerminal={handleClearTerminal}
+                    onCommandPalette={() => setCommandPaletteOpen(true)}
+                  />
+                }
                 onDragHandle={onDragHandle}
               />
             </div>
