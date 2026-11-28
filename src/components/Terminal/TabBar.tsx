@@ -1,4 +1,5 @@
-import { useState, useRef, useEffect, Fragment, useCallback } from "react";
+import { useState, useRef, useEffect, Fragment, useCallback, type ReactNode } from "react";
+import { ServiceTitle } from "../Shared/ServiceTitle";
 import { Dialog, Transition } from "@headlessui/react";
 import { TerminalSquare, X, Plus, Pencil, Columns2, ChevronLeft, ChevronRight } from "lucide-react";
 import { SHORTCUTS, text } from "../../services/shortcuts";
@@ -20,9 +21,48 @@ interface TabBarProps {
   onReorderTabs?: (fromIndex: number, toIndex: number) => void;
   onPrevTab?: () => void;
   onNextTab?: () => void;
+  /**
+   * The window controls for the frame this strip is the chrome of.
+   *
+   * The terminal is a service like the other six now, so it needs the same
+   * minimize/maximize/close — and its tab strip is the only bar it has, the
+   * way the editor's tab strip is. Empty when the terminal is the base, which
+   * has nothing to minimize or close to.
+   */
+  controls?: ReactNode;
+  /**
+   * Goes at the left end, where the logo used to be.
+   *
+   * For the way back to the services screen when the terminal is the primary.
+   * Every other service puts that button at the left of its own bar, and a
+   * terminal that put it on the right would be the odd one.
+   */
+  leading?: ReactNode;
+  /**
+   * The Shell menu, right after the name of the thing it acts on.
+   *
+   * Before the tabs rather than after them: it belongs to the terminal, and
+   * the tabs are the terminal's content.
+   */
+  menu?: ReactNode;
+  /** Drags the frame, when this strip is a floating window's handle. */
+  onDragHandle?: (e: React.PointerEvent) => void;
 }
 
-export function TabBar({ tabs, onTabClick, onTabClose, onNewTab, onRenameTab, onReorderTabs, onPrevTab, onNextTab }: TabBarProps) {
+export function TabBar({
+  tabs,
+  onTabClick,
+  onTabClose,
+  onNewTab,
+  onRenameTab,
+  onReorderTabs,
+  onPrevTab,
+  onNextTab,
+  controls,
+  leading,
+  menu,
+  onDragHandle,
+}: TabBarProps) {
   const [renameModal, setRenameModal] = useState<{ id: string; title: string } | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const [hoveredTab, setHoveredTab] = useState<string | null>(null);
@@ -143,11 +183,43 @@ export function TabBar({ tabs, onTabClick, onTabClose, onNewTab, onRenameTab, on
 
   return (
     <>
-      <div className="tab-bar flex items-end h-[40px] pt-[6px] pl-[72px] pr-2 gap-0 overflow-x-auto no-drag drag-region select-none">
-        {/* Logo */}
-        <div className="flex items-center h-[32px] px-2 flex-shrink-0 no-drag">
-          <img src="/logo.png" alt="FigyTerm" className="h-4 w-auto" />
-        </div>
+      {/*
+        The whole strip is the drag handle, and says so on hover — which is
+        what the other six windows' title bars do and this one did not,
+        because only the empty stretch at the end carried the handler. A bar
+        you can drag but that never offers to be dragged is a bar nobody tries.
+
+        `onPointerDownCapture` rather than `onPointerDown`, so the strip is
+        asked before a tab is: tabs reorder on pointer-down and do not stop
+        propagation, so bubbling would have let one drag do both. The guard is
+        what keeps them theirs.
+      */}
+      <div
+        className={`tab-bar flex items-end h-[40px] pt-[6px] pl-2 pr-2 gap-0 overflow-x-auto no-drag select-none ${
+          onDragHandle ? "cursor-grab active:cursor-grabbing" : ""
+        }`}
+        onPointerDownCapture={(event) => {
+          if (!onDragHandle) return;
+          const target = event.target as HTMLElement;
+          if (target.closest("button, [data-tab-index]")) return;
+          onDragHandle(event);
+        }}
+      >
+        {leading && (
+          <div className="flex items-center h-[32px] flex-shrink-0">{leading}</div>
+        )}
+
+        {/*
+          The mark and the name, the way the other six windows carry theirs.
+
+          This strip had a bare logo while it was the app's own chrome and the
+          terminal was simply what the window was. Now it is one service among
+          seven and it says which — a window titled "FigyCode" beside one
+          titled nothing was the inconsistency.
+        */}
+        <ServiceTitle id="figy-terminal" className="h-[32px] px-2" />
+
+        {menu && <div className="flex items-center h-[32px] mr-1 flex-shrink-0">{menu}</div>}
 
         {/* Global nav arrows */}
         {tabs.length > 1 && (
@@ -257,7 +329,25 @@ export function TabBar({ tabs, onTabClick, onTabClose, onNewTab, onRenameTab, on
           <Plus size={13} strokeWidth={2} />
         </button>
 
-        <div className="flex-1 drag-region" />
+        {/*
+          The empty stretch, which as the primary is what moves the OS window
+          — there is no frame to move then, and this is what the strip meant
+          before the terminal had one. As a window the strip above handles it.
+        */}
+        <div className={`flex-1 self-stretch ${onDragHandle ? "" : "drag-region"}`} />
+
+        {/*
+          `h-[32px]`, like the title, the menu and the tabs beside it.
+
+          The strip is `items-end`, because tabs sit on a baseline rather than
+          in the middle of it. A wrapper with no height is only as tall as the
+          buttons inside it, so these three were bottom-aligned to the strip
+          and rode a few pixels below the row everything else sits in. Given
+          the row's height they centre in it instead.
+        */}
+        {controls && (
+          <div className="flex items-center h-[32px] gap-0.5 flex-shrink-0 ml-1">{controls}</div>
+        )}
       </div>
 
       {/* Floating drag ghost */}

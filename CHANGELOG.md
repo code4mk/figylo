@@ -1,6 +1,8 @@
 # Changelog
 
-All notable changes to FigyTerm are documented here.
+All notable changes to Figylo are documented here. Entries under released
+versions keep the name the release actually shipped under, which for everything
+below 0.2.0 is FigyTerm.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
@@ -9,7 +11,7 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 - `install.sh` — a one-line macOS installer:
-  `curl -fsSL https://raw.githubusercontent.com/code4mk/figyterm/main/install.sh | sh`.
+  `curl -fsSL https://raw.githubusercontent.com/code4mk/figylo/main/install.sh | sh`.
   Because `curl` doesn't apply macOS quarantine (browsers do), this installs with no
   Gatekeeper dialog and no `xattr` step. Detects architecture, verifies the app bundle,
   and cleans up its mount on any failure path.
@@ -83,9 +85,9 @@ malformed tag (missing the `v` prefix). Skip to [0.0.11].
 Initial releases: terminal emulation, tabs and split panes, Fig-style autocomplete
 specs, and the settings system.
 
-[Unreleased]: https://github.com/code4mk/figyterm/compare/v0.0.11...HEAD
-[0.0.11]: https://github.com/code4mk/figyterm/releases/tag/v0.0.11
-[0.0.9]: https://github.com/code4mk/figyterm/releases/tag/v0.0.9
-[0.0.6]: https://github.com/code4mk/figyterm/releases/tag/v0.0.6
-[0.0.5]: https://github.com/code4mk/figyterm/releases/tag/v0.0.5
-[0.0.4]: https://github.com/code4mk/figyterm/releases/tag/v0.0.4
+[Unreleased]: https://github.com/code4mk/figylo/compare/v0.0.11...HEAD
+[0.0.11]: https://github.com/code4mk/figylo/releases/tag/v0.0.11
+[0.0.9]: https://github.com/code4mk/figylo/releases/tag/v0.0.9
+[0.0.6]: https://github.com/code4mk/figylo/releases/tag/v0.0.6
+[0.0.5]: https://github.com/code4mk/figylo/releases/tag/v0.0.5
+[0.0.4]: https://github.com/code4mk/figylo/releases/tag/v0.0.4

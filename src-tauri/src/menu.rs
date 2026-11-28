@@ -8,18 +8,14 @@ pub const MENU_HELP_RELEASES: &str = "help_releases";
 pub const MENU_HELP_ISSUE: &str = "help_report_issue";
 pub const MENU_HELP_LICENSE: &str = "help_license";
 
-const URL_DOCS: &str = "https://github.com/code4mk/figyterm#readme";
-const URL_RELEASES: &str = "https://github.com/code4mk/figyterm/releases";
-const URL_ISSUE: &str = "https://github.com/code4mk/figyterm/issues/new";
-const URL_LICENSE: &str = "https://github.com/code4mk/figyterm/blob/main/LICENSE";
+const URL_DOCS: &str = "https://github.com/code4mk/figylo#readme";
+const URL_RELEASES: &str = "https://github.com/code4mk/figylo/releases";
+const URL_ISSUE: &str = "https://github.com/code4mk/figylo/issues/new";
+const URL_LICENSE: &str = "https://github.com/code4mk/figylo/blob/main/LICENSE";
 
 pub const MENU_NEW_WINDOW: &str = "shell_new_window";
-pub const MENU_NEW_TAB: &str = "shell_new_tab";
-pub const MENU_NEW_TAB_SAME_DIR: &str = "shell_new_tab_same_dir";
-pub const MENU_SPLIT_RIGHT: &str = "shell_split_right";
-pub const MENU_SPLIT_DOWN: &str = "shell_split_down";
-pub const MENU_CLOSE_PANE: &str = "shell_close_pane";
-pub const MENU_CLEAR_TERMINAL: &str = "shell_clear_terminal";
+pub const MENU_ALL_SERVICES: &str = "shell_all_services";
+pub const MENU_TERMINAL: &str = "shell_terminal";
 pub const MENU_BROWSER: &str = "shell_browser";
 pub const MENU_EDITOR: &str = "shell_editor";
 pub const MENU_CLAUDE: &str = "shell_claude";
@@ -27,7 +23,6 @@ pub const MENU_FIGY_CODE: &str = "shell_figy_code";
 pub const MENU_DRAWING: &str = "shell_drawing";
 pub const MENU_API: &str = "shell_api";
 pub const MENU_MONITOR: &str = "shell_monitor";
-pub const MENU_COMMAND_PALETTE: &str = "shell_command_palette";
 pub const MENU_SETTINGS: &str = "shell_settings";
 pub const MENU_TOGGLE_THEME: &str = "shell_toggle_theme";
 pub const MENU_COPY: &str = "edit_copy";
@@ -42,12 +37,8 @@ pub const MENU_REDO: &str = "edit_redo";
 pub const MENU_SELECT_ALL: &str = "edit_select_all";
 
 const EVENT_NEW_WINDOW: &str = "menu://new-window";
-const EVENT_NEW_TAB: &str = "menu://new-tab";
-const EVENT_NEW_TAB_SAME_DIR: &str = "menu://new-tab-same-dir";
-const EVENT_SPLIT_RIGHT: &str = "menu://split-right";
-const EVENT_SPLIT_DOWN: &str = "menu://split-down";
-const EVENT_CLOSE_PANE: &str = "menu://close-pane";
-const EVENT_CLEAR_TERMINAL: &str = "menu://clear-terminal";
+const EVENT_ALL_SERVICES: &str = "menu://all-services";
+const EVENT_TERMINAL: &str = "menu://terminal";
 const EVENT_BROWSER: &str = "menu://browser";
 const EVENT_EDITOR: &str = "menu://editor";
 const EVENT_CLAUDE: &str = "menu://claude";
@@ -55,7 +46,6 @@ const EVENT_FIGY_CODE: &str = "menu://figy-code";
 const EVENT_DRAWING: &str = "menu://drawing";
 const EVENT_API: &str = "menu://api";
 const EVENT_MONITOR: &str = "menu://monitor";
-const EVENT_COMMAND_PALETTE: &str = "menu://command-palette";
 const EVENT_SETTINGS: &str = "menu://settings";
 const EVENT_TOGGLE_THEME: &str = "menu://toggle-theme";
 const EVENT_CHECK_UPDATES: &str = "menu://check-updates";
@@ -147,59 +137,37 @@ pub fn build_app_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         true,
         accel("CmdOrCtrl+N", "Ctrl+Shift+N"),
     )?;
-    let new_tab = MenuItem::with_id(
+    // The way back to the screen the app opens on. It heads the list of
+    // services because it is the list of services — the entries under it open
+    // one over the primary, which is the other thing you can do with them.
+    let all_services = MenuItem::with_id(
         app,
-        MENU_NEW_TAB,
-        label("New Tab", "Ctrl+Shift+T"),
+        MENU_ALL_SERVICES,
+        "All Services",
         true,
-        accel("CmdOrCtrl+T", "Ctrl+Shift+T"),
+        None::<&str>,
     )?;
-    let new_tab_same_dir = MenuItem::with_id(
+    // The terminal is a service like the other six and belongs in the list
+    // with them, chord and all. `S` for shell: `T` and `D`, the letters it
+    // would want, are new-tab and split.
+    let terminal = MenuItem::with_id(
         app,
-        MENU_NEW_TAB_SAME_DIR,
-        label("New Tab in Same Directory", "Ctrl+Alt+T"),
+        MENU_TERMINAL,
+        label("Figy Terminal", "Ctrl+Shift+S"),
         true,
-        accel("CmdOrCtrl+Shift+T", "Ctrl+Alt+T"),
-    )?;
-    let split_right = MenuItem::with_id(
-        app,
-        MENU_SPLIT_RIGHT,
-        label("Split Pane Right", "Ctrl+Shift+D"),
-        true,
-        accel("CmdOrCtrl+D", "Ctrl+Shift+D"),
-    )?;
-    let split_down = MenuItem::with_id(
-        app,
-        MENU_SPLIT_DOWN,
-        label("Split Pane Down", "Ctrl+Alt+D"),
-        true,
-        accel("CmdOrCtrl+Shift+D", "Ctrl+Alt+D"),
-    )?;
-    let close_pane = MenuItem::with_id(
-        app,
-        MENU_CLOSE_PANE,
-        label("Close Pane", "Ctrl+Shift+W"),
-        true,
-        accel("CmdOrCtrl+Shift+W", "Ctrl+Shift+W"),
-    )?;
-    let clear_terminal = MenuItem::with_id(
-        app,
-        MENU_CLEAR_TERMINAL,
-        label("Clear Terminal", "Ctrl+Shift+K"),
-        true,
-        accel("CmdOrCtrl+K", "Ctrl+Shift+K"),
+        accel("CmdOrCtrl+Shift+S", "Ctrl+Shift+S"),
     )?;
     let browser = MenuItem::with_id(
         app,
         MENU_BROWSER,
-        label("Browser", "Ctrl+Shift+B"),
+        label("Figy Browser", "Ctrl+Shift+B"),
         true,
         accel("CmdOrCtrl+Shift+B", "Ctrl+Shift+B"),
     )?;
     let editor = MenuItem::with_id(
         app,
         MENU_EDITOR,
-        label("Code Editor", "Ctrl+Shift+E"),
+        label("Figy Code Editor", "Ctrl+Shift+E"),
         true,
         accel("CmdOrCtrl+Shift+E", "Ctrl+Shift+E"),
     )?;
@@ -213,21 +181,21 @@ pub fn build_app_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let figy_code = MenuItem::with_id(
         app,
         MENU_FIGY_CODE,
-        label("FigyCode", "Ctrl+Shift+G"),
+        label("Figy Harness", "Ctrl+Shift+G"),
         true,
         accel("CmdOrCtrl+Shift+G", "Ctrl+Shift+G"),
     )?;
     let drawing = MenuItem::with_id(
         app,
         MENU_DRAWING,
-        label("Drawing", "Ctrl+Shift+X"),
+        label("Figy Drawing", "Ctrl+Shift+X"),
         true,
         accel("CmdOrCtrl+Shift+X", "Ctrl+Shift+X"),
     )?;
     let api = MenuItem::with_id(
         app,
         MENU_API,
-        label("API Client", "Ctrl+Shift+H"),
+        label("Figy Man", "Ctrl+Shift+H"),
         true,
         accel("CmdOrCtrl+Shift+H", "Ctrl+Shift+H"),
     )?;
@@ -237,13 +205,6 @@ pub fn build_app_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         label("System Monitor", "Ctrl+Shift+M"),
         true,
         accel("CmdOrCtrl+Shift+M", "Ctrl+Shift+M"),
-    )?;
-    let command_palette = MenuItem::with_id(
-        app,
-        MENU_COMMAND_PALETTE,
-        label("Command Palette", "Ctrl+Shift+P"),
-        true,
-        accel("CmdOrCtrl+Shift+P", "Ctrl+Shift+P"),
     )?;
     let toggle_theme = MenuItem::with_id(
         app,
@@ -272,7 +233,7 @@ pub fn build_app_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let help_docs = MenuItem::with_id(
         app,
         MENU_HELP_DOCS,
-        "FigyTerm Documentation",
+        "Figylo Documentation",
         true,
         None::<&str>,
     )?;
@@ -314,39 +275,42 @@ pub fn build_app_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
 
     let sep0 = PredefinedMenuItem::separator(app)?;
     let sep1 = PredefinedMenuItem::separator(app)?;
-    let sep2 = PredefinedMenuItem::separator(app)?;
-    let sep3 = PredefinedMenuItem::separator(app)?;
-    let sep4 = PredefinedMenuItem::separator(app)?;
 
     let shell_menu = Submenu::with_id_and_items(
         app,
+        // The id stays `shell` — it is what the webview's listeners are keyed
+        // on. Only the label changed.
         "shell",
-        "Shell",
+        "Menu",
         true,
         &[
-            // Above the tabs, and separated from them: a window is the bigger
-            // of the two things, and this is where every terminal puts it.
+            /*
+              New Tab, the splits, Close Pane, Clear Terminal and the palette
+              used to be here. They are the terminal's own verbs, not the
+              app's — this menu only had them because the terminal used to
+              *be* the window — and they moved into the Shell dropdown in the
+              terminal's own bar, beside the thing they act on.
+
+              Their chords are untouched. The webview binds every one of them
+              in `AppShell`, which is what was answering them off macOS all
+              along, where this menu registers no accelerators at all.
+
+              What is left is what belongs to the application: another window,
+              the services it can open, and its own settings.
+            */
             &new_window,
             &sep0,
-            &new_tab,
-            &new_tab_same_dir,
-            &sep1,
-            &split_right,
-            &split_down,
-            &close_pane,
-            &sep2,
-            &clear_terminal,
-            &sep3,
+            &all_services,
+            &terminal,
             &browser,
             &editor,
             &claude,
             &figy_code,
             &drawing,
             &api,
+            &sep1,
             &monitor,
             &toggle_theme,
-            &sep4,
-            &command_palette,
             &settings,
         ],
     )?;
@@ -563,12 +527,8 @@ pub fn handle_menu_event(app: &AppHandle, event: MenuEvent) {
     }
 
     let result = match id {
-        MENU_NEW_TAB => emit_focused(app, EVENT_NEW_TAB),
-        MENU_NEW_TAB_SAME_DIR => emit_focused(app, EVENT_NEW_TAB_SAME_DIR),
-        MENU_SPLIT_RIGHT => emit_focused(app, EVENT_SPLIT_RIGHT),
-        MENU_SPLIT_DOWN => emit_focused(app, EVENT_SPLIT_DOWN),
-        MENU_CLOSE_PANE => emit_focused(app, EVENT_CLOSE_PANE),
-        MENU_CLEAR_TERMINAL => emit_focused(app, EVENT_CLEAR_TERMINAL),
+        MENU_ALL_SERVICES => emit_focused(app, EVENT_ALL_SERVICES),
+        MENU_TERMINAL => emit_focused(app, EVENT_TERMINAL),
         MENU_BROWSER => emit_focused(app, EVENT_BROWSER),
         MENU_EDITOR => emit_focused(app, EVENT_EDITOR),
         MENU_CLAUDE => emit_focused(app, EVENT_CLAUDE),
@@ -576,7 +536,6 @@ pub fn handle_menu_event(app: &AppHandle, event: MenuEvent) {
         MENU_DRAWING => emit_focused(app, EVENT_DRAWING),
         MENU_API => emit_focused(app, EVENT_API),
         MENU_MONITOR => emit_focused(app, EVENT_MONITOR),
-        MENU_COMMAND_PALETTE => emit_focused(app, EVENT_COMMAND_PALETTE),
         MENU_SETTINGS => emit_focused(app, EVENT_SETTINGS),
         MENU_TOGGLE_THEME => emit_focused(app, EVENT_TOGGLE_THEME),
         MENU_CHECK_UPDATES => emit_focused(app, EVENT_CHECK_UPDATES),

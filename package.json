@@ -1,20 +1,21 @@
 {
-  "name": "figy-term",
+  "name": "figylo",
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "FigyTerm — the open-source Fig alternative. A free, cross-platform terminal for macOS, Linux and Windows with IDE-level autocomplete, a built-in code editor, an API client and a Claude Code window. Fully local, MIT licensed.",
-  "homepage": "https://figyterm.code4mk.org",
+  "description": "Figylo — the open-source Fig alternative. A free, cross-platform terminal for macOS, Linux and Windows with IDE-level autocomplete, a built-in code editor, an API client and a Claude Code window. Fully local, MIT licensed.",
+  "homepage": "https://figylo.dev",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/code4mk/figyterm.git"
+    "url": "git+https://github.com/code4mk/figylo.git"
   },
   "bugs": {
-    "url": "https://github.com/code4mk/figyterm/issues"
+    "url": "https://github.com/code4mk/figylo/issues"
   },
   "license": "MIT",
   "author": "code4mk (https://code4mk.org)",
   "keywords": [
+    "figylo",
     "figyterm",
     "terminal",
     "terminal-emulator",
