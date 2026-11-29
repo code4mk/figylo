@@ -1037,6 +1037,99 @@ function fromDetail(detail: unknown): Partial<ToolRow> {
   return out;
 }
 
+/* ─── Runs of the same call ───────────────────────────────────────────────── */
+
+/**
+ * How many of the same call in a row before they become one line.
+ *
+ * Three is the threshold because three is still a list somebody can
+ * take in, and because the fourth is where a run stops being work and
+ * starts being scrollback: an agent finding its way around a project
+ * reads eight files, and eight rows of `Read` push the answer under
+ * them off the screen.
+ */
+export const RUN_FROM = 4;
+
+/** A block to draw, or a run of them drawn as one. */
+export type Rendered =
+  | { kind: "block"; block: Block }
+  | {
+      kind: "run";
+      /** The first row's id, so the run is keyed stably. */
+      id: number;
+      /** The registry name they share, for the icon. */
+      tool: string;
+      /** The written name they share. */
+      name: string;
+      rows: ToolRow[];
+    };
+
+/**
+ * Consecutive calls to the same tool, folded into one row.
+ *
+ * The single biggest reduction in transcript noise available, and it
+ * is only possible now: before the rows lined up, a run of them did
+ * not read as a run of anything, so there was nothing to fold.
+ *
+ * **A run is never allowed to hide something.** A call that failed,
+ * one that was refused, and one still going all break the run — those
+ * are the rows somebody is looking for, and burying the one red row in
+ * a run of eight greys is worse than the eight greys. So is folding a
+ * row whose result nobody has seen yet: a run that collapses while it
+ * grows is a transcript that moves under the reader.
+ */
+export function groupRuns(blocks: Block[]): Rendered[] {
+  const out: Rendered[] = [];
+  let run: { id: number; tool: string; name: string; rows: ToolRow[] } | null = null;
+
+  const flush = () => {
+    if (!run) return;
+    // Under the threshold it goes back to being ordinary rows: a
+    // "show 2 calls" control is more work to read than two calls.
+    if (run.rows.length >= RUN_FROM) out.push({ kind: "run", ...run });
+    else {
+      for (const row of run.rows) {
+        out.push({ kind: "block", block: blockOf(row) });
+      }
+    }
+    run = null;
+  };
+
+  /** The block a collected row came from, kept so ids survive. */
+  const sources = new Map<ToolRow, Block>();
+  const blockOf = (row: ToolRow): Block => sources.get(row)!;
+
+  for (const block of blocks) {
+    const foldable =
+      block.kind === "tool" &&
+      !block.tool.running &&
+      !block.tool.failed &&
+      !block.tool.refused;
+
+    if (!foldable || block.kind !== "tool") {
+      flush();
+      out.push({ kind: "block", block });
+      continue;
+    }
+
+    sources.set(block.tool, block);
+    if (run && run.tool === block.tool.tool) {
+      run.rows.push(block.tool);
+      continue;
+    }
+    flush();
+    run = {
+      id: block.id,
+      tool: block.tool.tool,
+      name: block.tool.name,
+      rows: [block.tool],
+    };
+  }
+  flush();
+
+  return out;
+}
+
 /* ─── The structured half of a result ─────────────────────────────────────── */
 
 /**
@@ -1238,8 +1331,38 @@ export function promptFor(
     return typeof value === "string" ? value : "";
   };
 
-  if (tool === "bash" || tool === "bash_kill") {
-    const command = text("cmd") || text("id");
+  /*
+    Stopping a job is not running a command.
+
+    `bash_kill` shared `bash`'s card, so it showed a job id under
+    "Bash command" and asked "Run this command?" about stopping
+    something — the one card in the window that described the
+    opposite of what the button did.
+  */
+  if (tool === "bash_kill") {
+    const job = text("id");
+    return {
+      kind: "approval",
+      id,
+      rememberKey: null,
+      prompt: {
+        variant: "bash",
+        tool,
+        title: "Stop a background job",
+        question: questionFor(tool, job),
+        subtitle: job,
+        options: [
+          { label: "Yes, stop it", effect: "once" },
+          { label: "No, leave it running", chord: "esc" },
+        ],
+        footer: "↑↓ select · ↵ confirm · esc to say no",
+        denyIndex: 1,
+      },
+    };
+  }
+
+  if (tool === "bash") {
+    const command = text("cmd");
     const head = command.split(/\s+/).slice(0, 2).join(" ");
     return {
       kind: "approval",
@@ -1247,13 +1370,14 @@ export function promptFor(
       rememberKey: head ? `${tool}:${head}` : null,
       prompt: {
         variant: "bash",
+        tool,
         title: "Bash command",
         question: args.background ? "Start this in the background?" : "Run this command?",
         command,
         facts: `in the project folder${args.background ? " · in the background" : ""}`,
         options: [
-          { label: "Yes" },
-          { label: `Yes, and don't ask again for ${head}` },
+          { label: "Yes", effect: "once" },
+          { label: `Yes, and don't ask again for ${head}`, effect: "remember" },
           { label: "No, tell FigyCode what to do instead", chord: "esc" },
         ],
         footer: "↑↓ select · ↵ confirm · esc to say no",
@@ -1272,14 +1396,19 @@ export function promptFor(
       rememberKey: null,
       prompt: {
         variant: "edit",
+        tool,
         title: `${title(tool)} ${path}`,
         question: questionFor(tool, path),
         // The same view the row will show once it has run, so saying yes
         // does not change what you were looking at.
         diff: old || replacement ? lineDiff(old, replacement) : undefined,
         options: [
-          { label: "Yes" },
-          { label: "Yes, allow all edits this session", chord: "shift+tab" },
+          { label: "Yes", effect: "once" },
+          {
+            label: "Yes, allow all edits this session",
+            chord: "shift+tab",
+            effect: "acceptEdits",
+          },
           { label: "No, tell FigyCode what to change", chord: "esc" },
         ],
         footer: "↑↓ select · ↵ confirm",
@@ -1294,12 +1423,13 @@ export function promptFor(
     rememberKey: tool,
     prompt: {
       variant: "question",
+      tool,
       title: title(tool),
       question: questionFor(tool, subjectOf(tool, args)),
       subtitle: subjectOf(tool, args),
       options: [
-        { label: "Yes" },
-        { label: `Yes, and don't ask again for ${tool}` },
+        { label: "Yes", effect: "once" },
+        { label: `Yes, and don't ask again for ${title(tool)}`, effect: "remember" },
         { label: "No", chord: "esc" },
       ],
       footer: "↑↓ select · ↵ confirm · esc to say no",
@@ -1331,29 +1461,71 @@ function questionFor(tool: string, subject: string): string {
       return `Search the web for “${subject}”?`;
     case "fetch_url":
       return `Fetch ${name}?`;
+    /*
+      The two that used to fall through.
+
+      `git_commit` showed `Run git_commit on …?` — the registry name,
+      raw, to the person being asked. And it is the one write whose
+      subject is not a file, so naming the thing rather than the tool
+      means naming what it writes to: the history.
+    */
+    case "git_commit":
+      return "Commit this to the repository's history?";
+    case "bash_kill":
+      return `Stop ${subject || "this job"}?`;
     default:
-      return `Run ${tool}${subject ? ` on ${name}` : ""}?`;
+      /*
+        A tool the window has no sentence for, which is a tool added
+        without one. It gets the written name rather than the
+        registry name — `Run Git commit on …?` reads as unfinished,
+        where `Run git_commit on …?` reads as a leak.
+      */
+      return `Run ${title(tool)}${subject ? ` on ${name}` : ""}?`;
   }
 }
 
 /**
- * What an answer means: whether to run it, and what to remember.
+ * Every tool that can stop and ask, and the sentence it asks with.
  *
- * Option 1 is always yes-once and the deny index is always no; the middle
- * option is the only one that varies, and it is the only one that writes
- * anything down.
+ * Exported for the test that walks it: the question for a tool that
+ * can ask must not be the fallback, because the fallback is the one
+ * that shows somebody a registry name.
+ */
+export const ASKING_TOOLS = [
+  "edit",
+  "write",
+  "move",
+  "delete",
+  "git_commit",
+  "bash",
+  "bash_kill",
+  "search_web",
+  "fetch_url",
+] as const;
+
+/**
+ * What an answer means: whether to run it, what to remember, and
+ * whether it changes the mode.
+ *
+ * All three now come off the option itself. This used to infer them:
+ * the memory from the answer being *index 1*, and the mode change
+ * from `/allow all edits/i` over the button's text. Both were true
+ * and both were one copy-edit away from silently not being — reword
+ * a button and the mode stops changing, add an option and the wrong
+ * one starts remembering, and neither failure says anything out
+ * loud.
  */
 export function answerOf(
   live: LivePrompt,
   index: number
 ): { allow: boolean; remember?: string; acceptEdits: boolean } {
   if (index === live.prompt.denyIndex) return { allow: false, acceptEdits: false };
-  const label = live.prompt.options[index]?.label ?? "";
+  const effect = live.prompt.options[index]?.effect ?? "once";
   return {
     allow: true,
-    remember: index === 1 ? live.rememberKey ?? undefined : undefined,
-    // The edit card's middle option is a mode change rather than a memory:
-    // "all edits this session" is exactly what acceptEdits means.
-    acceptEdits: /allow all edits/i.test(label),
+    remember: effect === "remember" ? live.rememberKey ?? undefined : undefined,
+    // A mode rather than a memory: "all edits this session" is
+    // exactly what acceptEdits means.
+    acceptEdits: effect === "acceptEdits",
   };
 }

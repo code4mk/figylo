@@ -44,6 +44,7 @@ import {
 } from "lucide-react";
 import { Markdown } from "../Updates/Markdown";
 import { ToolViewBody, viewAsText } from "./FigyToolViews";
+import { groupRuns, type Rendered } from "../../services/figycode-session";
 import {
   formatElapsed,
   type Block,
@@ -222,6 +223,17 @@ const ICON: Record<string, LucideIcon> = {
 /** A tool nothing recognises, which is a model inventing one. */
 const UNKNOWN_ICON = Hammer;
 
+/**
+ * A tool's icon, for anything that draws one.
+ *
+ * Exported because the approval card needs the same answer: the mark
+ * on "may I edit this file?" should be the mark on the row that
+ * appears when you say yes.
+ */
+export function iconFor(tool: string): LucideIcon {
+  return ICON[tool] ?? UNKNOWN_ICON;
+}
+
 export function ToolCall({ tool }: { tool: ToolRow }) {
   /*
     `null` until somebody clicks: a diff opens itself and output does not.
@@ -298,7 +310,7 @@ export function ToolCall({ tool }: { tool: ToolRow }) {
           ? "empty"
           : "done";
 
-  const Icon = ICON[tool.tool] ?? UNKNOWN_ICON;
+  const Icon = iconFor(tool.tool);
 
   return (
     <div className={`figy-tool ${state}`}>
@@ -652,6 +664,115 @@ export const AssistantTurn = memo(function AssistantTurn({ text }: { text: strin
     </div>
   );
 });
+
+/* ─── A run of the same call ──────────────────────────────────────────────── */
+
+/**
+ * Four or more calls to the same tool, as one line that opens.
+ *
+ * An agent finding its way around a project reads eight files, and
+ * eight rows of `Read` push the answer under them off the screen.
+ * They are one act of reading and they are drawn as one — until
+ * somebody wants the detail, which is a click.
+ *
+ * Shut by default. The run exists because the individual rows were
+ * noise; opening it by default would be the same noise with an extra
+ * control above it.
+ */
+function ToolRun({ run }: { run: Extract<Rendered, { kind: "run" }> }) {
+  const [open, setOpen] = useState(false);
+
+  if (open) {
+    return (
+      <>
+        <button
+          type="button"
+          className="figy-run-head open"
+          onClick={() => setOpen(false)}
+          aria-expanded
+        >
+          <span className="figy-caret">▾</span>
+          {run.rows.length} {run.name} calls
+        </button>
+        {run.rows.map((row, i) => (
+          <ToolCall tool={row} key={`${run.id}-${i}`} />
+        ))}
+      </>
+    );
+  }
+
+  const Icon = iconFor(run.tool);
+  const cls = run.rows[0]?.cls ?? "unknown";
+
+  return (
+    <div className="figy-tool">
+      <button
+        type="button"
+        className={`figy-tool-row expandable ${cls}`}
+        onClick={() => setOpen(true)}
+        aria-expanded={false}
+      >
+        <span className="figy-tool-icon" aria-hidden>
+          <Icon size={13} strokeWidth={1.75} />
+        </span>
+        <span className="figy-tool-name">{run.name}</span>
+        {/*
+          What they were, not how many there were. Four paths is the
+          fact somebody wants from a run of four reads; "4 calls" is
+          the fact they would have counted for themselves.
+        */}
+        <span className="figy-tool-what">
+          <span className="figy-tool-target">{subjects(run.rows)}</span>
+        </span>
+        <span className="figy-tool-scale">
+          <span className="figy-tool-size">{run.rows.length} calls</span>
+          <span className="figy-caret">▸</span>
+        </span>
+      </button>
+    </div>
+  );
+}
+
+/**
+ * What a run touched, in the width of one row.
+ *
+ * The tails of the paths, because the tail is what identifies a file
+ * and the head is what every path in a project has in common.
+ */
+function subjects(rows: ToolRow[]): string {
+  const names = rows
+    .map((row) => row.target.split("/").filter(Boolean).pop() ?? row.target)
+    .filter(Boolean);
+  const shown = names.slice(0, 3).join(", ");
+  return names.length > 3 ? `${shown} and ${names.length - 3} more` : shown;
+}
+
+/**
+ * The transcript, grouped.
+ *
+ * A component rather than a loop in each surface, because there were
+ * two identical loops — the window's and the editor panel's — and the
+ * grouping would have had to be written into both.
+ */
+export function Transcript({
+  blocks,
+  onAction,
+}: {
+  blocks: Block[];
+  onAction: (label: string) => void;
+}) {
+  return (
+    <>
+      {groupRuns(blocks).map((item) =>
+        item.kind === "run" ? (
+          <ToolRun run={item} key={`run-${item.id}`} />
+        ) : (
+          <BlockView block={item.block} onAction={onAction} key={item.block.id} />
+        )
+      )}
+    </>
+  );
+}
 
 /** The union, dispatched. Keeps the switch out of the window itself. */
 export function BlockView({

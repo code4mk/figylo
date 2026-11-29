@@ -8,8 +8,9 @@ task with no test is not done. `TASKS.md` stays the record for the agent
 itself — sections 1–11 — and this file is the presentation layer over it, kept
 separate because it is one piece of work with its own order and its own end.
 
-**Where it stands (2026-11-29): phases 1–5 are in.** `cargo test --lib` is
-557 passing and `npm test` 780. Phases 6 and 7 are open.
+**Where it stands (2026-11-29): phases 1–6 are in.** `cargo test --lib` is
+557 passing and `npm test` 800. Phase 7 — `glob` — is the only one open, and
+it is a decision as much as a task.
 
 
 Each phase leaves the tree working and is shippable on its own. Phases 4 and 5
@@ -269,22 +270,38 @@ tool and a cross-surface request — not a span with an `onClick`, and putting
 it here would have turned this phase into the design project the plan warned
 about.
 
-## 6 · Runs, and the card
+## 6 · Runs, and the card — **done, 2026-11-29**
 
-- [ ] Consecutive rows of the same family collapse after the third —
-      `Read · 4 files ▸`, opening to the individual rows. The biggest reduction
-      in transcript noise available, and pure frontend. Only worth doing once
-      rows align, which is why it is here and not in phase 4
-- [ ] The approval card takes phase 4's icons, so what you approved and what
-      ran wear the same mark. Its `◆ ▲ ?` (`FigyPrompt.tsx:62`) is a fourth
-      glyph vocabulary, and the comment at `:108` already says they should
-      match
-- [ ] A written question for each of the five tools that can ask.
-      `questionFor`'s fallback (`figycode-session.ts:963`) shows the person
-      `Run git_commit on …?` — the tool name, raw
-- [ ] An option carries an `effect` field. `answerOf` decides what "accept
-      edits" means by running `/allow all edits/i` over the label (`:986`) —
-      it works, and it is one copy-edit from silently not working
+- [x] Consecutive calls to the same tool collapse from the fourth — `Read ·
+      a.ts, b.ts and 2 more · 4 calls ▸`, opening to the individual rows.
+      Only possible now: before the rows lined up, a run of them did not read
+      as a run of anything, so there was nothing to fold
+- [x] **A run never hides a failure, a refusal or a call still going.** Those
+      break it. Burying the one red row in a run of eight greys is worse than
+      the eight greys — it is the row somebody is looking for — and folding a
+      row whose result has not arrived is a transcript that moves under the
+      reader. Tested for all three
+- [x] `groupRuns` is a pure function in the reducer's file and the grouping is
+      tested there, not in a component
+- [x] `Transcript` replaces two identical `blocks.map(…)` loops, the window's
+      and the panel's. The grouping would otherwise have had to be written
+      into both and kept in step
+- [x] The approval card takes the tool's own icon, through a shared
+      `iconFor` — so what you approved and what ran wear the same mark. `◆ ▲ ?`
+      was a fourth glyph vocabulary after the rows', the notices' and the
+      to-do list's
+- [x] A written question for every tool that can ask, with `ASKING_TOOLS` and
+      a test walking it: no registry name reaches the person, and nothing
+      falls through to `Run <Name> on <x>?`
+- [x] **`bash_kill` had been wearing `bash`'s card** — a job id under "Bash
+      command", and "Run this command?" asked about *stopping* something. It
+      has its own card, its own question and two options rather than three:
+      there is nothing to remember about stopping one job
+- [x] `PromptOption.effect` — `once`, `remember` or `acceptEdits` — replaces
+      inferring it. `answerOf` ran `/allow all edits/i` over the label and
+      assumed index 1 was the one that remembered; both were true, and both
+      were one copy-edit from quietly not being. A test rewords the button and
+      asserts the effect survives
 
 ## 7 · `glob`, if A3 is settled that way
 

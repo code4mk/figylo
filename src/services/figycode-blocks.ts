@@ -350,12 +350,37 @@ export interface Notice {
   actions?: NoticeAction[];
 }
 
+/**
+ * What saying yes to an option actually does, beyond this one call.
+ *
+ * - `once` — allow it, remember nothing. The default.
+ * - `remember` — allow it, and stop asking about this command or tool,
+ *   which is what `LivePrompt.rememberKey` names.
+ * - `acceptEdits` — allow it, and turn the session's mode to
+ *   accept-edits. Not a memory: a mode.
+ */
+export type OptionEffect = "once" | "remember" | "acceptEdits";
+
 export interface PromptOption {
   label: string;
   /** The quiet half of the line. */
   hint?: string;
   /** A chord that picks this option without arrowing to it. */
   chord?: string;
+  /**
+   * What this option means, declared rather than inferred.
+   *
+   * `answerOf` used to work it out by running `/allow all edits/i`
+   * over the label and by assuming option 1 was always the one that
+   * remembered. Both were true and both were one copy-edit from
+   * silently not being: rewording a button is the kind of change
+   * nobody tests, and the failure is quiet — a mode that does not
+   * change, or a permission remembered that should not have been.
+   *
+   * Absent on the options of a *question*, which are answers rather
+   * than permissions and never reach `answerOf`.
+   */
+  effect?: OptionEffect;
 }
 
 /**
@@ -373,6 +398,15 @@ export interface PromptOption {
  */
 export interface Prompt {
   variant: "edit" | "bash" | "question" | "plan";
+  /**
+   * The registry name of the call being approved, where there is one.
+   *
+   * Only so the card can wear that tool's icon — the same one the row
+   * will wear once it has run, so what you approved and what happened
+   * are visibly the same object. Absent on a question or a plan,
+   * which are not about a tool.
+   */
+  tool?: string;
   /** For `plan`: the steps being proposed, drawn above the decision. */
   steps?: string[];
   /** The proposal's heading: `Edit Dockerfile`, `Bash command`. */

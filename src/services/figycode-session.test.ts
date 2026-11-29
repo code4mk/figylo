@@ -10,6 +10,7 @@
 
 import assert from "node:assert/strict";
 import type { TurnEvent } from "./figycode-agent";
+import type { Block, ToolRow } from "./figycode-blocks";
 import {
   modeAfterPlan,
   PLAN_GO_AHEAD,
@@ -19,6 +20,8 @@ import {
 import {
   answerOf,
   applyEvent,
+  ASKING_TOOLS,
+  groupRuns,
   emptySession,
   NONE_OF_THESE,
   promptFor,
@@ -28,6 +31,7 @@ import {
   TOOL_CLASS,
   TOOL_NAME,
   viewOf,
+  type LivePrompt,
   type SessionState,
 } from "./figycode-session";
 
@@ -1327,6 +1331,188 @@ test("a unified diff is tinted rather than printed", () => {
   assert.ok(diff.some((line) => line.sign === "-" && line.text === "const b = 2;"));
   // The numbers come off the `@@` header and count the new side.
   assert.equal(diff.find((line) => line.sign === "+")?.no, 5);
+});
+
+/* ─── Runs ────────────────────────────────────────────────────────────────── */
+
+/** A finished tool row, for the grouping tests. */
+function row(id: number, tool: string, extra: Partial<ToolRow> = {}): Block {
+  return {
+    id,
+    kind: "tool",
+    callId: `c${id}`,
+    tool: { tool, cls: "read", name: "Read", target: `src/${id}.ts`, ...extra },
+  };
+}
+
+test("four of the same call in a row become one", () => {
+  const grouped = groupRuns([row(1, "read"), row(2, "read"), row(3, "read"), row(4, "read")]);
+  assert.equal(grouped.length, 1);
+  assert.equal(grouped[0].kind, "run");
+  if (grouped[0].kind !== "run") return;
+  assert.equal(grouped[0].rows.length, 4);
+  assert.equal(grouped[0].tool, "read");
+});
+
+test("three are still three, because three is a list somebody can read", () => {
+  const grouped = groupRuns([row(1, "read"), row(2, "read"), row(3, "read")]);
+  assert.equal(grouped.length, 3);
+  assert.ok(grouped.every((one) => one.kind === "block"));
+});
+
+test("a different tool breaks the run", () => {
+  const grouped = groupRuns([
+    row(1, "read"),
+    row(2, "read"),
+    row(3, "read"),
+    row(4, "read"),
+    row(5, "grep"),
+  ]);
+  assert.deepEqual(
+    grouped.map((one) => one.kind),
+    ["run", "block"]
+  );
+});
+
+test("a failure is never folded into a run", () => {
+  /*
+    The whole risk of this feature. Burying the one red row in a run
+    of eight greys is worse than the eight greys: it is the row
+    somebody is looking for.
+  */
+  const grouped = groupRuns([
+    row(1, "read"),
+    row(2, "read"),
+    row(3, "read", { failed: true, meta: "read: no such file" }),
+    row(4, "read"),
+    row(5, "read"),
+  ]);
+  assert.deepEqual(
+    grouped.map((one) => one.kind),
+    ["block", "block", "block", "block", "block"],
+    "neither side reaches four on its own, and the failure stays visible"
+  );
+});
+
+test("a refusal and a call still running are not folded either", () => {
+  for (const state of [{ refused: true }, { running: true }]) {
+    const grouped = groupRuns([
+      row(1, "read"),
+      row(2, "read"),
+      row(3, "read"),
+      row(4, "read"),
+      row(5, "read", state),
+    ]);
+    assert.deepEqual(
+      grouped.map((one) => one.kind),
+      ["run", "block"],
+      `a ${Object.keys(state)[0]} row stays out of the run`
+    );
+  }
+});
+
+test("anything that is not a tool row breaks a run", () => {
+  const grouped = groupRuns([
+    row(1, "read"),
+    row(2, "read"),
+    { id: 3, kind: "assistant", text: "Found it." },
+    row(4, "read"),
+    row(5, "read"),
+  ]);
+  assert.deepEqual(
+    grouped.map((one) => one.kind),
+    ["block", "block", "block", "block", "block"]
+  );
+});
+
+test("a run that is too short gives its rows back in order", () => {
+  // The rows have to survive the round trip, not just the count.
+  const grouped = groupRuns([row(7, "read"), row(8, "read")]);
+  assert.deepEqual(
+    grouped.map((one) => (one.kind === "block" ? one.block.id : 0)),
+    [7, 8]
+  );
+});
+
+/* ─── The card ────────────────────────────────────────────────────────────── */
+
+test("every tool that can ask has a written question", () => {
+  /*
+    The fallback shows somebody a registry name — `Run git_commit on
+    …?` — which is a leak rather than a sentence. A tool that can
+    stop the run must not reach it.
+  */
+  for (const tool of ASKING_TOOLS) {
+    const live = promptFor("c1", tool, { path: "src/x.ts", cmd: "npm test", id: "bg-1" });
+    /*
+      Two things, and neither is "contains an underscore" — a job id
+      legitimately has one, and `edit` is an English word as well as a
+      registry name.
+
+      A snake_case registry name reaching the person is a leak, and
+      so is the fallback's shape: `Run X on Y?` means nobody wrote a
+      sentence for this tool.
+    */
+    for (const name of Object.keys(TOOL_CLASS).filter((one) => one.includes("_"))) {
+      assert.ok(
+        !live.prompt.question.includes(name),
+        `${tool} asks with a registry name: ${live.prompt.question}`
+      );
+    }
+    // The fallback's exact shape is `Run <written name>…`. "Run this
+    // command?" is `bash`'s own sentence and has to survive.
+    assert.ok(
+      !live.prompt.question.startsWith(`Run ${TOOL_NAME[tool]}`),
+      `${tool} fell through to the fallback: ${live.prompt.question}`
+    );
+    assert.ok(live.prompt.question.endsWith("?"), `${tool} does not ask a question`);
+  }
+});
+
+test("stopping a job is not asked about as though it were running one", () => {
+  // `bash_kill` wore `bash`'s card: a job id under "Bash command",
+  // and "Run this command?" about stopping something.
+  const live = promptFor("c1", "bash_kill", { id: "bg_1" });
+  assert.equal(live.prompt.question, "Stop bg_1?");
+  assert.ok(!/Run this command/.test(live.prompt.question));
+});
+
+test("an option says what it does rather than being read for it", () => {
+  const edit = promptFor("c1", "edit", { path: "src/x.ts", old: "a", new: "b" });
+  assert.equal(edit.prompt.options[1].effect, "acceptEdits");
+  assert.equal(answerOf(edit, 1).acceptEdits, true);
+
+  const bash = promptFor("c2", "bash", { cmd: "npm test" });
+  assert.equal(bash.prompt.options[1].effect, "remember");
+  assert.equal(answerOf(bash, 1).remember, "bash:npm test");
+  // And yes-once remembers nothing and changes no mode.
+  assert.deepEqual(answerOf(bash, 0), { allow: true, remember: undefined, acceptEdits: false });
+});
+
+test("rewording a button cannot silently change what it does", () => {
+  /*
+    The reason the effect is a field. `answerOf` used to run
+    `/allow all edits/i` over the label and assume index 1 was the
+    one that remembered — both true, and both one copy-edit from
+    quietly not being.
+  */
+  const live = promptFor("c1", "edit", { path: "src/x.ts" });
+  const reworded: LivePrompt = {
+    ...live,
+    prompt: {
+      ...live.prompt,
+      options: live.prompt.options.map((option, i) =>
+        i === 1 ? { ...option, label: "Stop asking me about edits" } : option
+      ),
+    },
+  };
+  assert.equal(answerOf(reworded, 1).acceptEdits, true);
+});
+
+test("the card wears the icon of the tool it is about", () => {
+  assert.equal(promptFor("c1", "edit", { path: "x" }).prompt.tool, "edit");
+  assert.equal(promptFor("c2", "bash", { cmd: "ls" }).prompt.tool, "bash");
+  assert.equal(promptFor("c3", "git_commit", {}).prompt.tool, "git_commit");
 });
 
 process.exit(failures ? 1 : 0);

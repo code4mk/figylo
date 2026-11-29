@@ -13645,6 +13645,34 @@ body > .cm-api-completions .cm-completionDetail {
   color: var(--ft-text);
 }
 
+/*
+  A run, opened.
+
+  Deliberately not a row: it is a control that was a row a moment ago,
+  and drawing it like one would make a column of eight reads look like
+  nine. Small, quiet, and aligned with the rows under it so the
+  indent does not jump when it opens.
+*/
+.figy-run-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 2px 0 2px 2px;
+  padding: 2px 6px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ft-text-muted);
+  font-family: var(--figy-mono);
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+.figy-run-head:hover {
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--ft-text-secondary);
+}
+
 /* ─── A result drawn as the thing it is ─────────────────────────────────────
 
   Seven views over what `detail` has always carried and the window
@@ -14300,9 +14328,16 @@ body > .cm-api-completions .cm-completionDetail {
   margin-top: 2px;
 }
 
+/* An icon now, the same one the row will wear once this has run. It
+   holds a 13px box like the row's does, so the card's heading and the
+   transcript's rows share a left edge. */
 .figy-prompt-glyph {
+  display: flex;
+  align-items: center;
   flex: none;
-  font-size: 10px;
+  width: 16px;
+  height: 13px;
+  transform: translateY(2px);
   color: var(--figy-teal);
 }
 
@@ -14313,7 +14348,6 @@ body > .cm-api-completions .cm-completionDetail {
 .figy-prompt-glyph.question,
 .figy-prompt-glyph.plan {
   color: var(--ft-accent-hover);
-  font-size: 12px;
 }
 
 .figy-prompt-title {

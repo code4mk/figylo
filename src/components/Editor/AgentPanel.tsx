@@ -51,7 +51,7 @@ import {
   type EditorContext,
 } from "../../services/figycode-panel";
 import { screenFor, type Screen } from "../../services/figycode-views";
-import { BlockView } from "../FigyCode/FigyBlocks";
+import { Transcript } from "../FigyCode/FigyBlocks";
 import { PromptCard } from "../FigyCode/FigyPrompt";
 import {
   BackgroundBar,
@@ -496,15 +496,9 @@ export function AgentPanel({ root, look, onClose }: AgentPanelProps) {
           <PanelWelcome root={root} configured={configured} earlier={past.length} />
         ) : (
           <div className="figy-transcript figy-panel-transcript">
-            {session.blocks.map((block) => (
-              <BlockView
-                key={block.id}
-                block={block}
-                /* A notice's chip is a sentence the user is sending, so
-                   it goes through `ask` like any other. */
-                onAction={ask}
-              />
-            ))}
+            {/* A notice's chip is a sentence the user is sending, so
+                it goes through `ask` like any other. */}
+            <Transcript blocks={session.blocks} onAction={ask} />
           </div>
         )}
       </div>
