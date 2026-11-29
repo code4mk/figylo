@@ -18,7 +18,7 @@ import type {
   DiffLine,
   Prompt,
   TodoItem,
-  ToolKind,
+  ToolClass,
   ToolRow,
 } from "./figycode-blocks";
 import { partialString, todosFromText } from "./figycode-blocks";
@@ -190,7 +190,8 @@ export function resumeSession(messages: PastMessage[], spentUsd: number): Sessio
           kind: "tool",
           callId: call.id,
           tool: {
-            kind: kindOf(call.name),
+            tool: call.name,
+            cls: classOf(call.name),
             name: title(call.name),
             target: subjectOf(call.name, call.arguments),
           },
@@ -296,20 +297,18 @@ export function resumeSession(messages: PastMessage[], spentUsd: number): Sessio
  * `docs/figy-code-plan/TOOL-TASKS.md`; until then the permission card is
  * where that is said, which is where it matters.
  */
-export const TOOL_KIND: Record<string, ToolKind> = {
-  /* Read — hollow. */
+export const TOOL_CLASS: Record<string, ToolClass> = {
   read: "read",
+  grep: "read",
   ls: "read",
-  grep: "search",
-  // A sub-agent is a search with a model in it: it reads, it reports,
-  // and it changes nothing.
-  task: "search",
+  // A sub-agent reads, reports, and changes nothing.
+  task: "read",
   ask_user: "read",
   plan: "read",
   todo_write: "read",
-  definition: "search",
-  references: "search",
-  diagnostics: "search",
+  definition: "read",
+  references: "read",
+  diagnostics: "read",
   // A glance at a job, and a wait on one. Neither starts anything.
   bash_output: "read",
   bash_wait: "read",
@@ -318,29 +317,31 @@ export const TOOL_KIND: Record<string, ToolKind> = {
   git_log: "read",
   git_blame: "read",
   git_show: "read",
-  /* Net — hollow, for now. See the note above. */
-  search_web: "search",
-  fetch_url: "search",
-  /* Write — filled, teal. */
-  edit: "edit",
-  move: "edit",
-  delete: "edit",
+  edit: "write",
   write: "write",
+  move: "write",
+  delete: "write",
   git_commit: "write",
-  /* Exec — filled, amber. */
-  bash: "bash",
-  bash_kill: "bash",
+  bash: "exec",
+  bash_kill: "exec",
+  search_web: "net",
+  fetch_url: "net",
 };
 
 /**
- * The glyph for a call, with the cautious answer for a name we do not know.
+ * What a call does to the world, when nothing told us.
  *
- * An unnamed tool is one the backend has and the window has not heard of,
- * which is a tool that was added without reading the table above. Drawing
- * it as something that changes the world is the mistake that costs least.
+ * A live turn is sent the class with the call — `ToolSpec` is where it
+ * is declared and the loop reads it there. This table is for the
+ * other case: a conversation picked back up, which has the tool's
+ * name and nothing else.
+ *
+ * `undefined` rather than a guess for a name that is in neither. That
+ * is a model inventing a tool, and a row that says so is better than
+ * a row that quietly picks a colour.
  */
-function kindOf(tool: string): ToolKind {
-  return TOOL_KIND[tool] ?? "bash";
+function classOf(tool: string): ToolClass | undefined {
+  return TOOL_CLASS[tool];
 }
 
 /**
@@ -479,7 +480,11 @@ export function applyEvent(state: SessionState, event: TurnEvent): SessionState 
             kind: "tool",
             callId: event.id,
             tool: {
-              kind: kindOf(event.name),
+              tool: event.name,
+              // Sent with the call. The window used to work it out
+              // from a table of its own and default anything it did
+              // not know to "this changed something".
+              cls: event.class ?? classOf(event.name),
               name: title(event.name),
               target: "",
               running: true,
@@ -578,7 +583,8 @@ export function applyEvent(state: SessionState, event: TurnEvent): SessionState 
               kind: "tool",
               callId: event.id,
               tool: {
-                kind: kindOf(event.name),
+                tool: event.name,
+                cls: classOf(event.name),
                 name: title(event.name),
                 target: event.target,
                 why: event.why || undefined,
@@ -993,7 +999,46 @@ function fromDetail(detail: unknown): Partial<ToolRow> {
   if (typeof d.pattern === "string") out.target = d.pattern;
   if (typeof d.added === "number") out.added = d.added;
   if (typeof d.removed === "number") out.removed = d.removed;
+  const scale = scaleOf(d);
+  if (scale) out.scale = scale;
   return out;
+}
+
+/**
+ * How much is in a result, in the tool's own units.
+ *
+ * The row said `18 lines` for everything, counted off the text it had
+ * been handed — a fact about the box, not about the work. These are
+ * the counts the tools already report and the window already
+ * discarded: `12 matches`, `3 problems`, `10 commits`.
+ *
+ * Ordered by how specific each is, because several tools report more
+ * than one. `grep` sends `matches` and `files`; the matches are what
+ * somebody opens the row for.
+ */
+function scaleOf(d: Record<string, unknown>): string | null {
+  const n = (key: string): number | null =>
+    typeof d[key] === "number" ? (d[key] as number) : null;
+  const plural = (count: number, one: string, many = `${one}s`) =>
+    `${count} ${count === 1 ? one : many}`;
+
+  const matches = n("matches");
+  if (matches !== null) return plural(matches, "match", "matches");
+  const count = n("count");
+  // `references` and `diagnostics` both send `count`, and they are
+  // counting different things — the `problems` key tells them apart.
+  if (count !== null) return plural(count, d.errors !== undefined ? "problem" : "reference");
+  const commits = n("commits");
+  if (commits !== null) return plural(commits, "commit");
+  const files = n("files");
+  if (files !== null) return plural(files, "file");
+  const changed = n("changed");
+  if (changed !== null) return plural(changed, "file");
+  const total = n("total");
+  if (total !== null) return plural(total, "line");
+  const lines = n("lines");
+  if (lines !== null) return plural(lines, "line");
+  return null;
 }
 
 /* ─── Permission questions ────────────────────────────────────────────────── */

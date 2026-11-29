@@ -25,7 +25,7 @@ import {
   pushUser,
   resumeSession,
   subjectOf,
-  TOOL_KIND,
+  TOOL_CLASS,
   TOOL_NAME,
   type SessionState,
 } from "./figycode-session";
@@ -865,34 +865,31 @@ const REGISTRY: [name: string, cls: "read" | "write" | "exec" | "net"][] = [
   ["task", "read"],
 ];
 
-test("every tool in the registry has a glyph and a written name", () => {
-  // A tool added to the backend and not to these tables comes out drawn
-  // as a write and named by a regex, which is how the window came to say
-  // "Fetch url" in amber.
+test("every tool in the registry has a class and a written name", () => {
+  // A tool added to the backend and not to these tables comes out
+  // uncoloured and named by a regex, which is how the window came to
+  // say "Fetch url".
   for (const [name] of REGISTRY) {
-    assert.ok(TOOL_KIND[name], `${name} has no glyph`);
+    assert.ok(TOOL_CLASS[name], `${name} has no class`);
     assert.ok(TOOL_NAME[name], `${name} has no written name`);
   }
-  assert.equal(Object.keys(TOOL_KIND).length, REGISTRY.length, "TOOL_KIND has a stranger in it");
-  assert.equal(Object.keys(TOOL_NAME).length, REGISTRY.length, "TOOL_NAME has a stranger in it");
+  assert.equal(Object.keys(TOOL_CLASS).length, REGISTRY.length, "TOOL_CLASS has a stranger");
+  assert.equal(Object.keys(TOOL_NAME).length, REGISTRY.length, "TOOL_NAME has a stranger");
 });
 
-test("nothing that only looks is drawn as something that changed the world", () => {
+test("the window's class table agrees with the backend's", () => {
   /*
-    The glyph is the row's one signal and it was wrong for twelve of
-    twenty-six: `kindOf` named eleven tools and defaulted the other
-    fifteen to `bash`, the filled amber mark. Every git read, all three
-    language-server tools, both web tools and the two that look at a
-    background job were drawn exactly like `git_commit`.
+    The row's one colour, and it used to be a five-value shape the
+    window invented: eleven tools named and the other fifteen
+    defaulted to the mark that means *this changed something* —
+    wrong for twelve of twenty-six.
+
+    It is the backend's `Class` now. A live turn is sent it with the
+    call; this table is the fallback for a resumed conversation, and
+    the two must say the same thing.
   */
-  const FILLED = new Set(["edit", "write", "bash"]);
   for (const [name, cls] of REGISTRY) {
-    const changes = FILLED.has(TOOL_KIND[name]);
-    if (cls === "write" || cls === "exec") {
-      assert.ok(changes, `${name} changes things and must be drawn as filled`);
-    } else {
-      assert.ok(!changes, `${name} only looks and must not be drawn as filled`);
-    }
+    assert.equal(TOOL_CLASS[name], cls, `${name} is classed wrong in the window`);
   }
 });
 
@@ -901,6 +898,11 @@ test("the row writes a tool's name rather than de-snake-casing it", () => {
     { kind: "toolStarted", id: "c1", name: "fetch_url" },
     { kind: "toolStarted", id: "c2", name: "todo_write" },
     { kind: "toolStarted", id: "c3", name: "bash_wait" }
+  );
+  assert.deepEqual(
+    state.blocks.map((b) => (b.kind === "tool" ? b.tool.cls : "")),
+    ["net", "read", "read"],
+    "and classes them without being told, for a backend that does not send one"
   );
   const names = state.blocks.map((block) => (block.kind === "tool" ? block.tool.name : ""));
   assert.deepEqual(names, ["Fetch", "To-dos", "Wait"]);
@@ -1048,6 +1050,79 @@ test("a conversation stored before headlines existed still resumes", () => {
   if (block.kind !== "tool") throw new Error("expected a tool row");
   assert.equal(block.tool.meta, commits[0]);
   assert.deepEqual(block.tool.output, commits.slice(1));
+});
+
+test("the class comes off the wire, not out of the window's table", () => {
+  // The table is the fallback. What the backend sends wins, because
+  // `ToolSpec` is where a class is declared and the table is a copy.
+  const block = play({
+    kind: "toolStarted",
+    id: "c1",
+    name: "read",
+    class: "exec",
+  }).blocks[0];
+  if (block.kind !== "tool") throw new Error("expected a tool row");
+  assert.equal(block.tool.cls, "exec");
+});
+
+test("a tool nobody has heard of is not given a colour", () => {
+  // A model inventing a tool. The row says so rather than guessing,
+  // which is what the old five-value default did — and it guessed
+  // "this changed something".
+  const block = play({ kind: "toolStarted", id: "c1", name: "summon" }).blocks[0];
+  if (block.kind !== "tool") throw new Error("expected a tool row");
+  assert.equal(block.tool.cls, undefined);
+  assert.equal(block.tool.name, "Summon", "it still gets a readable name");
+});
+
+test("the row's scale is the tool's own count, not a line count", () => {
+  /*
+    `18 lines` is a fact about the box. What decides whether to open a
+    row is how much work is in it, and every one of these tools has
+    been reporting that in `detail` all along.
+  */
+  const cases: [name: string, detail: unknown, scale: string][] = [
+    ["grep", { matches: 12, files: 3 }, "12 matches"],
+    ["grep", { matches: 1, files: 1 }, "1 match"],
+    ["diagnostics", { count: 3, errors: 1 }, "3 problems"],
+    ["references", { count: 7, files: 4 }, "7 references"],
+    ["git_log", { commits: 10 }, "10 commits"],
+    ["git_status", { changed: 4 }, "4 files"],
+    ["git_show", { files: 1 }, "1 file"],
+  ];
+  for (const [name, detail, scale] of cases) {
+    const block = play(
+      { kind: "toolStarted", id: "c1", name },
+      {
+        kind: "toolFinished",
+        id: "c1",
+        name,
+        headline: "a headline",
+        text: "a headline\nand a body",
+        detail,
+        tokens: 10,
+      }
+    ).blocks[0];
+    if (block.kind !== "tool") throw new Error("expected a tool row");
+    assert.equal(block.tool.scale, scale, `${name} scaled wrong`);
+  }
+});
+
+test("a tool that reports no count has no scale, and the row falls back", () => {
+  const block = play(
+    { kind: "toolStarted", id: "c1", name: "ask_user" },
+    {
+      kind: "toolFinished",
+      id: "c1",
+      name: "ask_user",
+      headline: "“go on?” — answered “yes”",
+      text: "“go on?” — answered “yes”\nAsked: go on?",
+      detail: { question: "go on?", answer: "yes" },
+      tokens: 10,
+    }
+  ).blocks[0];
+  if (block.kind !== "tool") throw new Error("expected a tool row");
+  assert.equal(block.tool.scale, undefined);
 });
 
 process.exit(failures ? 1 : 0);

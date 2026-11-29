@@ -8,8 +8,9 @@ task with no test is not done. `TASKS.md` stays the record for the agent
 itself — sections 1–11 — and this file is the presentation layer over it, kept
 separate because it is one piece of work with its own order and its own end.
 
-**Where it stands (2026-11-29): phases 1, 2 and 3 are in.** `cargo test --lib` is
-555 passing and `npm test` 763. Phases 4–7 are open.
+**Where it stands (2026-11-29): phases 1–4 are in.** `cargo test --lib` is
+557 passing and `npm test` 767. Phases 5–7 are open; phase 5 is the big one,
+and it ships one view at a time behind the `<pre>` fallback.
 
 
 Each phase leaves the tree working and is shippable on its own. Phases 4 and 5
@@ -168,33 +169,55 @@ well echo back.
       canonicalise now, neither skips an error, and the shape test counts how
       many calls it actually ran
 
-## 4 · The row
+## 4 · The row — **done, 2026-11-29**
 
 The visible half. Independent of phase 5.
 
-- [ ] `Class` rides on `ToolStarted` so the window has it without loading
-      `agent_tools()` (which it does only for `/tools` today,
-      `useAgentSurface.ts:224`). This is A2's real fix
-- [ ] `.figy-tool-row` becomes a 4-column grid — icon, verb, subject, scale +
-      caret — so a run of twenty calls aligns. It is `display: flex` with nine
-      conditional children today (`FigyBlocks.tsx:217–273`) and nothing after
-      the glyph lines up
-- [ ] Measure the verb column rather than guessing it: longest is
-      `Diagnostics` at 11.5px mono
-- [ ] `why` sits in the subject column's right half behind a `·`, so prose
-      never pushes the numbers around
-- [ ] lucide icons replace the nine Unicode glyphs (`◇ ◆ ▸ ▾ ○ ✓ ⌞ ◔ ✕ ›`),
-      13px, `strokeWidth={1.75}`, one per family — the mapping is in
-      `TOOL-PRESENTATION.md` §D2. `lucide-react` is already a dependency
-- [ ] Colour from `Class`: read muted, write teal, exec amber, net violet
-- [ ] The five states drawn deliberately — running, ok, empty, failed, refused.
-      `failed` and `refused` differ only by italics today
-      (`styles.css:13413–13420`)
-- [ ] **Copy and Retry on a failed row.** It is the row somebody looks at
-      longest and the only one with nothing to do about it
-- [ ] The row's scale comes from `detail` rather than from counting lines of
-      text (`FigyBlocks.tsx:203`) — `12 matches`, `3 problems`, `+84 −19`.
-      Needs phase 5's tagged detail for most tools; counts for the rest
+- [x] `Class` rides on `ToolStarted`, read off the tool's own `ToolSpec` by
+      the loop. This is A2's real fix: the window no longer decides for itself
+      what a call does to the world
+- [x] `ToolRow.kind` — the five-value shape the window invented — is gone,
+      replaced by `cls`, the backend's own four. `TOOL_KIND` becomes
+      `TOOL_CLASS`, and it is now only a *fallback*, for a conversation
+      resumed from stored messages that carry a name and nothing else
+- [x] A tool in neither gets no colour rather than a guessed one. That is a
+      model inventing a tool, and the row says so
+- [x] `.figy-tool-row` is a four-column grid — icon, verb, subject, numbers.
+      It was `display: flex` with nine conditional children, so nothing after
+      the glyph lined up and a run of twenty calls read as a ragged list
+- [x] The verb column is `minmax(8ch, auto)`. Eleven characters is the true
+      floor (`Diagnostics`) and eleven would push every subject a third of the
+      way across a narrow panel, so the three longest names spill into their
+      own gutter rather than indenting the other twenty-three
+- [x] `why` sits beside the subject behind a `·`, and gives way last — a path
+      is recognisable from its tail and a sentence cut in half is not
+- [x] lucide icons, 13px, `strokeWidth={1.75}`, one per tool. The nine Unicode
+      glyphs are gone: they rendered at different weights and baselines on
+      every platform at 10px, and `⌞` for *stopped* was not readable as
+      anything
+- [x] Colour from `Class`: read muted, write teal, exec amber, net violet.
+      `--figy-violet` is new, and it is violet because a second warm tone
+      could not be told from amber at the size a row icon is drawn
+- [x] Five states, each decided once and named on the row: running, done,
+      empty, failed, refused. `empty` did not exist before — a call that found
+      nothing looked exactly like one whose result had not arrived
+- [x] A failed row gets the error in a panel under it, selectable, with a
+      copy button. It is the row somebody looks at longest and it had a red
+      line and nothing else
+- [x] The row's scale is the tool's own count — `12 matches`, `3 problems`,
+      `10 commits` — read out of `detail`, which the window had been
+      discarding. It counted the lines it had been handed and said `18 lines`,
+      which is a fact about the box rather than about the work
+
+**Retry was dropped, deliberately.** The plan asked for "Copy and Retry" on a
+failed row. Copy is there. Retry is not, because a failed tool result goes
+straight back to the model, which reads it and decides what to do next inside
+the same turn — usually before anybody has finished reading the row. A button
+that ran the call again would either duplicate what the agent is already doing
+or put work into the window that the conversation has no record of, which is
+the same objection that keeps a sub-agent read-only. If a human override is
+wanted later it should be a message to the agent, not a second caller of the
+tool.
 
 ## 5 · The detail channel
 

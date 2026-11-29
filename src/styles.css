@@ -12809,6 +12809,10 @@ body > .cm-api-completions .cm-completionDetail {
   --figy-del-bg: rgba(248, 81, 73, 0.09);
   --figy-amber: #e3b341;
   --figy-teal: #4fd1b0;
+  /* The fourth permission class: a call that leaves the machine.
+     Distinct from the amber that means "runs a program" at the size a
+     row icon is drawn, which is what ruled out a second warm tone. */
+  --figy-violet: #b392f0;
   --figy-line: rgba(255, 255, 255, 0.07);
   --figy-well: rgba(0, 0, 0, 0.18);
   --figy-mono: ui-monospace, SFMono-Regular, Menlo, "JetBrains Mono", monospace;
@@ -13257,8 +13261,26 @@ body > .cm-api-completions .cm-completionDetail {
   margin-top: -6px;
 }
 
+/*
+  Four columns, where this was a flex row of nine optional children.
+
+  Nothing after the glyph lined up: every row laid itself out from
+  whatever it happened to have, so a run of twenty calls was a ragged
+  list rather than a table of what the agent did. The columns are the
+  four questions a row answers — what kind of work, which verb, on
+  what, how much — and they are the same width down the whole
+  transcript whether a row fills them or not.
+
+  `8ch` on the verb is measured rather than guessed: the longest is
+  `Diagnostics` at eleven characters, and eleven would push every
+  subject a third of the way across a narrow panel. Eight fits the
+  twenty-two names that matter and lets the three longest spill into
+  their own gutter, which is cheaper than indenting everything else
+  for them.
+*/
 .figy-tool-row {
-  display: flex;
+  display: grid;
+  grid-template-columns: 16px minmax(8ch, auto) minmax(0, 1fr) auto;
   align-items: baseline;
   gap: 8px;
   width: 100%;
@@ -13285,21 +13307,59 @@ body > .cm-api-completions .cm-completionDetail {
 
 /* The row the pointer is over owns its triangle; the others keep theirs
    quiet so a column of rows is not a column of controls. */
-.figy-tool-row .figy-tool-size {
+.figy-tool-row .figy-caret {
   opacity: 0.55;
   transition: opacity 0.1s ease;
 }
 
-.figy-tool-row:hover .figy-tool-size {
+.figy-tool-row:hover .figy-caret {
   opacity: 1;
 }
 
-.figy-tool-glyph {
-  flex: none;
-  font-size: 10px;
+/*
+  Column one. The icon sits on the text baseline rather than in the
+  middle of the row, so a column of them reads with the words.
+*/
+.figy-tool-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 13px;
+  transform: translateY(2px);
+  color: var(--ft-text-muted);
 }
 
-/* In the glyph's place while the call is still running: a row with no
+/*
+  Colour is the permission class, and nothing else.
+
+  Four values the backend already has — the ones the permission card
+  is built on — so the row cannot disagree with the dialog that asks
+  about it. `read` recedes because most of a transcript is reading and
+  a column of coloured icons is a column nobody scans.
+*/
+.figy-tool-row.read .figy-tool-icon {
+  color: var(--ft-text-muted);
+}
+
+.figy-tool-row.write .figy-tool-icon {
+  color: var(--figy-teal);
+}
+
+.figy-tool-row.exec .figy-tool-icon {
+  color: var(--figy-amber);
+}
+
+.figy-tool-row.net .figy-tool-icon {
+  color: var(--figy-violet);
+}
+
+/* A tool the registry does not have, which is a model inventing one. */
+.figy-tool-row.unknown .figy-tool-icon {
+  color: var(--figy-del);
+}
+
+/* In the icon's place while the call is still running: a row with no
    result yet should not be wearing the mark that means it has one. */
 .figy-tool-spinner {
   flex: none;
@@ -13322,32 +13382,46 @@ body > .cm-api-completions .cm-completionDetail {
   }
 }
 
-.figy-tool-glyph.read,
-.figy-tool-glyph.search {
+/* A failure and a refusal keep their own colours, over the class's. */
+.figy-tool-row.failed .figy-tool-icon {
+  color: var(--figy-del);
+}
+
+.figy-tool-row.refused .figy-tool-icon {
   color: var(--ft-text-muted);
 }
 
-.figy-tool-glyph.edit,
-.figy-tool-glyph.write {
-  color: var(--figy-teal);
+/*
+  A call that found nothing is a third thing, and it used to look like
+  a row whose result had not arrived. Quieter than a row with
+  something in it, and not quiet enough to miss.
+*/
+.figy-tool-row.empty .figy-tool-icon,
+.figy-tool-row.empty .figy-tool-what {
+  opacity: 0.62;
 }
 
-.figy-tool-glyph.bash {
-  color: var(--figy-amber);
-}
-
+/* Column two. */
 .figy-tool-name {
-  flex: none;
   color: var(--ft-text);
   font-weight: 650;
   letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+
+/* Column three: what it acted on, then why, sharing the room. */
+.figy-tool-what {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
 }
 
 .figy-tool-target {
   /* Gives way before the reason does, and never takes more than its
      share of a row it is sharing. */
   flex: 0 1 auto;
-  max-width: 45%;
+  max-width: 100%;
   min-width: 0;
   color: var(--ft-text-secondary);
   overflow: hidden;
@@ -13372,14 +13446,23 @@ body > .cm-api-completions .cm-completionDetail {
   font-style: italic;
 }
 
-/* How long and how far, while it is still going. It sits where the
-   result's summary will be, so a row does not jump when it lands. */
-.figy-tool-ticking {
-  display: flex;
+.figy-tool-why::before {
+  content: "· ";
+  font-style: normal;
+}
+
+/*
+  Column four: every number on the row, in one place.
+
+  Tabular figures and a fixed alignment, so the carets form a straight
+  edge down a run of calls and the counts beside them can be compared
+  without reading each one.
+*/
+.figy-tool-scale {
+  display: inline-flex;
   align-items: baseline;
-  gap: 8px;
-  margin-left: auto;
-  flex: none;
+  justify-content: flex-end;
+  gap: 7px;
   color: var(--ft-text-muted);
   font-size: 10.5px;
   font-variant-numeric: tabular-nums;
@@ -13412,6 +13495,44 @@ body > .cm-api-completions .cm-completionDetail {
   /* The newest line is the one being read, so the oldest fades out
      rather than being cut off square. */
   mask-image: linear-gradient(to bottom, transparent, #000 18px);
+}
+
+/*
+  The error, where somebody can do something with it.
+
+  A failed row is the one anybody looks at longest and it used to be a
+  red line and nothing else. The text is selectable here rather than
+  clipped into a column, and the copy button is the thing people
+  actually want: the next stop for a build error is a search box.
+*/
+.figy-tool-failed {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 2px 0 6px 21px;
+  padding: 6px 9px;
+  border: 1px solid rgb(248 81 73 / 0.25);
+  border-left: 2px solid var(--figy-del);
+  border-radius: 7px;
+  background: var(--figy-del-bg);
+}
+
+.figy-tool-failed-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--figy-del);
+  font-family: var(--figy-mono);
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.figy-tool-failed .figy-copy {
+  position: static;
+  flex: none;
+  opacity: 0.7;
 }
 
 .figy-tool-meta {

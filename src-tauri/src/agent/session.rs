@@ -141,6 +141,18 @@ fn subject_of(arguments: &Value) -> String {
     String::new()
 }
 
+/// What a named tool does to the world, if the registry has it.
+///
+/// A lookup rather than a table kept beside this one: `ToolSpec` is
+/// where a tool's class is declared, and a second copy of that
+/// mapping is a second thing to forget.
+fn class_of(name: &str) -> Option<tools::Class> {
+    tools::specs()
+        .into_iter()
+        .find(|spec| spec.name == name)
+        .map(|spec| spec.class)
+}
+
 /// What one tool call left behind.
 ///
 /// Three things rather than two, because the headline has to reach the
@@ -283,6 +295,20 @@ pub enum TurnEvent {
     ToolStarted {
         id: String,
         name: String,
+        /// What this tool does to the world: `read`, `write`, `exec`
+        /// or `net`.
+        ///
+        /// Sent so the row can be drawn correctly the moment it
+        /// appears. The window kept its own name-to-shape table and
+        /// defaulted anything it did not recognise to "this changed
+        /// something" — which was wrong for twelve of twenty-six
+        /// tools, every git read and both language-server lookups
+        /// among them. The spec has known the answer all along; it
+        /// was simply never asked on this path.
+        ///
+        /// `None` for a tool the registry does not have, which is a
+        /// model inventing one. The row says so rather than guessing.
+        class: Option<tools::Class>,
     },
     ToolFinished {
         id: String,
@@ -1030,7 +1056,8 @@ impl Session {
                     let out = match event {
                         StreamEvent::Text { text } => Some(TurnEvent::Text { text }),
                         StreamEvent::ToolCallStarted { id, name } => {
-                            Some(TurnEvent::ToolStarted { id, name })
+                            let class = class_of(&name);
+                            Some(TurnEvent::ToolStarted { id, name, class })
                         }
                         StreamEvent::ToolCallArguments { id, delta } => {
                             Some(TurnEvent::ToolArguments { id, delta })
@@ -1443,6 +1470,36 @@ mod tests {
     use crate::agent::provider::Completion;
     use serde_json::json;
     use std::path::PathBuf;
+
+    /// The row's colour, answered where it is declared.
+    ///
+    /// The window used to work this out from a table of its own and
+    /// default anything it did not recognise to "this changed
+    /// something" — wrong for twelve of twenty-six tools. It is read
+    /// off `ToolSpec` now, so the transcript and the permission card
+    /// cannot disagree about what a call does.
+    #[test]
+    fn a_tool_is_classed_by_its_own_spec() {
+        assert_eq!(class_of("git_log"), Some(tools::Class::Read));
+        assert_eq!(class_of("edit"), Some(tools::Class::Write));
+        assert_eq!(class_of("bash"), Some(tools::Class::Exec));
+        assert_eq!(class_of("fetch_url"), Some(tools::Class::Net));
+        // A model inventing one. The row says so rather than guessing.
+        assert_eq!(class_of("summon"), None);
+    }
+
+    /// And it goes on the wire in the shape the window reads.
+    #[test]
+    fn the_class_is_serialised_as_the_window_spells_it() {
+        let event = TurnEvent::ToolStarted {
+            id: "c1".into(),
+            name: "fetch_url".into(),
+            class: class_of("fetch_url"),
+        };
+        let json = serde_json::to_value(&event).unwrap();
+        assert_eq!(json["kind"], "toolStarted");
+        assert_eq!(json["class"], "net");
+    }
     use std::sync::Mutex;
 
     /// A provider that replays prepared answers, so the loop can be tested

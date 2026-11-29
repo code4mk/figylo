@@ -49,7 +49,23 @@ export interface ToolInfo {
  */
 export type TurnEvent =
   | { kind: "text"; text: string }
-  | { kind: "toolStarted"; id: string; name: string }
+  | {
+      kind: "toolStarted";
+      id: string;
+      name: string;
+      /**
+       * What the tool does to the world, from its own `ToolSpec`.
+       *
+       * Sent so the row is drawn right the moment it appears. The
+       * window kept a name-to-shape table of its own and defaulted
+       * anything it did not recognise to "this changed something",
+       * which was wrong for twelve of twenty-six tools.
+       *
+       * Absent for a tool the registry does not have — a model
+       * inventing one — and for a backend older than this field.
+       */
+      class?: ToolClass | null;
+    }
   | {
       kind: "toolFinished";
       id: string;

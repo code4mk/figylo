@@ -68,6 +68,15 @@ export function mentionAt(text: string, caret: number): { query: string; start: 
   return { query, start: at };
 }
 
+/**
+ * What a tool does to the world, as `agent/tools/mod.rs` spells it.
+ *
+ * Re-declared here rather than imported from `figycode-agent` because
+ * this file is the shape of what is drawn and that one is the shape of
+ * what crosses the wire; they agree, and a test says so.
+ */
+export type ToolClass = "read" | "write" | "exec" | "net";
+
 /* ─── Permission modes ────────────────────────────────────────────────────── */
 
 /**
@@ -101,11 +110,28 @@ export interface DiffLine {
   text: string;
 }
 
-export type ToolKind = "read" | "search" | "edit" | "write" | "bash";
-
 export interface ToolRow {
-  kind: ToolKind;
-  /** `Read`, `Edit`, `Bash` — the verb, as the call was named. */
+  /**
+   * The registry name — `read`, `git_log`, `bash_wait`.
+   *
+   * Carried as well as the written name because it is what picks the
+   * row's icon, and because a written name is for reading rather than
+   * for switching on.
+   */
+  tool: string;
+  /**
+   * What the call does to the world, which is the row's one colour.
+   *
+   * This was `kind`, a five-value shape the window invented and
+   * defaulted to "changes something" — wrong for twelve of
+   * twenty-six tools. It is the backend's `Class` now: the thing the
+   * permission model already runs on, sent with the call.
+   *
+   * Undefined for a tool nothing recognises, which is a model
+   * inventing one.
+   */
+  cls?: ToolClass;
+  /** `Read`, `Edit`, `Bash` — the verb, as the row writes it. */
   name: string;
   /** The path, pattern or command it applies to. Empty while it streams. */
   target: string;
@@ -139,6 +165,17 @@ export interface ToolRow {
   live?: string[];
   /** The first line of the result, or the error. */
   meta?: string;
+  /**
+   * What is inside, in the tool's own units.
+   *
+   * `12 matches`, `3 problems`, `4 files`. The row used to count the
+   * lines it had been handed and say `18 lines`, which is a fact
+   * about the box rather than about the work — and the question
+   * somebody has before opening a row is how much work is in it.
+   *
+   * From `detail`, so only the tools that report a count have one.
+   */
+  scale?: string;
   added?: number;
   removed?: number;
   diff?: DiffLine[];
