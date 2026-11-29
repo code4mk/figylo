@@ -364,8 +364,22 @@ export function SourceControl({
         <div className="editor-explorer-empty px-3 py-4 text-[11px]">
           {error ? (
             <span className="editor-explorer-error">{error}</span>
-          ) : (
+          ) : dir ? (
             "This folder is not in a git repository."
+          ) : (
+            /*
+              Two different facts, and they used to share a sentence.
+
+              `repo.isRepo` is false both when the open folder has no
+              `.git` and when there is *no open folder at all* — the
+              status hook is handed `null` until the root is adopted,
+              and answers with the same empty repository either way.
+              So a window that had lost its folder, or had not
+              finished taking one, reported that a repository nobody
+              could see was not a repository. Somebody then goes and
+              checks `.git` is there, and it is.
+            */
+            "No folder is open, so there is no repository to look at."
           )}
         </div>
       </div>
