@@ -30,12 +30,13 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Bot, Eraser, X } from "lucide-react";
+import { Bot, Eraser, MessageSquare, X } from "lucide-react";
 
 import {
   agentTestRouter,
   settingsFrom,
   type AgentSettings,
+  type ProjectRules,
 } from "../../services/figycode-agent";
 import {
   MODE_LABEL,
@@ -51,6 +52,7 @@ import {
   type EditorContext,
 } from "../../services/figycode-panel";
 import { screenFor, type Screen } from "../../services/figycode-views";
+import { projectLabel } from "../../services/figycode-projects";
 import { Transcript } from "../FigyCode/FigyBlocks";
 import { PromptCard } from "../FigyCode/FigyPrompt";
 import {
@@ -493,7 +495,15 @@ export function AgentPanel({ root, look, onClose }: AgentPanelProps) {
         }}
       >
         {session.blocks.length === 0 ? (
-          <PanelWelcome root={root} configured={configured} earlier={past.length} />
+          <PanelWelcome
+            root={root}
+            model={status.model}
+            configured={configured}
+            rules={rules}
+            earlier={past.length}
+            onConfigure={() => show("settings")}
+            onResume={() => show("resume")}
+          />
         ) : (
           <div className="figy-transcript figy-panel-transcript">
             {/* A notice's chip is a sentence the user is sending, so
@@ -674,46 +684,140 @@ export function AgentPanel({ root, look, onClose }: AgentPanelProps) {
 }
 
 /**
- * The empty state.
+ * The empty state, which is the first thing anybody sees of this panel.
  *
- * Three lines, because the column is 320px wide and the window's
- * welcome screen — projects, rules, recent conversations — is a page.
- * What somebody needs to know here is that this one is about the file
- * they are looking at, and that it cannot run anything.
+ * It was an icon and three grey paragraphs. Prose is the wrong shape
+ * for the job: somebody opening this column is checking whether it is
+ * ready — which folder, which model, what it will carry — and those
+ * are four facts, not an essay. They read as an essay because they
+ * were written as one.
+ *
+ * So it says the same things the window's welcome says, in the same
+ * order and the same label-and-detail shape, narrowed to a column.
+ * The two screens are the same product and should answer the same
+ * questions the same way; the window has the room for projects and a
+ * conversation list, and this has the room for the four lines that
+ * decide whether you can start.
+ *
+ * **Two of those lines were dead ends.** "Open the FigyCode window and
+ * add one in Settings" sent somebody to another window for a sheet
+ * this panel has, and `{n} earlier here, under /resume` named a
+ * command rather than offering the thing. Both are buttons now, which
+ * is the same bug `ls` had when it recommended a tool that did not
+ * exist: advice is cheap to write and expensive to follow.
  */
 function PanelWelcome({
   root,
+  model,
   configured,
+  rules,
   earlier,
+  onConfigure,
+  onResume,
 }: {
   root: string | null;
+  model: string;
   configured: boolean;
+  rules: ProjectRules | null;
   earlier: number;
+  onConfigure: () => void;
+  onResume: () => void;
 }) {
+  if (!root) {
+    return (
+      <div className="figy-panel-welcome">
+        <Bot size={18} className="opacity-40" />
+        <p>Open a folder and this will answer questions about the files in it.</p>
+      </div>
+    );
+  }
+
   return (
     <div className="figy-panel-welcome">
-      <Bot size={18} className="opacity-40" />
-      {!root ? (
-        <p>Open a folder and this will answer questions about the files in it.</p>
-      ) : !configured ? (
-        <p>
-          No model is set up yet. Open the FigyCode window and add one in Settings — the panel
-          uses the same one.
-        </p>
-      ) : (
-        <>
-          <p>Ask about the file you have open. What is selected comes with the question.</p>
-          <p className="figy-panel-welcome-note">
-            The same tools as the FigyCode window — the shell, git and the rest. The open
-            file and your selection come with the question, which the window has to go
-            looking for.
-          </p>
-          <p className="figy-panel-welcome-note">
-            <code>@</code> names a file · <code>/</code> a command
-            {earlier > 0 && <> · {earlier} earlier here, under /resume</>}
-          </p>
-        </>
+      <div className="figy-panel-welcome-head">
+        <Bot size={15} />
+        <span className="figy-panel-welcome-name">Figy</span>
+        <span className="figy-panel-welcome-where">in the editor</span>
+      </div>
+
+      <p className="figy-panel-welcome-copy">
+        Ask about the code in front of you — a change, a fix, or an explanation.
+      </p>
+
+      <div className="figy-panel-facts">
+        <div className="figy-panel-fact">
+          <span className="figy-panel-fact-label">folder</span>
+          <span className="figy-panel-fact-detail truncate" title={root}>
+            {projectLabel(root)}
+          </span>
+        </div>
+
+        {/*
+          The one thing that stops the column working, said where it
+          will be read rather than discovered on the first message —
+          and with the way to fix it attached, because this panel has
+          the sheet that fixes it.
+        */}
+        <div className="figy-panel-fact">
+          <span className="figy-panel-fact-label">model</span>
+          <span className="figy-panel-fact-detail">
+            {configured ? (
+              model
+            ) : (
+              <button type="button" className="figy-link" onClick={onConfigure}>
+                not set up yet — add one…
+              </button>
+            )}
+          </span>
+        </div>
+
+        <div className="figy-panel-fact">
+          <span className="figy-panel-fact-label">rules</span>
+          <span className="figy-panel-fact-detail">
+            {rules ? (
+              <>
+                {rules.name}
+                <span className="figy-sub"> · ~{formatTokens(rules.tokens)} a turn</span>
+              </>
+            ) : (
+              <span className="dim">none</span>
+            )}
+          </span>
+        </div>
+      </div>
+
+      {/*
+        Why this is not just the window in a narrower box.
+
+        It is the panel's whole reason to exist and it was the third
+        paragraph of three. The open file is deliberately *not* named:
+        `look()` is a function rather than a prop precisely so the
+        selection does not re-render this column, so a filename here
+        would be a fact the screen does not subscribe to and would
+        eventually be wrong about.
+      */}
+      <p className="figy-panel-welcome-note">
+        The file you have open and whatever is selected go with every question. The
+        FigyCode window has to go looking for them.
+      </p>
+
+      {earlier > 0 && (
+        <button type="button" className="figy-panel-welcome-resume" onClick={onResume}>
+          <MessageSquare size={11} />
+          <span>
+            {earlier} earlier {earlier === 1 ? "conversation" : "conversations"} here
+          </span>
+          <span className="figy-panel-welcome-go">carry one on…</span>
+        </button>
       )}
+
+      <div className="figy-panel-welcome-keys">
+        <span className="figy-key">@</span> a file
+        <span className="figy-sub">·</span>
+        <span className="figy-key accent">/</span> a command
+        <span className="figy-sub">·</span>
+        <span className="figy-key accent">shift+tab</span> plan
+      </div>
     </div>
   );
 }

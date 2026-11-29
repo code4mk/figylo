@@ -17043,21 +17043,129 @@ body > .cm-api-completions .cm-completionDetail {
   font-size: 10px;
 }
 
+/*
+  The first thing anybody sees of this column.
+
+  It was an icon over three grey paragraphs, which is the wrong shape
+  for what it has to do: somebody opening the panel is checking
+  whether it is ready, and that is four facts rather than an essay.
+  It wears the window's welcome in a column now — the same
+  label-and-detail rows in the same order — because the two screens
+  are the same product answering the same questions.
+*/
 .figy-panel-welcome {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 22px 6px;
+  gap: 10px;
+  padding: 18px 4px;
   color: var(--ft-text-muted);
   font-size: 11.5px;
   line-height: 1.55;
 }
 
+.figy-panel-welcome-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--ft-accent-hover);
+}
+
+.figy-panel-welcome-name {
+  color: var(--ft-text);
+  font-weight: 650;
+  font-size: 13px;
+  letter-spacing: -0.01em;
+}
+
+.figy-panel-welcome-where {
+  color: var(--ft-text-muted);
+  font-size: 11px;
+}
+
+.figy-panel-welcome-copy {
+  color: var(--ft-text-secondary);
+}
+
+/*
+  The facts, as a table rather than as sentences.
+
+  A label column wide enough for the longest of the three and no
+  wider, so the details line up and the eye goes down them — which is
+  the whole difference between reading a screen and scanning one.
+*/
+.figy-panel-facts {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 9px;
+  border: 1px solid var(--ft-border-subtle);
+  border-radius: 8px;
+  background: var(--figy-well);
+}
+
+.figy-panel-fact {
+  display: grid;
+  grid-template-columns: 6ch minmax(0, 1fr);
+  gap: 9px;
+  align-items: baseline;
+  font-family: var(--figy-mono);
+  font-size: 11px;
+}
+
+.figy-panel-fact-label {
+  color: var(--ft-text-muted);
+}
+
+.figy-panel-fact-detail {
+  min-width: 0;
+  color: var(--ft-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Why this is not the window in a narrower box. */
 .figy-panel-welcome-note {
-  padding-top: 2px;
+  padding-top: 8px;
   border-top: 1px solid var(--ft-border-subtle);
   font-size: 11px;
-  opacity: 0.8;
+  opacity: 0.85;
+}
+
+/* An offer rather than the name of a command to go and type. */
+.figy-panel-welcome-resume {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 9px;
+  border: 1px solid var(--ft-border-subtle);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ft-text-secondary);
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.12s ease, color 0.12s ease;
+}
+
+.figy-panel-welcome-resume:hover {
+  border-color: var(--ft-accent);
+  color: var(--ft-text);
+}
+
+.figy-panel-welcome-go {
+  margin-left: auto;
+  color: var(--ft-text-muted);
+  white-space: nowrap;
+}
+
+/* The same keyboard line the window ends its welcome with. */
+.figy-panel-welcome-keys {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  font-size: 10.5px;
 }
 
 /* ─── /tools ──────────────────────────────────────────────────────────────── *
