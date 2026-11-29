@@ -15,6 +15,7 @@
 
 use serde_json::{json, Value};
 
+use super::output::{clip_part, headline};
 use super::{arg_str, Class, Tool, ToolContext, ToolError, ToolOutput, ToolSpec};
 
 pub struct Task;
@@ -55,7 +56,7 @@ impl Tool for Task {
     }
 
     fn call(&self, ctx: &ToolContext, args: &Value) -> Result<ToolOutput, ToolError> {
-        let delegate = ctx.delegate()?;
+        let delegate = ctx.delegate("task")?;
         let prompt = arg_str(args, "prompt", "task")?;
 
         if prompt.trim().chars().count() < MIN_PROMPT {
@@ -87,9 +88,9 @@ impl Tool for Task {
         let lines = answer.lines().count();
         Ok(
             ToolOutput::new(
-                format!(
-                    "The sub-agent answered, {lines} line{}",
-                    if lines == 1 { "" } else { "s" }
+                headline(
+                    &format!("the sub-agent on “{}”", clip_part(&prompt, 40)),
+                    &format!("answered in {lines} line{}", if lines == 1 { "" } else { "s" }),
                 ),
                 format!("{answer}\n"),
             )
@@ -108,6 +109,7 @@ const MIN_PROMPT: usize = 24;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::super::assert_headline;
     use crate::agent::delegate::{Delegate, Outcome};
     use std::sync::{Arc, Mutex};
 
@@ -148,7 +150,8 @@ mod tests {
         // The answer is the body; the row gets its size rather than
         // the first sentence of it.
         assert_eq!(out.body.trim(), "`src/net/api.rs:88` ignores the timeout.");
-        assert_eq!(out.headline, "The sub-agent answered, 1 line");
+        assert_headline(&out);
+        assert!(out.headline.ends_with("— answered in 1 line"), "{}", out.headline);
         // The hook the session reads for Exa, which is what puts a
         // sub-agent inside the parent's budget.
         assert_eq!(out.detail.unwrap()["costUsd"], 0.0132);

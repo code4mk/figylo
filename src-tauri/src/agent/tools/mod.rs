@@ -293,36 +293,46 @@ impl ToolContext {
     }
 
     /// The shell, or the sentence a tool returns when there is none.
-    pub fn shell(&self) -> Result<&dyn crate::agent::shell::Shell, ToolError> {
+    ///
+    /// Each of these five takes the calling tool's name, for one
+    /// reason: an error is a tool result, and a turn with four calls
+    /// in it produces four of them. `no language server is available`
+    /// does not say which call stopped, and the model has to guess —
+    /// so every error in this module reads `<tool>: <what> — <what to
+    /// do instead>`, the shape `read` and `grep` already used.
+    pub fn shell(&self, tool: &str) -> Result<&dyn crate::agent::shell::Shell, ToolError> {
         self.shell
             .as_deref()
-            .ok_or_else(|| "Commands cannot be run from here.".to_string())
+            .ok_or_else(|| format!("{tool}: commands cannot be run from here"))
     }
 
     /// The language-server bridge, or the reason there is not one.
     ///
     /// Phrased as a fact about this session rather than as a failure: the
     /// model should fall back to `grep` and carry on, not retry.
-    pub fn lsp(&self) -> Result<&dyn crate::agent::code::Lsp, ToolError> {
+    pub fn lsp(&self, tool: &str) -> Result<&dyn crate::agent::code::Lsp, ToolError> {
         self.lsp.as_deref().ok_or_else(|| {
-            "no language server is available in this session — use grep instead".to_string()
+            format!("{tool}: no language server in this session — use grep instead")
         })
     }
 
     /// The search provider, or why there is not one.
-    pub fn web(&self) -> Result<&dyn crate::agent::web::Web, ToolError> {
+    pub fn web(&self, tool: &str) -> Result<&dyn crate::agent::web::Web, ToolError> {
         self.web
             .as_deref()
-            .ok_or_else(|| "no Exa key is set, so the web is unreachable from here".to_string())
+            .ok_or_else(|| format!("{tool}: no Exa key is set, so the web is unreachable"))
     }
 
     /// The sub-agent, or why there is not one.
     ///
     /// Absent inside a sub-agent, which is the point: a tree of them has
     /// no bottom and the bill has no ceiling.
-    pub fn delegate(&self) -> Result<&dyn crate::agent::delegate::Delegate, ToolError> {
+    pub fn delegate(
+        &self,
+        tool: &str,
+    ) -> Result<&dyn crate::agent::delegate::Delegate, ToolError> {
         self.delegate.as_deref().ok_or_else(|| {
-            "no sub-agent is available here — read the project yourself".to_string()
+            format!("{tool}: no sub-agent is available here — read the project yourself")
         })
     }
 
@@ -331,10 +341,9 @@ impl ToolContext {
     /// Phrased as what to do instead: a model told "ask in your answer"
     /// ends the turn with a question, which is the fallback this tool
     /// exists to improve on rather than replace.
-    pub fn asker(&self) -> Result<&dyn crate::agent::ask::Asker, ToolError> {
+    pub fn asker(&self, tool: &str) -> Result<&dyn crate::agent::ask::Asker, ToolError> {
         self.asker.as_deref().ok_or_else(|| {
-            "nobody can be asked from here — put the question in your answer instead"
-                .to_string()
+            format!("{tool}: nobody can be asked from here — put the question in your answer")
         })
     }
 }
@@ -410,6 +419,50 @@ impl ToolOutput {
         }
         format!("{}\n{}", self.headline, self.body)
     }
+}
+
+/// The grammar, checked.
+///
+/// Every tool's own tests call this on every result they produce. That
+/// is the whole enforcement mechanism, and it is deliberately not a
+/// runtime check: a headline that breaks the shape is a thing somebody
+/// wrote, not a thing that happens, so it should fail where it was
+/// written rather than in front of a user.
+///
+/// A convention with no test is a convention that lasts until the next
+/// tool. This file has the argument for the shape; this function is
+/// the part that survives it.
+#[cfg(test)]
+pub fn assert_headline(out: &ToolOutput) {
+    let line = &out.headline;
+    assert!(!line.is_empty(), "a result with no headline");
+    assert!(
+        !line.contains('\n'),
+        "a headline is one line, and this is not: {line:?}"
+    );
+    assert!(
+        line.chars().count() <= output::MAX_HEADLINE,
+        "a headline over {} characters: {line:?}",
+        output::MAX_HEADLINE
+    );
+    assert!(
+        !line.ends_with('.'),
+        "a headline is a label, not a sentence — drop the stop: {line:?}"
+    );
+    assert!(
+        line.contains(" — "),
+        "a headline is `<subject> — <outcome>[, <scale>]`, and this has no \
+         subject: {line:?}"
+    );
+    assert_eq!(line.trim(), line, "a headline with space around it: {line:?}");
+    assert!(
+        out.text().starts_with(line),
+        "a result whose text does not open with its headline: {line:?}"
+    );
+    assert!(
+        !out.body.starts_with(line),
+        "a result that says its headline twice: {line:?}"
+    );
 }
 
 /// A failure, phrased for the model.
@@ -852,7 +905,11 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("src")).unwrap();
         fs::write(dir.join("src/main.rs"), "fn main() {}\nfn other() {}\n").unwrap();
-        let ctx = ToolContext::new(dir.clone());
+        // Canonicalised, or every path is rejected: on macOS the temp
+        // directory is `/var/…`, a symlink to `/private/var/…`, and
+        // `resolve` compares the real paths. Without this the loop
+        // below silently skipped every file tool and tested grep.
+        let ctx = ToolContext::new(fs::canonicalize(&dir).unwrap());
 
         // One call per tool that runs without a shell, a language
         // server, the network or somebody to ask.
@@ -869,13 +926,15 @@ mod tests {
             ("todo_write", json!({ "items": [{ "text": "do it", "status": "pending" }] })),
         ];
 
+        let mut checked = 0;
         for (name, args) in calls {
-            let out = match call(&ctx, name, &args) {
-                Ok(out) => out,
-                // A tool that refused these arguments is not what this
-                // test is about; the ones that ran are enough.
-                Err(_) => continue,
-            };
+            // No `continue` on an error. A loop that skips what it
+            // cannot run is a loop that passes when nothing runs —
+            // which is exactly what this did while the context was
+            // built on an un-canonicalised path.
+            let out = call(&ctx, name, &args)
+                .unwrap_or_else(|e| panic!("{name} could not run in the fixture: {e}"));
+            checked += 1;
             assert!(!out.headline.is_empty(), "{name} returned no headline");
             assert!(
                 !out.headline.contains('\n'),
@@ -891,6 +950,7 @@ mod tests {
                 "{name} says its headline twice"
             );
         }
+        assert_eq!(checked, 10, "every call in the fixture ran");
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -949,6 +1009,83 @@ mod tests {
 #[cfg(test)]
 mod prefix_cost {
     use super::*;
+
+    /// What a turn's worth of results weighs.
+    ///
+    /// The ceiling that matters most in this file, and the newest. A
+    /// tool result is not paid once: the API is stateless, so
+    /// everything returned on turn 3 is re-sent on every turn until
+    /// the session ends. Three hundred bytes added to `read` is three
+    /// hundred bytes times the number of turns left.
+    ///
+    /// Which makes presentation dangerous in a way that nothing else
+    /// in `TOOL-PRESENTATION.md` is. A nicer row costs nothing — it is
+    /// CSS. A nicer *sentence* is on the bill for the rest of the
+    /// session, and the temptation while rewriting twenty-six
+    /// headlines into one grammar is to make each of them read a
+    /// little better and never add it up.
+    ///
+    /// So they were added up, and the grammar did not come free.
+    ///
+    /// This fixed set of nine calls weighed **362 bytes** before the
+    /// grammar and **384** after: +22, about 6%. `TOOL-PRESENTATION.md`
+    /// predicted the rewrite would be "the same length or shorter in
+    /// every row", and that was wrong — mostly because ` — ` is five
+    /// bytes where `: ` was two, and because three results gained a
+    /// subject they did not have (`the plan — 1 of 3 done`).
+    ///
+    /// Kept, on the view that under three bytes a call is a fair price
+    /// for a shape the window can rely on and a reader can scan. The
+    /// figure is written down so it is a decision somebody made rather
+    /// than a drift nobody noticed — and so the *next* change has to
+    /// make its own argument, in a diff.
+    ///
+    /// Two of those bytes were found rather than paid: `+3 -0` was
+    /// using U+2212 MINUS SIGN, three bytes to say what `-` says in
+    /// one, in a field the model may well echo back.
+    const RESULT_CEILING: usize = 384;
+
+    #[test]
+    fn a_turn_of_results_does_not_get_heavier() {
+        use std::fs;
+        let dir = std::env::temp_dir().join("figy-result-weight");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(dir.join("src/main.rs"), "fn main() {}\nfn other() {}\n").unwrap();
+        fs::write(dir.join("README.md"), "# A project\n").unwrap();
+        // Canonicalised — see the note in the shape test above.
+        let ctx = ToolContext::new(fs::canonicalize(&dir).unwrap());
+
+        // A plausible turn: look around, read something, search it,
+        // write a file, change it, and keep a list.
+        let calls: Vec<(&str, Value)> = vec![
+            ("ls", json!({})),
+            ("read", json!({ "path": "src/main.rs" })),
+            ("grep", json!({ "pattern": "fn" })),
+            ("grep", json!({ "pattern": "nothing-is-here" })),
+            ("write", json!({ "path": "new.txt", "content": "a\nb\n" })),
+            ("edit", json!({ "path": "new.txt", "old": "a", "new": "c" })),
+            ("todo_write", json!({ "items": [{ "text": "do it", "status": "running" }] })),
+            ("move", json!({ "from": "new.txt", "to": "moved.txt" })),
+            ("delete", json!({ "path": "moved.txt" })),
+        ];
+
+        let mut total = 0;
+        for (name, args) in &calls {
+            let out = call(&ctx, name, args)
+                .unwrap_or_else(|e| panic!("{name} could not run in the fixture: {e}"));
+            total += out.text().len();
+        }
+        let _ = fs::remove_dir_all(&dir);
+
+        assert!(
+            total <= RESULT_CEILING,
+            "a turn of results is {total} bytes, over the {RESULT_CEILING} this set \
+             weighed when the grammar landed. Every byte here is re-sent on every \
+             remaining turn of the session — if the extra is worth it, raise the \
+             constant in the same commit and say why."
+        );
+    }
 
     /// What the tool list costs before anybody has said anything.
     ///

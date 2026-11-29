@@ -17,6 +17,7 @@
 
 use serde_json::json;
 
+use super::output::headline;
 use super::{arg_str, Class, Tool, ToolContext, ToolError, ToolOutput, ToolSpec};
 use crate::filesystem::operations;
 
@@ -67,7 +68,8 @@ impl Tool for Move {
         operations::rename(&from, &to).map_err(|e| format!("move: {e}"))?;
 
         Ok(
-            ToolOutput::line(format!("Moved {from_shown} → {to_shown}")).with_detail(json!({
+            ToolOutput::line(headline(&format!("{from_shown} → {to_shown}"), "moved"))
+                .with_detail(json!({
                 "from": from_shown,
                 "to": to_shown,
             })),
@@ -116,9 +118,19 @@ impl Tool for Delete {
         // `true`: the trash, always. See the module docs.
         operations::delete(&path, true).map_err(|e| format!("delete: {e}"))?;
 
-        Ok(ToolOutput::line(format!(
-            "Moved {shown} to the trash{}",
-            if was_dir { " (a folder)" } else { "" }
+        /*
+          `moved to the trash`, not `Moved …` — which was `move`'s own
+          verb, on the one tool whose mistake is the hardest to undo.
+          Two rows reading `Moved x` and `Moved y` where one is a
+          rename and the other is a deletion is a transcript that
+          hides the difference it most needs to show.
+        */
+        Ok(ToolOutput::line(headline(
+            &shown,
+            &format!(
+                "moved to the trash{}",
+                if was_dir { ", a folder" } else { "" }
+            ),
         ))
         .with_detail(json!({ "path": shown, "isDir": was_dir })))
     }
@@ -127,6 +139,7 @@ impl Tool for Delete {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::super::assert_headline;
     use std::fs;
 
     fn scratch(name: &str) -> ToolContext {
@@ -149,7 +162,10 @@ mod tests {
             fs::read_to_string(ctx.root().join("src/deep/a.rs")).unwrap(),
             "a\n"
         );
-        assert!(out.text().contains("src/a.rs → src/deep/a.rs"));
+        assert_headline(&out);
+        // `moved`, not `Moved …` — `delete` wore that verb too, on the
+        // one tool whose mistake is hardest to undo.
+        assert_eq!(out.headline, "src/a.rs → src/deep/a.rs — moved");
     }
 
     #[test]

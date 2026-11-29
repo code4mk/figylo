@@ -12,7 +12,7 @@
 
 use serde_json::json;
 
-use super::output::{approx_tokens, clip_line, truncation_note};
+use super::output::{approx_tokens, clip_line, headline, truncation_note};
 use super::{arg_str, arg_usize, Class, Tool, ToolContext, ToolError, ToolOutput, ToolSpec};
 use crate::filesystem::operations::{self, FileKind};
 
@@ -169,9 +169,9 @@ impl Tool for Read {
           the single most expensive mistake it can make with this tool.
         */
         let header = if start == 0 && end == total {
-            format!("{shown} ({total} lines)")
+            headline(&shown, &format!("{total} lines"))
         } else {
-            format!("{shown} (lines {}–{end} of {total})", start + 1)
+            headline(&shown, &format!("lines {}–{end} of {total}", start + 1))
         };
 
         let mut body = body;
@@ -239,6 +239,7 @@ fn shares_most(a: &str, b: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::super::assert_headline;
     use crate::agent::tools::ToolContext;
     use std::fs;
 
@@ -261,7 +262,8 @@ mod tests {
     fn a_small_file_comes_back_whole_and_numbered() {
         let ctx = scratch("small", "alpha\nbeta\n");
         let out = Read.call(&ctx, &json!({ "path": "src/main.rs" })).unwrap();
-        assert!(out.text().contains("src/main.rs (2 lines)"));
+        assert_headline(&out);
+        assert_eq!(out.headline, "src/main.rs — 2 lines");
         // The bar is the point: two spaces could not be told apart
         // from a line that is itself indented, and a model copying
         // one out had to guess where the gutter stopped.
@@ -274,7 +276,8 @@ mod tests {
     fn a_long_file_stops_at_the_default_and_says_where_to_resume() {
         let ctx = scratch("long", &lines(500));
         let out = Read.call(&ctx, &json!({ "path": "src/main.rs" })).unwrap();
-        assert!(out.text().contains("lines 1–200 of 500"));
+        assert_headline(&out);
+        assert_eq!(out.headline, "src/main.rs — lines 1–200 of 500");
         assert!(out.text().contains("300 more lines"));
         assert!(out.text().contains("offset 201"));
     }
@@ -285,7 +288,8 @@ mod tests {
         let out = Read
             .call(&ctx, &json!({ "path": "src/main.rs", "offset": 100, "limit": 3 }))
             .unwrap();
-        assert!(out.text().contains("lines 100–102 of 500"));
+        assert_headline(&out);
+        assert_eq!(out.headline, "src/main.rs — lines 100–102 of 500");
         assert!(out.text().contains("100 │ line 100"), "{}", out.text());
         assert!(!out.text().contains("line 103\n"));
     }
@@ -296,7 +300,8 @@ mod tests {
         let out = Read
             .call(&ctx, &json!({ "path": "src/main.rs", "limit": 999_999 }))
             .unwrap();
-        assert!(out.text().contains("(10 lines)"));
+        assert_headline(&out);
+        assert_eq!(out.headline, "src/main.rs — 10 lines");
     }
 
     #[test]

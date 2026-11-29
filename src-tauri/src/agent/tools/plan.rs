@@ -24,6 +24,7 @@
 
 use serde_json::{json, Value};
 
+use super::output::{clip_part, headline};
 use super::{arg_str, Class, Tool, ToolContext, ToolError, ToolOutput, ToolSpec};
 use crate::agent::ask::Question;
 
@@ -79,7 +80,7 @@ impl Tool for Plan {
     }
 
     fn call(&self, ctx: &ToolContext, args: &Value) -> Result<ToolOutput, ToolError> {
-        let asker = ctx.asker()?;
+        let asker = ctx.asker("plan")?;
         let steps = steps(args)?;
         let note = arg_str(args, "note", "plan").unwrap_or_default();
         let note = note.trim().to_string();
@@ -116,16 +117,20 @@ impl Tool for Plan {
             .collect::<Vec<_>>()
             .join("\n");
 
-        let (headline, body) = if approved {
+        let (head, body) = if approved {
             (
-                "The plan was approved. Plan mode is lifted — carry it out now, in this \
-                 turn, without asking again."
-                    .to_string(),
-                format!("{listed}\n"),
+                headline("the plan", "approved"),
+                format!(
+                    "Plan mode is lifted — carry it out now, in this turn, without \
+                     asking again.\n{listed}\n"
+                ),
             )
         } else {
             (
-                format!("The plan was not approved: {answer}"),
+                headline(
+                    "the plan",
+                    &format!("not approved — {}", clip_part(&answer, 48)),
+                ),
                 format!(
                     "Stay in plan mode. Wait for what they say, then propose a changed \
                      plan.\nWhat was proposed:\n{listed}\n"
@@ -133,7 +138,7 @@ impl Tool for Plan {
             )
         };
 
-        Ok(ToolOutput::new(headline, body).with_detail(json!({
+        Ok(ToolOutput::new(head, body).with_detail(json!({
             "approved": approved,
             "answer": answer,
             "steps": steps,
@@ -182,6 +187,7 @@ fn clip(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::super::assert_headline;
     use crate::agent::ask::Asker;
     use std::sync::{Arc, Mutex};
 
@@ -216,6 +222,8 @@ mod tests {
         let (ctx, asked) = asking(GO_AHEAD);
         let out = Plan.call(&ctx, &two_steps()).unwrap();
 
+        assert_headline(&out);
+        assert_eq!(out.headline, "the plan — approved");
         assert_eq!(out.detail.as_ref().unwrap()["approved"], true);
         assert!(out.text().contains("Plan mode is lifted"));
         // The only copy: the steps went out in an event the conversation
@@ -232,6 +240,8 @@ mod tests {
     fn a_refused_plan_keeps_the_mode_and_keeps_the_plan() {
         let (ctx, _) = asking(NOT_YET);
         let out = Plan.call(&ctx, &two_steps()).unwrap();
+        assert_headline(&out);
+        assert!(out.headline.starts_with("the plan — not approved"), "{}", out.headline);
         assert_eq!(out.detail.as_ref().unwrap()["approved"], false);
         assert!(out.text().contains("Stay in plan mode"));
         assert!(out.text().contains("What was proposed:"));

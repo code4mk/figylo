@@ -23,7 +23,7 @@ use std::time::Duration;
 
 use serde_json::json;
 
-use super::output::{clip_line, truncation_note};
+use super::output::{clip_line, clip_part, headline, headline_with, truncation_note};
 use super::{arg_bool, arg_str, arg_usize, Class, Tool, ToolContext, ToolError, ToolOutput, ToolSpec};
 
 /// Seconds, when the caller does not say.
@@ -80,16 +80,22 @@ impl Tool for Bash {
     fn call(&self, ctx: &ToolContext, args: &serde_json::Value) -> Result<ToolOutput, ToolError> {
         let command = arg_str(args, "cmd", "bash")?;
         let why = arg_str(args, "why", "bash").unwrap_or_default();
-        let shell = ctx.shell()?;
+        let shell = ctx.shell("bash")?;
 
         if arg_bool(args, "background") {
             let id = shell
                 .start(&command, ctx.root(), &ctx.surface)
                 .map_err(|e| format!("bash: {e}"))?;
-            return Ok(ToolOutput::line(format!(
-                "Started `{command}` in the background as {id}. Poll it with \
-                 bash_output(id: \"{id}\"), stop it with bash_kill."
-            ))
+            return Ok(ToolOutput::new(
+                headline(
+                    &clip_part(&command, 48),
+                    &format!("started in the background as {id}"),
+                ),
+                format!(
+                    "Wait for it with bash_wait(id: \"{id}\"), glance at it with \
+                     bash_output, stop it with bash_kill.\n"
+                ),
+            )
             .with_detail(json!({
                 "id": id,
                 "cmd": command,
@@ -127,17 +133,20 @@ impl Tool for Bash {
         let (kept, dropped) = head_and_tail(&done.output, HEAD, TAIL);
 
         /*
-          The outcome first, then the command, then the output.
+          The command, then what happened to it, then how much came
+          back. Once each.
 
-          It used to be the command first, which put it on the row as
-          the one-line summary — beside the row's own copy of it, and
-          above the body's. Three times for one `docker build`, and
-          the row was taken up by a string the person had already
-          read instead of by what happened to it.
+          This has been both ways round. The command used to come
+          first and on its own, which put it on the row as the summary
+          — beside the row's own copy and above the body's, three
+          times for one `docker build`. So it was dropped and the
+          outcome took its place, and then the row said `exit 0 in
+          27.0s` with no way to tell which of four commands that was.
 
-          The outcome is the line worth having there: `exit 0 in 27s`
-          is what you look for after waiting, and the command is a
-          keystroke away under it.
+          Neither was the real problem. The row shows a subject *or* a
+          headline, never both, and the body no longer repeats what
+          the headline says — so the command can be where it belongs,
+          which is in front of its own exit code.
         */
         let outcome = if done.timed_out {
             format!("killed after {seconds}s")
@@ -146,7 +155,12 @@ impl Tool for Bash {
         } else {
             format!("exit {} in {}ms", done.status, done.ms)
         };
-        let mut body = format!("$ {command}\n");
+        let outcome = headline_with(
+            &clip_part(&command, 48),
+            &outcome,
+            &format!("{total} line{}", if total == 1 { "" } else { "s" }),
+        );
+        let mut body = String::new();
         for line in &kept {
             body.push_str(&clip_line(line, MAX_LINE));
             body.push('\n');
@@ -227,7 +241,7 @@ impl Tool for BashOutput {
             .min(usize::MAX as u64) as usize;
 
         let state = ctx
-            .shell()?
+            .shell("bash_output")?
             .poll(&id, from)
             .map_err(|e| format!("bash_output: {e}"))?;
 
@@ -238,7 +252,7 @@ impl Tool for BashOutput {
             (false, _) => "still running".into(),
         };
 
-        let headline = format!("{id} — {status}, {} lines so far", state.total);
+        let head = headline_with(&id, &status, &format!("{} lines so far", state.total));
         let mut body = String::new();
         for line in &kept {
             body.push_str(&clip_line(line, MAX_LINE));
@@ -252,7 +266,7 @@ impl Tool for BashOutput {
             body.push_str("(nothing new)\n");
         }
 
-        Ok(ToolOutput::new(headline, body).with_detail(json!({
+        Ok(ToolOutput::new(head, body).with_detail(json!({
             "id": id,
             "total": state.total,
             "finished": state.finished,
@@ -356,7 +370,7 @@ impl Tool for BashWait {
           sink is the same one `bash` streams through.
         */
         let state = ctx
-            .shell()?
+            .shell("bash_wait")?
             .wait(&id, from, Duration::from_secs(seconds), &|line| {
                 ctx.progress(line);
             })
@@ -369,16 +383,24 @@ impl Tool for BashWait {
           worked, it failed, or it is still going. A single "done"
           would make a build that exited 1 look like a success.
         */
-        let headline = match (state.finished, state.status) {
-            (true, Some(0)) => format!("{id} — finished, exit 0, after {seconds}s at most"),
-            (true, Some(code)) => format!("{id} — FAILED, exit {code}"),
-            (true, None) => format!("{id} — finished, no exit code reported"),
-            (false, _) => format!(
-                "{id} — still running after {seconds}s. Wait again, or leave it and say so"
-            ),
+        let outcome = match (state.finished, state.status) {
+            (true, Some(0)) => format!("finished, exit 0, after {seconds}s at most"),
+            // Lower case where this shouted `FAILED`.
+            //
+            // The capitals were there because "finished" for a build
+            // that exited 1 is how an agent tells somebody their
+            // image built when it did not — a real worry, and the
+            // word `failed` already carries it. Shouting is not a
+            // second signal; it is the same signal in a font, and it
+            // was the only headline in the registry that had one.
+            (true, Some(code)) => format!("failed, exit {code}"),
+            (true, None) => "finished, no exit code reported".to_string(),
+            (false, _) => {
+                format!("still running after {seconds}s — wait again, or leave it and say so")
+            }
         };
 
-        let headline = format!("{headline}, {} lines total", state.total);
+        let head = headline_with(&id, &outcome, &format!("{} lines total", state.total));
         let mut body = String::new();
         for line in &kept {
             body.push_str(&clip_line(line, MAX_LINE));
@@ -392,7 +414,7 @@ impl Tool for BashWait {
             body.push_str("(no output)\n");
         }
 
-        Ok(ToolOutput::new(headline, body).with_detail(json!({
+        Ok(ToolOutput::new(head, body).with_detail(json!({
             "id": id,
             "total": state.total,
             "finished": state.finished,
@@ -428,16 +450,17 @@ impl Tool for BashKill {
 
     fn call(&self, ctx: &ToolContext, args: &serde_json::Value) -> Result<ToolOutput, ToolError> {
         let id = arg_str(args, "id", "bash_kill")?;
-        ctx.shell()?
+        ctx.shell("bash_kill")?
             .kill(&id)
             .map_err(|e| format!("bash_kill: {e}"))?;
-        Ok(ToolOutput::line(format!("Stopped {id}.")).with_detail(json!({ "id": id })))
+        Ok(ToolOutput::line(headline(&id, "stopped")).with_detail(json!({ "id": id })))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::super::assert_headline;
     use crate::agent::shell::{Finished, Running, Shell};
     use std::path::{Path, PathBuf};
     use std::sync::{Arc, Mutex};
@@ -570,7 +593,9 @@ mod tests {
                 &json!({ "id": "bg_1", "seconds": 30 }),
             )
             .unwrap();
-        assert!(out.text().contains("FAILED, exit 1"), "{}", out.text());
+        assert_headline(&out);
+        // Lower case now: the word carries it, the capitals did not.
+        assert!(out.headline.contains("failed, exit 1"), "{}", out.headline);
         assert_eq!(out.detail.unwrap()["status"], 1);
     }
 
@@ -589,8 +614,9 @@ mod tests {
                 &json!({ "id": "bg_1", "seconds": 1 }),
             )
             .unwrap();
-        assert!(out.text().contains("still running after 1s"), "{}", out.text());
-        assert!(out.text().contains("Wait again"), "it says what to do next");
+        assert_headline(&out);
+        assert!(out.headline.contains("still running after 1s"), "{}", out.headline);
+        assert!(out.headline.contains("wait again"), "it says what to do next");
         assert_eq!(out.detail.unwrap()["finished"], false);
     }
 
@@ -654,9 +680,13 @@ mod tests {
             ms: 12,
         });
         let out = Bash.call(&ctx_with(shell), &json!({ "cmd": "npm test" })).unwrap();
-        assert!(out.text().contains("$ npm test"));
-        assert!(out.text().contains("exit 0"));
-        assert!(out.text().contains("ok"));
+        assert_headline(&out);
+        // The command is in the headline and nowhere else: it used to
+        // be on the row, in the headline and in the body, three times
+        // for one `docker build`.
+        assert_eq!(out.headline, "npm test — exit 0 in 12ms, 1 line");
+        assert_eq!(out.text().matches("npm test").count(), 1);
+        assert!(out.body.contains("ok"));
     }
 
     #[test]
@@ -771,7 +801,9 @@ mod tests {
         // How the editor panel gets a narrower tool set: by construction.
         let ctx = ToolContext::new(PathBuf::from("/tmp"));
         let err = Bash.call(&ctx, &json!({ "cmd": "ls" })).unwrap_err();
-        assert_eq!(err, "Commands cannot be run from here.");
+        // Every error names the tool that produced it, so a turn with
+        // four calls in it can be read.
+        assert_eq!(err, "bash: commands cannot be run from here");
     }
 
     #[test]

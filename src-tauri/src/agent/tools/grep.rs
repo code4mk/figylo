@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 
 use serde_json::json;
 
-use super::output::{clip_line, truncation_note};
+use super::output::{clip_line, headline, truncation_note};
 use super::{arg_str, arg_usize, Class, Tool, ToolContext, ToolError, ToolOutput, ToolSpec};
 use crate::filesystem::operations::{self, SearchOptions};
 
@@ -116,10 +116,13 @@ impl Tool for Grep {
         .map_err(|e| format!("grep: {e}"))?;
 
         if seen == 0 {
-            return Ok(ToolOutput::line(match &glob {
-                Some(g) => format!("No matches for `{pattern}` in {g}."),
-                None => format!("No matches for `{pattern}`."),
-            }));
+            return Ok(ToolOutput::line(headline(
+                &format!("`{pattern}`"),
+                &match &glob {
+                    Some(g) => format!("no matches in {g}"),
+                    None => "no matches".to_string(),
+                },
+            )));
         }
 
         /*
@@ -137,12 +140,14 @@ impl Tool for Grep {
                 .push((*line, text.clone()));
         }
 
-        let headline = format!(
-            "{} {} for `{pattern}` in {} {}",
-            seen,
-            if seen == 1 { "match" } else { "matches" },
-            by_file.len(),
-            if by_file.len() == 1 { "file" } else { "files" }
+        let head = headline(
+            &format!("`{pattern}`"),
+            &format!(
+                "{seen} {} in {} {}",
+                if seen == 1 { "match" } else { "matches" },
+                by_file.len(),
+                if by_file.len() == 1 { "file" } else { "files" }
+            ),
         );
 
         let mut out = String::new();
@@ -162,7 +167,7 @@ impl Tool for Grep {
             out.push('\n');
         }
 
-        Ok(ToolOutput::new(headline, out).with_detail(json!({
+        Ok(ToolOutput::new(head, out).with_detail(json!({
             "pattern": pattern,
             "matches": seen,
             "shown": hits.len(),

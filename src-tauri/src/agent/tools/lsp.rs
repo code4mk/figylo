@@ -24,7 +24,7 @@
 
 use serde_json::{json, Value};
 
-use super::output::{cap_lines, clip_line};
+use super::output::{cap_lines, clip_line, headline, headline_with};
 use super::{arg_str, arg_usize, Class, Tool, ToolContext, ToolError, ToolOutput, ToolSpec};
 use crate::agent::code::{Ask, Op};
 use crate::filesystem::operations::{self, FileKind};
@@ -131,7 +131,9 @@ impl Tool for Definition {
     fn call(&self, ctx: &ToolContext, args: &Value) -> Result<ToolOutput, ToolError> {
         let (mut ask, shown) = prepare(ctx, args, "definition", true)?;
         ask.op = Op::Definition;
-        let answer = ctx.lsp()?.ask(ask).map_err(|e| format!("definition: {e}"))?;
+        // The position goes on the row, and `ask` is consumed below.
+        let at = format!("{shown}:{}:{}", ask.line, ask.column);
+        let answer = ctx.lsp("definition")?.ask(ask).map_err(|e| format!("definition: {e}"))?;
 
         let found: Vec<String> = locations(&answer)
             .into_iter()
@@ -139,9 +141,7 @@ impl Tool for Definition {
             .collect();
 
         if found.is_empty() {
-            return Ok(ToolOutput::line(format!(
-                "No definition found for that position in {shown}."
-            )));
+            return Ok(ToolOutput::line(headline(&at, "no definition found")));
         }
 
         /*
@@ -150,16 +150,21 @@ impl Tool for Definition {
           and then opened to the ones after it. With one definition,
           which is the usual answer, the row said where it was and the
           body was empty.
+
+          One answer puts the place itself on the row, because that
+          *is* the answer and it is short. Several put the count,
+          because a row cannot hold them and the body can.
         */
         let total = found.len();
-        Ok(ToolOutput::new(
-            format!(
-                "{total} definition{} for that position in {shown}",
-                if total == 1 { "" } else { "s" }
-            ),
-            format!("{}\n", found.join("\n")),
+        let outcome = if total == 1 {
+            format!("defined at {}", found[0])
+        } else {
+            format!("{total} definitions")
+        };
+        Ok(
+            ToolOutput::new(headline(&at, &outcome), format!("{}\n", found.join("\n")))
+                .with_detail(json!({ "locations": found })),
         )
-        .with_detail(json!({ "locations": found })))
     }
 }
 
@@ -191,7 +196,8 @@ impl Tool for References {
     fn call(&self, ctx: &ToolContext, args: &Value) -> Result<ToolOutput, ToolError> {
         let (mut ask, shown) = prepare(ctx, args, "references", true)?;
         ask.op = Op::References;
-        let answer = ctx.lsp()?.ask(ask).map_err(|e| format!("references: {e}"))?;
+        let at = format!("{shown}:{}:{}", ask.line, ask.column);
+        let answer = ctx.lsp("references")?.ask(ask).map_err(|e| format!("references: {e}"))?;
 
         let found: Vec<String> = locations(&answer)
             .into_iter()
@@ -199,18 +205,42 @@ impl Tool for References {
             .collect();
 
         if found.is_empty() {
-            return Ok(ToolOutput::line(format!("No references found from {shown}.")));
+            return Ok(ToolOutput::line(headline(&at, "no references")));
         }
 
+        /*
+          How many files, not just how many uses.
+
+          Seven references in one file is a local rename; seven across
+          five files is an afternoon. The count on its own does not
+          tell those apart, and the number is already in hand — every
+          line here starts `path:line:col`.
+        */
         let total = found.len();
+        let files = found
+            .iter()
+            .filter_map(|line| line.rsplit_once(':').and_then(|(rest, _)| rest.rsplit_once(':')))
+            .map(|(path, _)| path.to_string())
+            .collect::<std::collections::BTreeSet<_>>()
+            .len()
+            .max(1);
+
         let (kept, note) = cap_lines(found, MAX_REFERENCES, "ask about a narrower symbol");
-        let headline = format!("{total} reference{}", if total == 1 { "" } else { "s" });
+        let head = headline(
+            &at,
+            &format!(
+                "{total} reference{} in {files} file{}",
+                if total == 1 { "" } else { "s" },
+                if files == 1 { "" } else { "s" }
+            ),
+        );
         let mut body = format!("{}\n", kept.join("\n"));
         if let Some(note) = note {
             body.push_str(&note);
             body.push('\n');
         }
-        Ok(ToolOutput::new(headline, body).with_detail(json!({ "count": total })))
+        Ok(ToolOutput::new(head, body)
+            .with_detail(json!({ "count": total, "files": files })))
     }
 }
 
@@ -239,11 +269,11 @@ impl Tool for Diagnostics {
     fn call(&self, ctx: &ToolContext, args: &Value) -> Result<ToolOutput, ToolError> {
         let (mut ask, shown) = prepare(ctx, args, "diagnostics", false)?;
         ask.op = Op::Diagnostics;
-        let answer = ctx.lsp()?.ask(ask).map_err(|e| format!("diagnostics: {e}"))?;
+        let answer = ctx.lsp("diagnostics")?.ask(ask).map_err(|e| format!("diagnostics: {e}"))?;
 
         let items = answer.as_array().cloned().unwrap_or_default();
         if items.is_empty() {
-            return Ok(ToolOutput::line(format!("{shown}: no errors or warnings.")));
+            return Ok(ToolOutput::line(headline(&shown, "no errors or warnings")));
         }
 
         let lines: Vec<String> = items
@@ -272,23 +302,45 @@ impl Tool for Diagnostics {
             })
             .collect();
 
+        /*
+          Errors counted separately, because they are a different
+          fact from warnings.
+
+          "Three problems" is the same sentence whether the build is
+          broken or whether somebody left an unused import, and those
+          are the two things a model most needs to tell apart after
+          an edit. The row says which.
+        */
+        let errors = items
+            .iter()
+            .filter(|item| item.get("severity").and_then(Value::as_u64) == Some(1))
+            .count();
+
         let total = lines.len();
         let (kept, note) = cap_lines(lines, MAX_DIAGNOSTICS, "fix these first and ask again");
-        let headline =
-            format!("{shown} — {total} problem{}", if total == 1 { "" } else { "s" });
+        let head = headline_with(
+            &shown,
+            &format!("{total} problem{}", if total == 1 { "" } else { "s" }),
+            &match errors {
+                0 => "none of them errors".to_string(),
+                n if n == total => String::new(),
+                n => format!("{n} of them error{}", if n == 1 { "" } else { "s" }),
+            },
+        );
         let mut body = format!("{}\n", kept.join("\n"));
         if let Some(note) = note {
             body.push_str(&note);
             body.push('\n');
         }
-        Ok(ToolOutput::new(headline, body)
-            .with_detail(json!({ "path": shown, "count": total })))
+        Ok(ToolOutput::new(head, body)
+            .with_detail(json!({ "path": shown, "count": total, "errors": errors })))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::super::assert_headline;
     use crate::agent::code::Lsp;
     use std::sync::{Arc, Mutex};
 
@@ -353,7 +405,8 @@ mod tests {
         // result, which meant the transcript took it for the row's
         // summary and then had nothing left to open.
         assert_eq!(out.body.trim(), "src/lib.rs:42:8");
-        assert_eq!(out.headline, "1 definition for that position in src/main.rs");
+        assert_headline(&out);
+        assert_eq!(out.headline, "src/main.rs:2:5 — defined at src/lib.rs:42:8");
     }
 
     #[test]
@@ -374,7 +427,8 @@ mod tests {
         let out = Definition
             .call(&ctx, &json!({ "path": "src/main.rs", "line": 1 }))
             .unwrap();
-        assert!(out.text().contains("No definition found"));
+        assert_headline(&out);
+        assert!(out.headline.contains("no definition found"), "{}", out.headline);
     }
 
     #[test]
@@ -391,7 +445,8 @@ mod tests {
         let out = References
             .call(&ctx, &json!({ "path": "src/main.rs", "line": 2 }))
             .unwrap();
-        assert!(out.text().starts_with("2 references"));
+        assert_headline(&out);
+        assert!(out.headline.contains("2 references"), "{}", out.headline);
         assert!(out.text().contains(":2:8"));
         assert!(out.text().contains(":10:8"));
     }
@@ -405,7 +460,8 @@ mod tests {
         let out = References
             .call(&ctx, &json!({ "path": "src/main.rs", "line": 2 }))
             .unwrap();
-        assert!(out.text().starts_with("200 references"));
+        assert_headline(&out);
+        assert!(out.headline.contains("200 references"), "{}", out.headline);
         assert!(out.text().contains("140 more lines"));
     }
 
@@ -428,7 +484,8 @@ mod tests {
         // The cheapest possible answer to "did my edit break anything".
         let (ctx, _) = ctx_with("clean", json!([]));
         let out = Diagnostics.call(&ctx, &json!({ "path": "src/main.rs" })).unwrap();
-        assert_eq!(out.text(), "src/main.rs: no errors or warnings.");
+        assert_headline(&out);
+        assert_eq!(out.headline, "src/main.rs — no errors or warnings");
     }
 
     #[test]

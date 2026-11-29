@@ -27,7 +27,7 @@
 
 use serde_json::{json, Value};
 
-use super::output::{cap_lines, clip_line};
+use super::output::{cap_lines, clip_line, clip_part, headline, headline_with};
 use super::{arg_str, arg_usize, Class, Tool, ToolContext, ToolError, ToolOutput, ToolSpec};
 use crate::git::operations::{self, GitChange};
 
@@ -104,7 +104,7 @@ impl Tool for Status {
         }
 
         if repo.files.is_empty() {
-            return Ok(ToolOutput::new(head, "Nothing changed."));
+            return Ok(ToolOutput::line(headline(&head, "nothing changed")));
         }
 
         /*
@@ -128,11 +128,18 @@ impl Tool for Status {
 
         let total = lines.len();
         let (kept, note) = cap_lines(lines, MAX_FILES, "ask about a sub-folder");
-        // The branch is the headline and the count opens the body.
-        // Phase 3 of `TOOL-PRESENTATION.md` folds them into one line;
-        // this change is only about which line the window is told to
-        // treat as the summary.
-        let mut body = format!("{} changed\n{}\n", total, kept.join("\n"));
+        /*
+          One line, where the branch and the count used to be two.
+
+          `main · 2 ahead` went on the row and `4 changed` opened the
+          body, so the row said where you are and not what state it
+          is in — which is the half somebody runs this for.
+        */
+        let head = headline(
+            &head,
+            &format!("{total} file{} changed", if total == 1 { "" } else { "s" }),
+        );
+        let mut body = format!("{}\n", kept.join("\n"));
         if let Some(note) = note {
             body.push_str(&note);
             body.push('\n');
@@ -195,7 +202,10 @@ impl Tool for Diff {
         };
 
         if relatives.is_empty() {
-            return Ok(ToolOutput::line("Nothing has changed in the working tree."));
+            return Ok(ToolOutput::line(headline(
+                "the working tree",
+                "nothing has changed",
+            )));
         }
 
         let mut lines: Vec<String> = Vec::new();
@@ -218,13 +228,30 @@ impl Tool for Diff {
           That line is content — it is the first file's header — and
           the transcript put it on the row and then started the body
           underneath it, so the diff everybody opened the row to read
-          was missing its own first line. What the row wants is the
-          scale: how many files, how much of a change.
+          was missing its own first line.
+
+          The scale is the point of the row: `+84 -19` is the
+          difference between a typo and a rewrite, and it is the one
+          thing a diff's own text makes you count by hand. The `+++`
+          and `---` headers are excluded, or every file would add one
+          of each to the totals.
         */
         let files = relatives.len();
-        let headline = format!(
-            "{files} file{} changed",
-            if files == 1 { "" } else { "s" }
+        let (added, removed) = kept.iter().fold((0usize, 0usize), |(a, r), line| {
+            if line.starts_with("+++") || line.starts_with("---") {
+                (a, r)
+            } else if line.starts_with('+') {
+                (a + 1, r)
+            } else if line.starts_with('-') {
+                (a, r + 1)
+            } else {
+                (a, r)
+            }
+        });
+        let head = headline_with(
+            &format!("{files} file{}", if files == 1 { "" } else { "s" }),
+            &format!("+{added} -{removed}"),
+            "",
         );
         let mut body = kept.join("\n");
         body.push('\n');
@@ -233,7 +260,7 @@ impl Tool for Diff {
             body.push('\n');
         }
 
-        Ok(ToolOutput::new(headline, body).with_detail(json!({ "files": files })))
+        Ok(ToolOutput::new(head, body).with_detail(json!({ "files": files, "added": added, "removed": removed })))
     }
 }
 
@@ -278,7 +305,7 @@ impl Tool for Log {
 
         let commits = operations::log(&root, limit, 0).map_err(|e| format!("git_log: {e}"))?;
         if commits.is_empty() {
-            return Ok(ToolOutput::line("No commits yet."));
+            return Ok(ToolOutput::line(headline("this repository", "no commits yet")));
         }
 
         let lines: Vec<String> = commits
@@ -312,9 +339,10 @@ impl Tool for Log {
             .unwrap_or(&commits[0].date)
             .to_string();
         Ok(ToolOutput::new(
-            format!(
-                "{total} commit{}, newest {newest}",
-                if total == 1 { "" } else { "s" }
+            headline_with(
+                "the log",
+                &format!("{total} commit{}", if total == 1 { "" } else { "s" }),
+                &format!("newest {newest}"),
             ),
             format!("{}\n", lines.join("\n")),
         )
@@ -367,21 +395,28 @@ impl Tool for Blame {
             return Err(format!("git_blame: nothing recorded for {relative}:{line}"));
         };
 
+        let at = format!("{relative}:{line}");
+
         if commit.uncommitted {
-            return Ok(ToolOutput::line(format!(
-                "{relative}:{line} is uncommitted — it was changed in the working tree."
+            return Ok(ToolOutput::line(headline(
+                &at,
+                "uncommitted — changed in the working tree",
             )));
         }
 
+        /*
+          Who and when on the row, the subject under it.
+
+          The row used to be `src/x.rs:44` and nothing else, which
+          says only that the tool ran — the answer to "why is this
+          line like this" starts with who touched it and when.
+        */
         Ok(ToolOutput::new(
-            format!("{relative}:{line}"),
-            format!(
-                "{} · {} · {}\n{}",
-                commit.short,
-                commit.author,
-                day(commit.time),
-                commit.summary
+            headline(
+                &at,
+                &format!("{}, {}, {}", commit.short, commit.author, day(commit.time)),
             ),
+            format!("{}\n", commit.summary),
         )
         .with_detail(json!({ "sha": commit.sha, "author": commit.author })))
     }
@@ -460,7 +495,15 @@ impl Tool for Show {
         let found =
             operations::commit_detail(&root, &sha).map_err(|e| format!("git_show: {e}"))?;
 
-        let headline = format!("{} {}", found.commit.short, found.commit.subject);
+        let head = headline_with(
+            &found.commit.short,
+            &clip_part(&found.commit.subject, 48),
+            &format!(
+                "{} file{}",
+                found.files.len(),
+                if found.files.len() == 1 { "" } else { "s" }
+            ),
+        );
         let mut text = format!(
             "{} · {}\n\n{}\n",
             found.commit.author, found.commit.date, found.commit.subject
@@ -497,7 +540,7 @@ impl Tool for Show {
             text.push('\n');
         }
 
-        Ok(ToolOutput::new(headline, text).with_detail(json!({
+        Ok(ToolOutput::new(head, text).with_detail(json!({
             "sha": found.commit.short,
             "subject": found.commit.subject,
             "hasBody": !found.body.trim().is_empty(),
@@ -586,16 +629,30 @@ impl Tool for Commit {
         let result = operations::commit(&root, &message).map_err(|e| format!("git_commit: {e}"))?;
 
         let lines = message.lines().count();
+        /*
+          `nothing pushed` is in the headline rather than under it.
+
+          It is the one fact about this tool somebody could be wrong
+          about in a way that matters — an agent that says "committed"
+          and is believed to have published is a misunderstanding with
+          a branch at the end of it — and the body is behind a caret.
+        */
         Ok(ToolOutput::new(
-            result,
+            headline_with(
+                &clip_part(&result, 40),
+                &format!(
+                    "{} file{} committed",
+                    relatives.len(),
+                    if relatives.len() == 1 { "" } else { "s" }
+                ),
+                "nothing pushed",
+            ),
             format!(
-                "{} file{} committed, {} message. Nothing was pushed.",
-                relatives.len(),
-                if relatives.len() == 1 { "" } else { "s" },
+                "{} message.\n",
                 if lines > 1 {
-                    format!("{lines}-line")
+                    format!("A {lines}-line")
                 } else {
-                    "one-line".to_string()
+                    "A one-line".to_string()
                 }
             ),
         )
@@ -667,6 +724,7 @@ fn message_from(args: &Value) -> Result<String, ToolError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::super::assert_headline;
     use std::path::PathBuf;
     use std::process::Command;
 
@@ -707,7 +765,8 @@ mod tests {
     fn a_clean_repository_says_nothing_changed() {
         let Some(ctx) = repo_at("clean") else { return };
         let out = Status.call(&ctx, &json!({})).unwrap();
-        assert!(out.text().contains("Nothing changed."));
+        assert_headline(&out);
+        assert!(out.headline.ends_with(" — nothing changed"), "{}", out.headline);
         assert!(out.text().starts_with("On "), "the branch comes first: {}", out.text());
     }
 
@@ -719,7 +778,8 @@ mod tests {
         let out = Status.call(&ctx, &json!({})).unwrap();
         // Unstaged modification: a space, then `M`.
         assert!(out.text().contains(" M src/main.rs"), "got: {}", out.text());
-        assert!(out.text().contains("1 changed"));
+        assert_headline(&out);
+        assert!(out.headline.contains("1 file changed"), "{}", out.headline);
     }
 
     #[test]
@@ -736,7 +796,8 @@ mod tests {
     fn a_clean_tree_has_no_diff_and_says_so() {
         let Some(ctx) = repo_at("nodiff") else { return };
         let out = Diff.call(&ctx, &json!({})).unwrap();
-        assert!(out.text().contains("Nothing has changed"));
+        assert_headline(&out);
+        assert!(out.headline.contains("nothing has changed"), "{}", out.headline);
     }
 
     #[test]
@@ -783,7 +844,10 @@ mod tests {
                 }),
             )
             .unwrap();
-        assert!(out.text().contains("Nothing was pushed."));
+        assert_headline(&out);
+        // The one fact about this tool somebody could be wrong about
+        // in a way that matters, so it is on the row and not under it.
+        assert!(out.headline.ends_with("nothing pushed"), "{}", out.headline);
         assert!(out.text().contains("3-line message"), "got: {}", out.text());
 
         // The body is in the commit, under a blank line, which is
@@ -804,7 +868,11 @@ mod tests {
 
         // And the tree is clean afterwards, which is the actual assertion.
         let after = Status.call(&ctx, &json!({})).unwrap();
-        assert!(after.text().contains("Nothing changed."), "got: {}", after.text());
+        assert!(
+            after.headline.ends_with(" — nothing changed"),
+            "got: {}",
+            after.headline
+        );
     }
 
     /*

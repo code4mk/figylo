@@ -433,9 +433,16 @@ Three things:
   one makes a fast turn unreadable.
 - **Changing what the model reads, except as B2 and B3 specify.** Every byte in
   `text` is re-sent on every remaining turn. A prettier result that is longer is
-  a worse result. The headline grammar is the same length or shorter in every
-  row of B2's table — that is a constraint on the work, and a test:
-  `the registry's results did not get bigger`.
+  a worse result.
+
+  > **Corrected after the work, 2026-11-29.** This said the grammar was "the
+  > same length or shorter in every row of B2's table". It is not. A fixed
+  > nine-call fixture went from 362 bytes to 384 — +22, about 6% — because
+  > ` — ` is five bytes where `: ` was two, and because three results gained a
+  > subject they did not have. The cost was accepted at under three bytes a
+  > call and written into `RESULT_CEILING` in `tools/mod.rs`, where the next
+  > change has to argue past it. The constraint was right; the prediction was
+  > not, and the guard is what found the difference.
 - **A second renderer for the editor panel.** One `BlockView`, both surfaces.
   The panel is narrower, which is a CSS container query, not a fork.
 

@@ -8,9 +8,9 @@ task with no test is not done. `TASKS.md` stays the record for the agent
 itself — sections 1–11 — and this file is the presentation layer over it, kept
 separate because it is one piece of work with its own order and its own end.
 
-**Where it stands (2026-11-29): phases 1 and 2 are in.** `cargo test --lib` is
-554 passing and `npm test` 763. Phases 3–7 are open; phase 3 is the grammar,
-and it is the one with the size guard on it.
+**Where it stands (2026-11-29): phases 1, 2 and 3 are in.** `cargo test --lib` is
+555 passing and `npm test` 763. Phases 4–7 are open.
+
 
 Each phase leaves the tree working and is shippable on its own. Phases 4 and 5
 are independent of each other and can run in either order.
@@ -115,25 +115,58 @@ which are what the window actually relies on and what a *future* tool can get
 wrong. The one byte that did move: a one-line result no longer carries a
 trailing newline, since there is no body to separate it from.
 
-## 3 · One grammar, one error shape
+## 3 · One grammar, one error shape — **done, 2026-11-29**
 
-- [ ] `headline(subject, outcome)` and `headline_with(subject, outcome, scale)`
-      in `tools/output.rs`
-- [ ] The 26 headlines rewritten to `<subject> — <outcome>[, <scale>]`, per the
-      table in `TOOL-PRESENTATION.md` §B2
-- [ ] `bash` gains its command back (dropped at `bash.rs:129` because the row
-      printed it three times — phase 4's row shows subject *or* headline, never
-      both, so that reasoning expires)
-- [ ] `git_show` stops printing its subject twice (`git.rs:419–421`)
-- [ ] `delete` stops saying "Moved", which is `move`'s verb
-- [ ] `assert_headline(&out)` — shape, ≤ 100 chars, no trailing stop — called
-      from **every tool's own test module**. The test is the deliverable here;
-      a convention with no test is this document again in six months
-- [ ] Every error reads `<tool>: <one line>[ — <next step>]`, lower case after
-      the prefix. Two in `mod.rs` (`:299`, `:308`) have no prefix today
-- [ ] **A size guard**: total result bytes for a fixed set of calls across the
-      registry does not grow. Every byte is re-sent on every remaining turn, so
-      a prettier result that is longer is a worse result
+- [x] `headline(subject, outcome)` and `headline_with(subject, outcome, scale)`
+      in `tools/output.rs`, plus `clip_part` for the pieces that come from
+      outside — a typed question, a commit subject, a sub-agent's brief
+- [x] All 26 headlines rewritten to `<subject> — <outcome>[, <scale>]`,
+      the empty results included: `` `x` — no matches ``, `src/ — empty`,
+      `main — nothing changed`. Those were the last sentences in the registry
+      with full stops on the end
+- [x] `bash` has its command back, and the body no longer repeats it. A test
+      asserts the command appears in the result exactly once — it was there
+      three times for one `docker build` before any of this
+- [x] `git_show` stops printing its subject twice. That fell out of phase 2:
+      the duplicate *was* its hand-written headline
+- [x] `delete` stops saying "Moved", which is `move`'s verb, on the one tool
+      whose mistake is hardest to undo
+- [x] Three results gained a scale that had to be computed rather than
+      reworded: `git_diff` counts `+84 -19`, `diagnostics` says how many of
+      the problems are errors, `references` says how many files the uses are
+      spread across. Those are the numbers that decide whether to open a row
+- [x] `bash_wait` stops shouting `FAILED`. The capitals guarded against
+      "finished" being read as "worked", and the word `failed` already does
+      that — it was the only headline in the registry using a font as a signal
+- [x] Every error reads `<tool>: <one line>[ — <next step>]`. The five context
+      helpers take the calling tool's name now, because `no language server is
+      available` does not say which of four calls in a turn stopped
+- [x] `assert_headline(&out)` in every tool's own test module. `grep` is the
+      exception: it has no result test of its own, and its results are covered
+      by the cross-tool shape test in `mod.rs`
+- [x] **The size guard** — and it caught something on its first honest run
+
+**The guard failed, and it was the plan that was wrong.**
+`TOOL-PRESENTATION.md` predicted the rewrite would be "the same length or
+shorter in every row". The fixed nine-call fixture weighed **362 bytes**
+before the grammar and **384** after: +22, about 6%. ` — ` is five bytes
+where `: ` was two, and three results gained a subject they did not have.
+Kept, at under three bytes a call, for a shape the window can rely on and a
+reader can scan — but written into the constant, so it is a decision somebody
+made rather than a drift nobody noticed, and the next change has to argue its
+own case in a diff.
+
+Two of those bytes were found rather than paid: `+3 −0` was using U+2212
+MINUS SIGN, three bytes to say what `-` says in one, in a field the model may
+well echo back.
+
+- [x] **A hole in phase 2's shape test, found by writing this one.** Both
+      fixtures built a `ToolContext` on an un-canonicalised temp path, and on
+      macOS `/var` is a symlink to `/private/var` — so `resolve` rejected every
+      path, and the loop's `continue`-on-error skipped every file tool. It had
+      been asserting about `grep` and `todo_write`, and passing. Both
+      canonicalise now, neither skips an error, and the shape test counts how
+      many calls it actually ran
 
 ## 4 · The row
 

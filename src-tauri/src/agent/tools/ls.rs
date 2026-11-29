@@ -12,7 +12,7 @@
 
 use serde_json::json;
 
-use super::output::cap_lines;
+use super::output::{cap_lines, headline};
 use super::{arg_str, arg_usize, Class, Tool, ToolContext, ToolError, ToolOutput, ToolSpec};
 use crate::filesystem::operations;
 
@@ -130,17 +130,20 @@ impl Tool for Ls {
         // An empty folder is a headline and nothing under it: the one
         // fact there is about it is the whole result.
         if entries.is_empty() && note.is_none() {
-            return Ok(ToolOutput::line(format!("{shown} is empty")).with_detail(json!({
+            return Ok(ToolOutput::line(headline(&shown, "empty")).with_detail(json!({
                 "path": shown,
                 "folders": 0,
                 "files": 0,
             })));
         }
 
-        let headline = format!(
-            "{shown} — {folders} folder{}, {files} file{}",
-            if folders == 1 { "" } else { "s" },
-            if files == 1 { "" } else { "s" },
+        let head = headline(
+            &shown,
+            &format!(
+                "{folders} folder{}, {files} file{}",
+                if folders == 1 { "" } else { "s" },
+                if files == 1 { "" } else { "s" },
+            ),
         );
         let mut body = format!("{}\n", kept.join("\n"));
         if let Some(note) = note {
@@ -148,7 +151,7 @@ impl Tool for Ls {
             body.push('\n');
         }
 
-        Ok(ToolOutput::new(headline, body).with_detail(json!({
+        Ok(ToolOutput::new(head, body).with_detail(json!({
             "path": shown,
             "folders": folders,
             "files": files,
@@ -170,6 +173,7 @@ fn size(bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::super::assert_headline;
     use std::fs;
 
     fn scratch(name: &str) -> ToolContext {
@@ -258,7 +262,8 @@ mod tests {
         let ctx = scratch("empty");
         fs::create_dir_all(ctx.root().join("nothing")).unwrap();
         let out = Ls.call(&ctx, &json!({ "path": "nothing" })).unwrap();
-        assert!(out.text().contains("is empty"));
+        assert_headline(&out);
+        assert!(out.headline.ends_with(" — empty"), "{}", out.headline);
     }
 
     #[test]

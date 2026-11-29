@@ -29,6 +29,7 @@
 
 use serde_json::json;
 
+use super::output::headline_with;
 use super::{arg_bool, arg_str, Class, Tool, ToolContext, ToolError, ToolOutput, ToolSpec};
 use crate::filesystem::operations::{self, FileKind};
 
@@ -174,18 +175,24 @@ impl Tool for Edit {
         let where_ = first_line_of(&file.content, &old);
         let replaced = if all { count } else { 1 };
 
-        Ok(ToolOutput::line(format!(
-            "Edited {shown}: {replaced} replacement{} at line {where_}, +{added} -{removed}{}",
-            if replaced == 1 { "" } else { "s" },
-            // Said, not silent. The file now differs from what was
-            // asked for, by exactly the indentation, and a model
-            // that is not told will write the next edit the same
-            // way.
-            if realigned {
-                ". The indentation you gave did not match; the file's own was used"
-            } else {
-                ""
-            }
+        Ok(ToolOutput::line(headline_with(
+            &shown,
+            &format!(
+                "{replaced} replacement{} at line {where_}",
+                if replaced == 1 { "" } else { "s" }
+            ),
+            &format!(
+                "+{added} -{removed}{}",
+                // Said, not silent. The file now differs from what
+                // was asked for, by exactly the indentation, and a
+                // model that is not told will write the next edit the
+                // same way.
+                if realigned {
+                    ", realigned to the file's own indentation"
+                } else {
+                    ""
+                }
+            ),
         ))
         .with_detail(json!({
             "path": shown,
@@ -319,6 +326,7 @@ fn first_line_of(content: &str, needle: &str) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::super::assert_headline;
     use std::fs;
 
     fn scratch(name: &str, body: &str) -> (ToolContext, std::path::PathBuf) {
@@ -407,7 +415,8 @@ mod tests {
             "fn main() {\n    let a = 2;\n}\n"
         );
         // And the model is told, so the next edit is not the same guess.
-        assert!(out.text().contains("indentation you gave did not match"), "{}", out.text());
+        assert_headline(&out);
+        assert!(out.headline.contains("realigned"), "{}", out.headline);
     }
 
     #[test]

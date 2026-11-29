@@ -30,6 +30,7 @@
 
 use serde_json::{json, Value};
 
+use super::output::headline;
 use super::{Class, Tool, ToolContext, ToolError, ToolOutput, ToolSpec};
 
 /// More than this is not a plan, it is a backlog. The model can write the
@@ -118,7 +119,7 @@ impl Tool for TodoWrite {
             .map(|item| format!("{} {}", item.status.glyph(), item.text))
             .collect();
         Ok(ToolOutput::new(
-            format!("{} of {} done", done, items.len()),
+            headline("the plan", &format!("{} of {} done", done, items.len())),
             format!("{}\n", lines.join("\n")),
         )
         .with_detail(json!({
@@ -245,6 +246,7 @@ fn clip(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::super::assert_headline;
 
     fn ctx() -> ToolContext {
         ToolContext::new(std::env::temp_dir())
@@ -263,7 +265,8 @@ mod tests {
         ] }))
         .unwrap();
 
-        assert!(out.text().starts_with("1 of 3 done"));
+        assert_headline(&out);
+        assert_eq!(out.headline, "the plan — 1 of 3 done");
         assert!(out.text().contains("✓ read the handler"));
         assert!(out.text().contains("▸ add the timeout"));
         assert!(out.text().contains("○ test it"));
