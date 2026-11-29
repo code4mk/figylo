@@ -637,6 +637,16 @@ export function EditorModal({
    * tomorrow having forgotten they set it.
    */
   const [previewWide, setPreviewWide] = useState(false);
+  /**
+   * A reference to code, on its way to the agent's composer.
+   *
+   * Carried as state rather than pushed through a ref because the
+   * panel may not be mounted yet when the menu item is clicked — the
+   * same click opens it. The `id` is what makes asking about the same
+   * lines twice do something the second time; without it the prop
+   * would be unchanged and the effect would not fire.
+   */
+  const [askMention, setAskMention] = useState<{ text: string; id: number } | null>(null);
   /** The preview is one of the column's modes; the rest of this file
       asks the question that way round. */
   const previewOpen = rightPane === "preview";
@@ -2627,6 +2637,46 @@ export function EditorModal({
     });
   }, []);
 
+  /**
+   * What the menu item says, which depends on what is selected.
+   *
+   * Named after the thing rather than the tool — "Ask the agent about
+   * lines 12–30" rather than "Ask agent" — so the item says what
+   * will be asked about before it is clicked. One line is one line;
+   * none is the file.
+   */
+  const askLabel = (() => {
+    const selection = surfaceRef.current?.getSelection() ?? null;
+    if (!selection) return "Ask the agent about this file";
+    if (selection.startLine === selection.endLine) {
+      return `Ask the agent about line ${selection.startLine}`;
+    }
+    return `Ask the agent about lines ${selection.startLine}–${selection.endLine}`;
+  })();
+
+  /**
+   * Opens the agent with a reference to the selection already typed.
+   *
+   * The reference is `@path:12-30`, which is the `@` mention the
+   * composer already understands with the range the agent can pass
+   * straight to `read(path, offset, limit)`.
+   */
+  const askAgentAboutSelection = useCallback(() => {
+    setSurfaceMenu(null);
+    const seen = lookAtEditor();
+    const path = seen.file;
+    if (!path) return;
+
+    const where = seen.selection
+      ? seen.selection.startLine === seen.selection.endLine
+        ? `:${seen.selection.startLine}`
+        : `:${seen.selection.startLine}-${seen.selection.endLine}`
+      : "";
+
+    setRightPane("agent");
+    setAskMention({ text: `@${path}${where} `, id: Date.now() });
+  }, [lookAtEditor]);
+
   const runSurfaceCommand = useCallback((command: SurfaceCommand) => {
     setSurfaceMenu(null);
     surfaceRef.current?.command(command);
@@ -3527,6 +3577,7 @@ export function EditorModal({
                     <AgentPanel
                       root={root}
                       look={lookAtEditor}
+                      mention={askMention}
                       onClose={() => setRightPane("none")}
                     />
                   ) : (
@@ -3671,6 +3722,31 @@ export function EditorModal({
                     hint={chord("A")}
                     onClick={() => runSurfaceCommand("selectAll")}
                   />
+
+                  {/*
+                    Ask about exactly this, and say which lines.
+
+                    The panel already sends whatever is selected with
+                    every message, so the agent would have seen this
+                    either way. What it could not see is that the
+                    *person* meant these lines — a selection is
+                    ambient and a reference is deliberate, and the
+                    difference matters when the next message is "and
+                    the one above it".
+
+                    Written into the composer rather than sent, so
+                    the question is still theirs to write.
+                  */}
+                  {root && (
+                    <>
+                      <ContextMenuSeparator />
+                      <ContextMenuItem
+                        icon={<Bot size={12} />}
+                        label={askLabel}
+                        onClick={askAgentAboutSelection}
+                      />
+                    </>
+                  )}
 
                   <ContextMenuSeparator />
                   <ContextMenuItem

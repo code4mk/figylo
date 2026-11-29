@@ -79,10 +79,25 @@ export interface AgentPanelProps {
    * time. What matters is what was on screen when enter was pressed.
    */
   look: () => EditorContext;
+  /**
+   * A reference to code, to put in the composer and leave there.
+   *
+   * From the editor's context menu: right-click a selection, ask the
+   * agent about it, and `@path:12-30` is waiting in the box with the
+   * caret after it. The `id` changes per click so asking about the
+   * same lines twice does something the second time.
+   *
+   * Written rather than sent, because the question is still theirs.
+   * The panel already seeds every message with whatever is selected,
+   * so the agent would have seen these lines either way — what this
+   * adds is that the *person* meant them, which is what makes "and
+   * the one above it" answerable two messages later.
+   */
+  mention?: { text: string; id: number } | null;
   onClose: () => void;
 }
 
-export function AgentPanel({ root, look, onClose }: AgentPanelProps) {
+export function AgentPanel({ root, look, mention, onClose }: AgentPanelProps) {
   const scroll = useRef<HTMLDivElement>(null);
   /** Which compact screen is over the transcript, if any. */
   const [sheet, setSheet] = useState<Sheet>(null);
@@ -415,6 +430,28 @@ export function AgentPanel({ root, look, onClose }: AgentPanelProps) {
     el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
     setAtBottom(true);
   }, []);
+
+  /*
+    A reference from the editor's context menu, landing in the box.
+
+    Appended rather than replacing: somebody who has half a question
+    typed and then goes to point at the code should come back to
+    their half-question with the reference on the end of it.
+
+    Keyed on the mention's id rather than its text, so asking about
+    the same lines twice works — and `told` keeps the last one, which
+    is what stops a re-render from pasting it again.
+  */
+  const toldMention = useRef<number | null>(null);
+  useEffect(() => {
+    if (!mention || toldMention.current === mention.id) return;
+    toldMention.current = mention.id;
+    setText((was) => {
+      const before = was.trimEnd();
+      return before ? `${before} ${mention.text}` : mention.text;
+    });
+    inputRef.current?.focus();
+  }, [mention, setText, inputRef]);
 
   /* ─── Render ───────────────────────────────────────────────────────────── */
 

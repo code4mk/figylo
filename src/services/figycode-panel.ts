@@ -179,6 +179,16 @@ export const PANEL_SYSTEM = [
   "The open file and anything selected are given to you in the message. Do not ask what",
   "file this is.",
   "",
+  // Written down because the editor's context menu produces it. Right-click a
+  // selection, ask about it, and `@src/x.ts:12-30` lands in the box — a
+  // reference the person made deliberately, as opposed to the selection they
+  // happen to have. Without this line the model passes the whole string to
+  // `read` as a path and gets `no such file: src/x.ts:12-30` for its trouble.
+  "A mention can carry a line range: `@src/x.ts:12-30` means lines 12 to 30 of that",
+  "file, and `@src/x.ts:12` means line 12. The range is not part of the path — read it",
+  "with `read(path: \"src/x.ts\", offset: 12, limit: 19)`. Somebody who writes one is",
+  "pointing at those lines on purpose, so answer about them rather than about the file.",
+  "",
   "You have the same tools as the main FigyCode window: reading and searching, editing,",
   "writing and moving files, the shell, git, the language server, web search, and",
   "sub-agents. Use them. Running the test to see whether the fix worked is better than",
