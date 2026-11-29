@@ -12797,12 +12797,24 @@ body > .cm-api-completions .cm-completionDetail {
    at the end rather than a second palette.
    ════════════════════════════════════════════════════════════════════════════ */
 
-.figy-modal {
-  position: relative;
-  isolation: isolate;
-  background: var(--ft-surface);
+:root {
+  /*
+    The transcript's own tones, and the reason they are here rather
+    than on `.figy-modal`.
 
-  /* Tones the transcript needs and the app's tokens don't carry. */
+    They were declared on the FigyCode window, which is the surface
+    that was built first and for a while the only one that drew a
+    transcript. The editor panel draws the same transcript from the
+    same components and is **not inside that window** — so in the
+    panel every one of these resolved to nothing: a diff with no green
+    and no red, rows in the app's proportional font instead of mono,
+    output blocks with no well behind them, and tool icons with no
+    class colour. Every phase of `TOOL-PRESENTATION.md` leaned harder
+    on these, so the two surfaces drifted further apart the more work
+    went into them.
+
+    A token that two surfaces need is not a property of one of them.
+  */
   --figy-add: #6ee7a8;
   --figy-add-bg: rgba(63, 185, 80, 0.1);
   --figy-del: #f9908b;
@@ -12818,6 +12830,13 @@ body > .cm-api-completions .cm-completionDetail {
   --figy-mono: ui-monospace, SFMono-Regular, Menlo, "JetBrains Mono", monospace;
 
   --figy-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+}
+
+.figy-modal {
+  position: relative;
+  isolation: isolate;
+  background: var(--ft-surface);
+
 
   color: var(--ft-text);
   /*
@@ -14212,20 +14231,17 @@ body > .cm-api-completions .cm-completionDetail {
 }
 
 /* The scale of the change, before the change itself. */
+/* Thin, and only where the scale is not already on the row above —
+   which is the approval card. It was 24px of chrome on every diff in
+   the transcript, carrying two numbers the row had just said. */
 .figy-diff-head {
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 24px;
-  padding: 0 6px 0 10px;
-  border-bottom: 1px solid var(--ft-border-subtle);
-  background: rgba(255, 255, 255, 0.022);
+  padding: 5px 10px 4px;
+  border-bottom: 1px solid var(--figy-line);
   font-size: 10.5px;
   font-variant-numeric: tabular-nums;
-}
-
-.figy-diff-head-spacer {
-  flex: 1;
 }
 
 /* Inside the header rather than floating over the first line of code. */
@@ -16904,16 +16920,22 @@ body > .cm-api-completions .cm-completionDetail {
    invisible on paper — and the diff tones, which need ink rather than neon.
    ──────────────────────────────────────────────────────────────────────────── */
 
-.light .figy-modal {
+/* On `.light` rather than on `.light .figy-modal`, for the same reason
+   the dark ones moved to the root: the panel needs ink too, and a 7%
+   white wash is invisible on paper wherever it is drawn. */
+.light {
   --figy-add: #117a42;
   --figy-add-bg: rgba(5, 150, 105, 0.12);
   --figy-del: #c0362f;
   --figy-del-bg: rgba(220, 38, 38, 0.09);
   --figy-amber: #a9690a;
   --figy-teal: #0f8a74;
+  --figy-violet: #6f42c1;
   --figy-line: rgba(15, 17, 23, 0.08);
   --figy-well: rgba(15, 17, 23, 0.04);
+}
 
+.light .figy-modal {
   box-shadow: 0 24px 64px -16px rgba(15, 23, 42, 0.28);
 }
 

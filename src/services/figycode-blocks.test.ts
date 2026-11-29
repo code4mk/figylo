@@ -11,6 +11,7 @@
 import assert from "node:assert/strict";
 import {
   diffSize,
+  rowScale,
   formatCost,
   formatTokens,
   mentionAt,
@@ -193,6 +194,38 @@ test("context and gaps are not changes", () => {
   // The `…` rows between hunks and the unchanged lines around them
   // are there to be read, not counted.
   assert.equal(diffSize([d(" "), d(" ")]), "0 changed");
+});
+
+/* ─── The number on the right of a row ────────────────────────────────────── */
+
+test("a row that already shows +n -m does not also count the change", () => {
+  /*
+    A screenshot read `… +12 -12 14 changed`: three counts, two of
+    them disagreeing, because `+12 -12` comes from the tool's own
+    detail and `14 changed` from counting the rendered rows.
+  */
+  assert.equal(
+    rowScale({ meta: "x.md — 1 replacement", added: 12, removed: 12, diff: [d("+"), d("-")] }),
+    ""
+  );
+});
+
+test("a row does not repeat what its headline already says", () => {
+  // `dummy-data.md — 12 lines` on the left, `12 lines` on the right.
+  assert.equal(rowScale({ meta: "dummy-data.md — 12 lines", scale: "12 lines" }), "");
+  assert.equal(rowScale({ meta: "`x` — 12 matches in 3 files", scale: "12 matches" }), "");
+});
+
+test("a count the headline does not carry is still worth showing", () => {
+  assert.equal(rowScale({ meta: "src/main.rs — lines 1–200 of 500", scale: "200 lines" }), "200 lines");
+});
+
+test("with no headline yet there is nothing to repeat", () => {
+  assert.equal(rowScale({ scale: "3 problems" }), "3 problems");
+});
+
+test("a result with nothing to measure says nothing", () => {
+  assert.equal(rowScale({ meta: "the plan — approved" }), "");
 });
 
 process.exit(failures ? 1 : 0);

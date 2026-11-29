@@ -183,7 +183,7 @@ export function PromptCard({
           )}
           {prompt.diff && (
             <div className="figy-proposal-diff">
-              <Diff lines={prompt.diff} />
+              <Diff lines={prompt.diff} counts />
             </div>
           )}
         </div>

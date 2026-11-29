@@ -588,6 +588,51 @@ export function diffSize(diff: DiffLine[]): string {
   return `${added + removed} changed`;
 }
 
+/**
+ * The number on the right of a row, or nothing when it would be the
+ * third copy of a number already on it.
+ *
+ * A screenshot of one `edit` row read:
+ *
+ * > `dummy-data.md — 1 replacement at line 1, +12…  · U…  +12  -12  14 changed`
+ *
+ * Three counts, two of which disagree — `+12 -12` comes from the
+ * tool's own `detail` and `14 changed` from counting the rendered
+ * diff rows — and a headline and a reason both cut to make room for
+ * them. A `read` row was quieter and no better: `dummy-data.md — 12
+ * lin…` on the left and `12 lines` on the right.
+ *
+ * So: if the row is already showing `+n −m`, the scale has nothing to
+ * add. If the headline already ends with the scale, neither does it.
+ * What is left is the case the scale was for — a count the headline
+ * does not carry, like `12 matches` beside `` `x` — 12 matches in 3
+ * files ``… which it also does carry, and so also goes.
+ */
+export function rowScale(tool: {
+  meta?: string;
+  added?: number;
+  removed?: number;
+  diff?: DiffLine[];
+  scale?: string;
+  output?: string[];
+}): string {
+  // `+12 -12` is the better form of the same fact: it says which way.
+  if (tool.added !== undefined || tool.removed !== undefined) return "";
+
+  const scale = tool.diff
+    ? diffSize(tool.diff)
+    : tool.scale
+      ? tool.scale
+      : tool.output
+        ? `${tool.output.length} lines`
+        : "";
+  if (!scale) return "";
+
+  // Said already, a few characters to the left.
+  if (tool.meta && tool.meta.includes(scale)) return "";
+  return scale;
+}
+
 /** `940`, `2.1k`, `31k`. One decimal only where it says something. */
 export function formatTokens(n: number): string {
   if (n < 1000) return String(Math.round(n));

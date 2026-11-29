@@ -47,8 +47,8 @@ import { Markdown } from "../Updates/Markdown";
 import { ToolViewBody, viewAsText } from "./FigyToolViews";
 import { groupRuns, type Rendered } from "../../services/figycode-session";
 import {
-  diffSize,
   formatElapsed,
+  rowScale,
   type Block,
   type DiffLine,
   type Notice,
@@ -128,7 +128,22 @@ function CopyButton({ text, label }: { text: string; label: string }) {
 
 /* ─── Diffs ───────────────────────────────────────────────────────────────── */
 
-export function Diff({ lines }: { lines: DiffLine[] }) {
+export function Diff({
+  lines,
+  /**
+   * Put `+n −m` above the hunk.
+   *
+   * Off in the transcript, where the row immediately above already
+   * says it — a 24px bar holding a number that is four pixels higher
+   * up is a bar holding nothing. On in the approval card, which has
+   * no row above it and where the scale of a change is most of what
+   * is being approved.
+   */
+  counts = false,
+}: {
+  lines: DiffLine[];
+  counts?: boolean;
+}) {
   const added = lines.filter((line) => line.sign === "+").length;
   const removed = lines.filter((line) => line.sign === "-").length;
   const text = lines
@@ -139,15 +154,20 @@ export function Diff({ lines }: { lines: DiffLine[] }) {
   return (
     <div className="figy-diff">
       {/*
-        A header, because a diff with no scale on it makes the reader
-        count rows to find out whether this was a tweak or a rewrite.
+        The copy button floats, the way it does over an output block.
+
+        It used to need a 24px bar of its own, which also carried
+        `+n −m` — and in the transcript that bar sat directly under a
+        row that had just said the same two numbers. A strip of chrome
+        per diff, to repeat the line above it.
       */}
-      <div className="figy-diff-head">
-        {added > 0 && <span className="figy-add">+{added}</span>}
-        {removed > 0 && <span className="figy-del">-{removed}</span>}
-        <span className="figy-diff-head-spacer" />
-        <CopyButton text={text} label="Copy this change" />
-      </div>
+      <CopyButton text={text} label="Copy this change" />
+      {counts && (added > 0 || removed > 0) && (
+        <div className="figy-diff-head">
+          {added > 0 && <span className="figy-add">+{added}</span>}
+          {removed > 0 && <span className="figy-del">-{removed}</span>}
+        </div>
+      )}
       {lines.map((line, i) =>
         line.sign === "…" ? (
           <div key={i} className="figy-diff-gap">
@@ -288,9 +308,7 @@ export function ToolCall({ tool }: { tool: ToolRow }) {
    * are what decide whether to open a row; `18 lines` is a fact about
    * the box rather than about the work.
    */
-  const size = tool.diff ? diffSize(tool.diff) : tool.scale ? tool.scale : tool.output
-    ? `${tool.output.length} lines`
-    : "";
+  const size = rowScale(tool);
 
   /*
     Which of the five a row is in, said once.
@@ -379,7 +397,7 @@ export function ToolCall({ tool }: { tool: ToolRow }) {
           )}
           {expandable && (
             <>
-              <span className="figy-tool-size">{size}</span>
+              {size && <span className="figy-tool-size">{size}</span>}
               <span className="figy-caret">{open ? "▾" : "▸"}</span>
             </>
           )}
