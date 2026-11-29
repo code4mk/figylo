@@ -31,7 +31,6 @@ import {
   Redo2,
   Save,
   Scissors,
-  SquareTerminal,
   Settings2,
   Star,
   Search,
@@ -3387,29 +3386,6 @@ export function EditorModal({
               </button>
             )}
 
-            {/*
-              Beside the agent, because they are the two things the
-              editor opens *under or beside itself* rather than
-              instead of itself — and because somebody reaching for
-              one often wants the other.
-            */}
-            {root && (
-              <button
-                className={`editor-btn-text flex items-center gap-1.5 px-2 py-1 rounded shrink-0 ${
-                  terminalOpen ? "on" : ""
-                }`}
-                onClick={() => setTerminalOpen((was) => !was)}
-                /* Ctrl+` on every platform, including macOS — it is
-                   what every editor binds and ⌘` is already the OS's
-                   "next window". */
-                title={terminalOpen ? "Hide the terminal (Ctrl+`)" : "Terminal here (Ctrl+`)"}
-                aria-pressed={terminalOpen}
-              >
-                <SquareTerminal size={12} />
-                <span className="text-[10px]">Terminal</span>
-              </button>
-            )}
-
             {/* Searches the workspace, so it needs one. */}
             {root && (
               <button
@@ -3491,7 +3467,18 @@ export function EditorModal({
               coming back does not rebuild every document, lose a scroll
               position or re-run a language server.
             */}
-            <div className={`flex-1 min-w-0 min-h-0 relative ${wide ? "hidden" : ""}`}>
+            {/*
+              The editor's own column, which is now a stack: whatever is
+              being edited, and the terminal under it.
+
+              Under the *buffer* rather than under the whole editor. A
+              terminal spanning the explorer and the agent column as well
+              squashes two things that are already narrow to give width to
+              a shell that does not need it — and it puts the output
+              somewhere other than beneath the code it came from.
+            */}
+            <div className={`flex-1 min-w-0 min-h-0 flex flex-col ${wide ? "hidden" : ""}`}>
+              <div className="flex-1 min-h-0 relative">
               {/*
                 A diff takes the editor's whole column rather than the side
                 panel's: it is the thing being read, and 300px of unified diff
@@ -3600,6 +3587,16 @@ export function EditorModal({
                   gitRemote={gitRemote}
                 />
               </div>
+              </div>
+
+              {terminalOpen && rootReady && root && (
+                <EditorTerminals
+                  cwd={root}
+                  height={terminalHeight}
+                  onResize={setTerminalHeight}
+                  onClose={() => setTerminalOpen(false)}
+                />
+              )}
             </div>
 
             {/*
@@ -3653,25 +3650,6 @@ export function EditorModal({
             {panelShown && panelSide === "right" && sidePanelColumn}
           </div>
 
-          {/*
-            Under everything and above the status bar, which is where a
-            terminal belongs: it is about the project rather than about
-            one buffer, so it spans the explorer and the agent column
-            too rather than sitting inside the editor's own share.
-
-            Only with a folder open. A shell with nowhere to start is a
-            shell in whatever directory the app happened to launch in,
-            which is the one place nobody wants one.
-          */}
-          {terminalOpen && rootReady && root && (
-            <EditorTerminals
-              cwd={root}
-              height={terminalHeight}
-              onResize={setTerminalHeight}
-              onClose={() => setTerminalOpen(false)}
-            />
-          )}
-
           <EditorStatusBar
             buffer={activeBuffer}
             cursor={cursor}
@@ -3685,6 +3663,11 @@ export function EditorModal({
               setIndent(next);
             }}
             onOpenSourceControl={() => openPanel("git")}
+            terminalOpen={terminalOpen}
+            /* No folder, nowhere for a shell to start, no control. */
+            onToggleTerminal={
+              rootReady && root ? () => setTerminalOpen((was) => !was) : null
+            }
             onToggleWrap={() => {
               surfaceRef.current?.command("toggleWrap");
               setWrapped(surfaceRef.current?.isWrapped() ?? false);

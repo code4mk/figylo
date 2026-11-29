@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Terminal as XTerm } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
@@ -86,6 +86,8 @@ export function EditorTerminal({
   const aliveRef = useRef(false);
   const theme = useThemeStore((s) => s.theme);
   const settings = useSettingsStore((s) => s.settings);
+  /** Set only when it broke before there was an xterm to print into. */
+  const [failed, setFailed] = useState<string | null>(null);
 
   /*
     Read through refs by the start effect, which must run exactly once.
@@ -219,7 +221,24 @@ export function EditorTerminal({
       });
     };
 
-    void run();
+    /*
+      Every failure ends up on screen.
+
+      `run` does a dozen things before it reaches its own try/catch —
+      building addons, registering the link provider, waiting for
+      layout — and an exception in any of them rejected a floating
+      promise and left a pane that was simply blank. A terminal that
+      silently does not appear is the hardest kind of bug to report:
+      the person looking at it has nothing to say but "nothing
+      happened".
+    */
+    void run().catch((error: unknown) => {
+      const message = error instanceof Error ? error.message : String(error);
+      const xterm = xtermRef.current;
+      if (xterm) xterm.write(`\r\n\x1b[31m${message}\x1b[0m\r\n`);
+      else setFailed(message);
+      callbacks.current.onExit(sessionId);
+    });
 
     return () => {
       disposed = true;
@@ -292,6 +311,8 @@ export function EditorTerminal({
       ref={containerRef}
       className={`editor-terminal-pane ${visible ? "" : "hidden"}`}
       onClick={() => xtermRef.current?.focus()}
-    />
+    >
+      {failed && <div className="editor-terminal-failed">{failed}</div>}
+    </div>
   );
 }

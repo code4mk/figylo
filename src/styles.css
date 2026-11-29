@@ -2513,6 +2513,16 @@
   padding: 2px 0 0 6px;
 }
 
+/* The one failure the xterm cannot report, because there is not one. */
+.editor-terminal-failed {
+  padding: 8px 10px;
+  color: #f9908b;
+  font-family: var(--figy-mono);
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
 /* ── The editor with no folder open ─────────────────────────────────────── */
 
 .editor-welcome {
