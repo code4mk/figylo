@@ -58,7 +58,19 @@ export interface SessionState {
   blocks: Block[];
   live: LivePrompt | null;
   running: boolean;
-  /** What the spinner says. */
+  /**
+   * What the spinner says *instead of* a verb.
+   *
+   * Empty almost always, and that is the normal case: the running
+   * line shows a rotating verb, because the row for whatever is
+   * happening is on screen directly above it with a spinner of its
+   * own, and `Grep…` under `◇ Grep src/…` is the same word twice.
+   *
+   * Non-empty only when the session has something to say that
+   * nothing else on screen is saying — a retry, a compaction. Those
+   * take the line, because a whimsical verb over a rate limit is the
+   * window hiding the one fact somebody needs.
+   */
   status: string;
   /** The last turn's accounting, for the status bar. */
   usage: {
@@ -89,7 +101,7 @@ export function emptySession(): SessionState {
     blocks: [],
     live: null,
     running: false,
-    status: "Working…",
+    status: "",
     usage: null,
     spent: 0,
     streamed: 0,
@@ -133,7 +145,7 @@ export function pushUser(
       : state.blocks,
     nextId: shown ? state.nextId + 1 : state.nextId,
     running: true,
-    status: "Working…",
+    status: "",
     streamed: 0,
     live: null,
   };
@@ -474,7 +486,13 @@ export function applyEvent(state: SessionState, event: TurnEvent): SessionState 
     case "toolStarted":
       return {
         ...state,
-        status: `${title(event.name)}…`,
+        /*
+          No status. The row this event just created says `Grep` with
+          a spinner on it, and repeating that under the composer was
+          a label that flickered through six tool names in four
+          seconds while saying nothing the transcript did not.
+        */
+        status: "",
         blocks: [
           ...state.blocks,
           {

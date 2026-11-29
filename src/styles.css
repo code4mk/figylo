@@ -13359,16 +13359,47 @@ body > .cm-api-completions .cm-completionDetail {
   color: var(--figy-del);
 }
 
-/* In the icon's place while the call is still running: a row with no
-   result yet should not be wearing the mark that means it has one. */
+/*
+  In the icon's place while the call is still running: a row with no
+  result yet should not be wearing the mark that means it has one.
+
+  It turns in the row's own colour — `currentColor`, which the class
+  rules above have already set on `.figy-tool-icon`. A ring in the
+  accent colour over a column of class-coloured icons was the one
+  thing on the row that changed colour when the call *finished*,
+  which is the moment nothing about a row should move.
+*/
 .figy-tool-spinner {
   flex: none;
-  width: 9px;
-  height: 9px;
-  border: 1.5px solid rgb(var(--ft-accent-rgb) / 0.3);
-  border-top-color: var(--ft-accent-hover);
+  width: 10px;
+  height: 10px;
+  border: 1.5px solid currentColor;
+  /* Three-quarters of a ring: a gap is what makes rotation visible,
+     and the two faded quarters keep the shape readable at 10px. */
+  opacity: 0.85;
+  border-right-color: transparent;
+  border-bottom-color: transparent;
   border-radius: 50%;
-  animation: figy-spin 0.8s linear infinite;
+  animation: figy-spin 0.7s linear infinite;
+}
+
+/* While it runs there is no class yet on some rows — the call is
+   named before its spec is looked up — so the ring has a colour of
+   its own to fall back on rather than inheriting the muted text. */
+.figy-tool-row.running .figy-tool-icon {
+  color: var(--ft-accent-hover);
+}
+
+.figy-tool-row.running.write .figy-tool-icon {
+  color: var(--figy-teal);
+}
+
+.figy-tool-row.running.exec .figy-tool-icon {
+  color: var(--figy-amber);
+}
+
+.figy-tool-row.running.net .figy-tool-icon {
+  color: var(--figy-violet);
 }
 
 /* The same courtesy `.figy-spinner` gets further down this file, which

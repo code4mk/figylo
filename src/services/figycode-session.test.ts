@@ -88,7 +88,9 @@ test("a tool row appears when the call starts, before its arguments exist", () =
   assert.equal(block.tool.running, true);
   assert.equal(block.tool.name, "Grep");
   assert.equal(block.tool.target, "");
-  assert.equal(state.status, "Grep…");
+  // No status: the row above says `Grep` with a spinner on it, and
+  // the running line shows a verb instead of repeating the word.
+  assert.equal(state.status, "");
 });
 
 test("the row is filled in when the call ends, not duplicated", () => {
