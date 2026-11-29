@@ -6,9 +6,18 @@ import {
   useRef,
   useState,
 } from "react";
-import { ListTree } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronUp,
+  ListTree,
+  Maximize2,
+  Minimize2,
+  Search,
+  X,
+} from "lucide-react";
 import { Markdown } from "../Updates/Markdown";
 import { MarkdownOutline } from "./MarkdownOutline";
+import { countLabel, matchSpans, step } from "../../services/markdown-find";
 
 /**
  * Live preview for the Markdown buffer being edited.
@@ -57,6 +66,9 @@ interface MarkdownPreviewProps {
   onSelectHeading: (line: number) => void;
   /** Follows a link that isn't `http(s)` — a sibling file or an in-page anchor. */
   onFollowLink: (href: string) => void;
+  /** Filling the editor's whole body, with the buffer hidden behind it. */
+  wide: boolean;
+  onToggleWide: () => void;
 }
 
 interface Anchor {
@@ -66,13 +78,19 @@ interface Anchor {
 
 export const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
   function MarkdownPreview(
-    { source, name, onScrollLine, activeLine, onSelectHeading, onFollowLink },
+    { source, name, onScrollLine, activeLine, onSelectHeading, onFollowLink, wide, onToggleWide },
     ref
   ) {
     const bodyRef = useRef<HTMLDivElement>(null);
     const paneRef = useRef<HTMLDivElement>(null);
     const [outlineWanted, setOutlineWanted] = useState(true);
     const [wideEnough, setWideEnough] = useState(true);
+    /* Find: whether the bar is up, what is in it, and where we are. */
+    const [finding, setFinding] = useState(false);
+    const [query, setQuery] = useState("");
+    const [at, setAt] = useState(-1);
+    const [total, setTotal] = useState(0);
+    const findRef = useRef<HTMLInputElement>(null);
     const handlers = useRef({ onScrollLine });
     handlers.current = { onScrollLine };
 
@@ -217,13 +235,138 @@ export const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreview
       return () => observer.disconnect();
     }, []);
 
+    /* ─── Find ──────────────────────────────────────────────────────────── */
+
+    /**
+     * Every match, as a DOM range.
+     *
+     * Ranges rather than wrapping matches in `<mark>`: the body is
+     * React's, and reaching in to rewrite its children is a fight
+     * this would lose on the next re-render — which here is every
+     * keystroke in the editor, because the preview follows the
+     * buffer rather than the file.
+     *
+     * Recomputed whenever the query or the document changes, which
+     * is the same reason `anchors` is read from the DOM on demand.
+     */
+    const ranges = useCallback((): Range[] => {
+      const body = bodyRef.current;
+      if (!body || !query.trim()) return [];
+
+      const out: Range[] = [];
+      const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const text = node.nodeValue ?? "";
+        for (const span of matchSpans(text, query)) {
+          const range = document.createRange();
+          range.setStart(node, span.start);
+          range.setEnd(node, span.end);
+          out.push(range);
+        }
+      }
+      return out;
+    }, [query]);
+
+    /*
+      Painting the matches.
+
+      The CSS Custom Highlight API, which takes ranges and tints them
+      without touching the tree — the only way to highlight React's
+      output that React will not undo. Where it is missing the search
+      still works and still scrolls; it simply does not glow, which is
+      a degradation somebody can live with and a broken document is
+      not.
+    */
+    useEffect(() => {
+      if (!finding) return;
+      const found = ranges();
+      setTotal(found.length);
+      setAt((was) => (found.length === 0 ? -1 : Math.min(Math.max(was, 0), found.length - 1)));
+
+      const highlights = (CSS as unknown as { highlights?: Map<string, unknown> }).highlights;
+      if (!highlights || typeof Highlight === "undefined") return;
+      highlights.set("md-find", new Highlight(...found));
+      return () => {
+        highlights.delete("md-find");
+      };
+    }, [finding, ranges, source]);
+
+    /* The current one, tinted differently and scrolled to. */
+    useEffect(() => {
+      if (!finding || at < 0) return;
+      const found = ranges();
+      const one = found[at];
+      if (!one) return;
+
+      const highlights = (CSS as unknown as { highlights?: Map<string, unknown> }).highlights;
+      if (highlights && typeof Highlight !== "undefined") {
+        highlights.set("md-find-at", new Highlight(one));
+      }
+      // `scrollIntoView` on a range needs an element, and the match's
+      // parent is the nearest one that has a box.
+      const host = one.startContainer.parentElement;
+      host?.scrollIntoView({ block: "center", behavior: "smooth" });
+
+      return () => {
+        highlights?.delete("md-find-at");
+      };
+    }, [finding, at, ranges]);
+
+    const openFind = useCallback(() => {
+      setFinding(true);
+      // Already open: select what is there, so a second Cmd+F is a
+      // new search rather than a no-op.
+      window.setTimeout(() => findRef.current?.select(), 0);
+    }, []);
+
+    const closeFind = useCallback(() => {
+      setFinding(false);
+      setQuery("");
+      setAt(-1);
+      setTotal(0);
+    }, []);
+
+    const go = useCallback(
+      (by: 1 | -1) => setAt((was) => step(was, total, by)),
+      [total]
+    );
+
     const showOutline = outlineWanted && wideEnough;
 
     return (
-      <div ref={paneRef} className="editor-preview flex flex-col h-full min-h-0">
+      <div
+        ref={paneRef}
+        className="editor-preview flex flex-col h-full min-h-0"
+        /*
+          Cmd+F belongs to whichever pane the pointer is in.
+
+          The editor's own find searches the *source*, which is the
+          right thing while editing and the wrong thing while reading
+          — the preview hides the syntax, so a source search finds
+          matches nobody can see and misses words they are looking
+          straight at. Stopped here rather than handled globally,
+          because the editor's binding must keep working everywhere
+          else.
+        */
+        onKeyDown={(e) => {
+          if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
+            e.preventDefault();
+            e.stopPropagation();
+            openFind();
+          }
+        }}
+      >
         <div className="editor-preview-head flex items-center gap-1.5 px-3 h-[26px] shrink-0">
           <span className="text-[10px] font-semibold uppercase tracking-wide">Preview</span>
           <span className="editor-preview-name text-[10px] truncate flex-1">{name}</span>
+          <button
+            className={`editor-icon-btn p-0.5 rounded shrink-0 ${finding ? "on" : ""}`}
+            onClick={() => (finding ? closeFind() : openFind())}
+            title={finding ? "Close find" : "Find in the preview"}
+            aria-pressed={finding}
+          >
+            <Search size={12} />
+          </button>
           {wideEnough && (
             <button
               className={`editor-icon-btn p-0.5 rounded shrink-0 ${
@@ -236,7 +379,80 @@ export const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreview
               <ListTree size={12} />
             </button>
           )}
+          {/*
+            The whole body, for when the document is the thing being
+            read rather than the thing being edited. The buffer is
+            hidden behind it rather than closed, so its tab, its
+            scroll position and its language server all survive.
+          */}
+          <button
+            className={`editor-icon-btn p-0.5 rounded shrink-0 ${wide ? "on" : ""}`}
+            onClick={onToggleWide}
+            title={wide ? "Show the editor again" : "Fill the window with the preview"}
+            aria-pressed={wide}
+          >
+            {wide ? <Minimize2 size={12} /> : <Maximize2 size={12} />}
+          </button>
         </div>
+
+        {/*
+          The find bar, under the header and above the document.
+
+          Over the document rather than beside it: the thing being
+          searched should not move when the search opens, or the first
+          match is somewhere other than where the eye already was.
+        */}
+        {finding && (
+          <div className="editor-preview-find flex items-center gap-1.5 px-3 py-1 shrink-0">
+            <Search size={11} className="shrink-0 opacity-60" />
+            <input
+              ref={findRef}
+              className="editor-preview-find-input flex-1 min-w-0"
+              value={query}
+              placeholder="Find in this document"
+              spellCheck={false}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  closeFind();
+                } else if (e.key === "Enter") {
+                  e.preventDefault();
+                  go(e.shiftKey ? -1 : 1);
+                }
+              }}
+            />
+            <span className="editor-preview-find-count shrink-0">
+              {query.trim() ? countLabel(at, total) : ""}
+            </span>
+            <button
+              className="editor-icon-btn p-0.5 rounded shrink-0"
+              onClick={() => go(-1)}
+              disabled={total === 0}
+              title="Previous match"
+              aria-label="Previous match"
+            >
+              <ChevronUp size={12} />
+            </button>
+            <button
+              className="editor-icon-btn p-0.5 rounded shrink-0"
+              onClick={() => go(1)}
+              disabled={total === 0}
+              title="Next match"
+              aria-label="Next match"
+            >
+              <ChevronDown size={12} />
+            </button>
+            <button
+              className="editor-icon-btn p-0.5 rounded shrink-0"
+              onClick={closeFind}
+              title="Close find"
+              aria-label="Close find"
+            >
+              <X size={12} />
+            </button>
+          </div>
+        )}
 
         <div className="flex-1 min-h-0 flex">
           <div

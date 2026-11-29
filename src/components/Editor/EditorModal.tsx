@@ -623,6 +623,20 @@ export function EditorModal({
    * in picture-in-picture to leave the editor anything.
    */
   const [rightPane, setRightPane] = useState<"none" | "preview" | "agent">("none");
+  /**
+   * The preview, with the buffer out of the way.
+   *
+   * A Markdown file is often the thing being read rather than the
+   * thing being edited — release notes, a design doc, this plan — and
+   * at 420px beside a code pane it is a column of broken lines. This
+   * gives it the room without closing the buffer: the tab stays
+   * open, the scroll position is kept, and one click puts it back.
+   *
+   * Not persisted, and that is deliberate. It is a way to read
+   * something now, not a layout somebody should find the editor in
+   * tomorrow having forgotten they set it.
+   */
+  const [previewWide, setPreviewWide] = useState(false);
   /** The preview is one of the column's modes; the rest of this file
       asks the question that way round. */
   const previewOpen = rightPane === "preview";
@@ -1924,6 +1938,8 @@ export function EditorModal({
   const previewShown = previewOpen && isMarkdown;
   /** Whether the column opposite the explorer is taking any width. */
   const rightShown = previewShown || agentOpen;
+  /* Only the preview expands, and only while it is the pane showing. */
+  const wide = previewShown && previewWide;
 
   /**
   /** Keeps a fullscreen modal the size of the window it's filling. */
@@ -3367,7 +3383,12 @@ export function EditorModal({
           <div className="flex-1 min-h-0 flex overflow-hidden">
             {panelShown && panelSide === "left" && sidePanelColumn}
 
-            <div className="flex-1 min-w-0 min-h-0 relative">
+            {/*
+              Hidden rather than unmounted while the preview is wide, so
+              coming back does not rebuild every document, lose a scroll
+              position or re-run a language server.
+            */}
+            <div className={`flex-1 min-w-0 min-h-0 relative ${wide ? "hidden" : ""}`}>
               {/*
                 A diff takes the editor's whole column rather than the side
                 panel's: it is the thing being read, and 300px of unified diff
@@ -3489,16 +3510,18 @@ export function EditorModal({
             */}
             {rightShown && (
               <>
+                {!wide && (
+                  <div
+                    className="editor-divider shrink-0"
+                    onPointerDown={startPreviewResize}
+                    role="separator"
+                    aria-orientation="vertical"
+                    aria-label={agentOpen ? "Resize the agent panel" : "Resize the preview"}
+                  />
+                )}
                 <div
-                  className="editor-divider shrink-0"
-                  onPointerDown={startPreviewResize}
-                  role="separator"
-                  aria-orientation="vertical"
-                  aria-label={agentOpen ? "Resize the agent panel" : "Resize the preview"}
-                />
-                <div
-                  className="shrink-0 min-h-0"
-                  style={{ width: (previewDragWidth ?? previewWidth) }}
+                  className={wide ? "flex-1 min-w-0 min-h-0" : "shrink-0 min-h-0"}
+                  style={wide ? undefined : { width: previewDragWidth ?? previewWidth }}
                 >
                   {agentOpen ? (
                     <AgentPanel
@@ -3511,6 +3534,8 @@ export function EditorModal({
                       ref={previewRef}
                       source={previewSource}
                       name={activeBuffer?.name ?? ""}
+                      wide={previewWide}
+                      onToggleWide={() => setPreviewWide((was) => !was)}
                       onScrollLine={onPreviewScrollLine}
                       activeLine={outlineLine}
                       onSelectHeading={goToHeading}

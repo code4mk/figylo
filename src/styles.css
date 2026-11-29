@@ -1937,6 +1937,26 @@
   background: rgba(255, 255, 255, 0.1);
 }
 
+/*
+  Pressed, which this button has been claiming to be for as long as it
+  has existed.
+
+  It sets `on` and `aria-pressed` when the agent panel is open and
+  there was no rule behind either, so the one button in the toolbar
+  that opens a whole column looked exactly the same whether that
+  column was there or not. Same treatment `.editor-icon-btn.on` has,
+  because it is the same state.
+*/
+.editor-btn-text.on {
+  color: #a5b4fc;
+  background: rgba(99, 102, 241, 0.14);
+}
+
+.editor-btn-text.on:hover {
+  color: #c7d2fe;
+  background: rgba(99, 102, 241, 0.2);
+}
+
 /* Toolbar and breadcrumb */
 
 .editor-toolbar {
@@ -3185,6 +3205,16 @@
   background: rgba(0, 0, 0, 0.08);
 }
 
+.light .editor-btn-text.on {
+  color: #4338ca;
+  background: rgba(79, 70, 229, 0.12);
+}
+
+.light .editor-btn-text.on:hover {
+  color: #3730a3;
+  background: rgba(79, 70, 229, 0.18);
+}
+
 .light .editor-toolbar {
   background: #ffffff;
   border-bottom: 1px solid #e2e5eb;
@@ -3672,6 +3702,58 @@
   color: #5d636e;
 }
 
+/* ─── Find, in the preview ───────────────────────────────────────────────────
+
+   The editor's find panel searches the source, which is right while
+   editing and wrong while reading: the preview hides the syntax, so a
+   source search finds matches nobody can see and misses words they
+   are looking straight at. This one searches what is rendered.
+   ──────────────────────────────────────────────────────────────────────────── */
+
+.editor-preview-find {
+  background: rgba(255, 255, 255, 0.03);
+  border-bottom: 1px solid #2a2f37;
+  color: #8b949e;
+}
+
+.editor-preview-find-input {
+  background: transparent;
+  border: none;
+  outline: none;
+  color: #e6edf3;
+  font-size: 11px;
+}
+
+.editor-preview-find-input::placeholder {
+  color: #5d636e;
+}
+
+.editor-preview-find-count {
+  color: #5d636e;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+/*
+  The matches themselves.
+
+  Painted through the Custom Highlight API, which tints ranges without
+  touching the tree — the only way to mark up React's own output that
+  React will not undo on the next render, and the preview re-renders
+  on every keystroke in the buffer. Where the API is missing these
+  rules simply never apply: the search still finds and still scrolls,
+  it just does not glow.
+*/
+::highlight(md-find) {
+  background: rgba(227, 179, 65, 0.28);
+  color: inherit;
+}
+
+::highlight(md-find-at) {
+  background: rgba(227, 179, 65, 0.65);
+  color: #0b0d11;
+}
+
 /*
   Vertical only. `overflow-y: auto` alone makes the horizontal axis `auto` too,
   which let a stray horizontal scroll shift the whole document sideways and
@@ -3721,6 +3803,31 @@
   background: #f7f8fa;
   border-bottom: 1px solid #e2e5eb;
   color: #4b5163;
+}
+
+.light .editor-preview-find {
+  background: #f2f4f7;
+  border-bottom: 1px solid #e2e5eb;
+  color: #4b5163;
+}
+
+.light .editor-preview-find-input {
+  color: #111827;
+}
+
+.light .editor-preview-find-input::placeholder,
+.light .editor-preview-find-count {
+  color: #6b7280;
+}
+
+/* Ink rather than neon, the same trade the diff tones make. */
+.light ::highlight(md-find) {
+  background: rgba(234, 179, 8, 0.3);
+}
+
+.light ::highlight(md-find-at) {
+  background: rgba(234, 179, 8, 0.7);
+  color: #111827;
 }
 
 .light .editor-preview-name,
