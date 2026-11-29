@@ -8,9 +8,8 @@ task with no test is not done. `TASKS.md` stays the record for the agent
 itself — sections 1–11 — and this file is the presentation layer over it, kept
 separate because it is one piece of work with its own order and its own end.
 
-**Where it stands (2026-11-29): phases 1–4 are in.** `cargo test --lib` is
-557 passing and `npm test` 767. Phases 5–7 are open; phase 5 is the big one,
-and it ships one view at a time behind the `<pre>` fallback.
+**Where it stands (2026-11-29): phases 1–5 are in.** `cargo test --lib` is
+557 passing and `npm test` 780. Phases 6 and 7 are open.
 
 
 Each phase leaves the tree working and is shippable on its own. Phases 4 and 5
@@ -219,27 +218,56 @@ the same objection that keeps a sub-agent read-only. If a human override is
 wanted later it should be a message to the agent, not a second caller of the
 tool.
 
-## 5 · The detail channel
+## 5 · The detail channel — **done, 2026-11-29**
 
-Tools fill `detail` well and the window reads six keys of it
-(`figycode-session.ts:837`). Ships tool by tool behind the existing `<pre>`,
-so a tool that has not been converted still works.
+Tools fill `detail` well and the window read six keys of it. Ships tool by
+tool behind the existing `<pre>`, which is what made this safe to do in one
+pass.
 
-- [ ] `detail` carries a `view` tag. Unknown or missing falls back to today's
-      `<pre>` — the fallback is what makes this incremental
-- [ ] `FigyToolViews.tsx`, one component per view
-- [ ] `file` — `read`. Numbered source, language-highlighted, range in the head
-- [ ] `matches` — `grep`, `references`. Path headers, and line numbers that
-      **open the editor at that line**
-- [ ] `diff` — `edit`, `write`, `git_diff`. The existing `<Diff>`, per file
-- [ ] `tree` — `ls`. Folders first, sizes right-aligned
-- [ ] `terminal` — `bash`, `bash_output`, `bash_wait`. `$ cmd`, output, exit badge
-- [ ] `problems` — `diagnostics`. Severity dot, line link, errors before warnings
-- [ ] `commits` — `git_log`, `git_show`, `git_blame`
-- [ ] `files` — `git_status`, `git_commit`. Status column, path, `+n −m`
-- [ ] `page` — `fetch_url`, `search_web`. Title, host, external link
-- [ ] A reducer test per view, plus one asserting the fallback on an unknown
-      `view`
+- [x] `detail` carries a `view` tag. Unknown, missing or malformed falls back
+      to the blob — that fallback is the whole design, and it is what lets a
+      window talk to a newer backend without drawing nonsense
+- [x] `viewOf` in the reducer **validates** rather than casts. `detail`
+      crosses an IPC boundary, and a reducer that throws takes the whole
+      transcript down with it, including the rows that were fine. One
+      unreadable row is dropped; the view survives
+- [x] `FigyToolViews.tsx`, one component per view, plus `viewAsText` so every
+      view keeps the copy button the blob had
+- [x] `matches` — `grep`, `references`. Grouped by file, path written once,
+      line numbers right-aligned in a column of their own
+- [x] `problems` — `diagnostics`. **Errors first**, which the language server
+      does not do: it returns them in file order, so one error among nine
+      hints was sixth down a grey list. Severity is a word as well as a
+      colour
+- [x] `terminal` — the `bash` family. The command on a prompt line and the
+      exit code as a badge, green on zero and red on anything else
+- [x] `files` — `git_status`, `git_show`, `git_commit`. Git's own two-letter
+      column kept as two letters
+- [x] `commits` — `git_log`, with unpushed ones marked
+- [x] `tree` — `ls`, folders first, sizes right-aligned in a column instead
+      of trailing each name wherever it happened to end
+- [x] `results` — `search_web`. Host rather than full URL, and the date kept
+      where there is one
+- [x] `diff` — `git_diff`, tinted by the same component an edit uses.
+      `unifiedDiff` in `figycode-diff.ts` reads the line numbers out of each
+      `@@` header. This was the worst of the blobs: the one result where two
+      colours do more than any amount of layout, printed as grey monospace
+- [x] A reducer test per view, plus the fallback, the malformed row, the
+      empty view, and a `status: null` that must not read as `exit 0`
+
+**`read` has no view, deliberately.** The tool already numbers its own lines,
+and §F rules out syntax highlighting — a parser per language per row, for a
+file the model is reading rather than the person. Numbered monospace *is* the
+right rendering, and the fallback already draws it. `git_blame` has none for
+the same kind of reason: its result is two lines.
+
+**Nothing is clickable yet.** A `path:line` that opened the editor there is
+the obvious next thing and it is a bigger change than it looks: the editor's
+`openFile` wants a loaded buffer rather than a path, and the FigyCode *window*
+may have no editor open at all. That is `open_file` from `TOOLS.md` §G — a
+tool and a cross-surface request — not a span with an `onClick`, and putting
+it here would have turned this phase into the design project the plan warned
+about.
 
 ## 6 · Runs, and the card
 

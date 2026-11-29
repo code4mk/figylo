@@ -77,6 +77,81 @@ export function mentionAt(text: string, caret: number): { query: string; start: 
  */
 export type ToolClass = "read" | "write" | "exec" | "net";
 
+/* ─── What a result looks like when it is not just text ───────────────────── */
+
+/**
+ * The structured half of a tool's answer, as something to draw.
+ *
+ * `detail` has always carried this — every tool fills it, and it never
+ * enters the conversation, which is the whole reason it exists. The
+ * window read six keys of it and printed everything else as a
+ * monospace blob, so a grep's matches, a build's exit code and a
+ * commit list all arrived looking identical.
+ *
+ * Tagged by the tool rather than guessed at here, and **narrow on
+ * purpose**: a result whose `view` is missing or unknown falls back to
+ * the blob, which is what makes this shippable one tool at a time and
+ * safe against a backend that is newer than the window.
+ */
+export type ToolView =
+  /** `grep`, `references` — where something is, grouped by file. */
+  | { kind: "matches"; hits: Hit[]; more: number }
+  /** `diagnostics` — errors before warnings. */
+  | { kind: "problems"; items: Problem[] }
+  /** The `bash` family — a shell block with its exit code. */
+  | { kind: "terminal"; cmd: string; status: number | null; lines: string[]; more: number }
+  /** `git_status`, `git_show`, `git_commit`. */
+  | { kind: "files"; items: ChangedFile[] }
+  /** `git_log`. */
+  | { kind: "commits"; items: Commit[] }
+  /** `ls`. */
+  | { kind: "tree"; entries: Entry[] }
+  /** `search_web`. */
+  | { kind: "results"; items: WebResult[] };
+
+export interface Hit {
+  path: string;
+  line: number;
+  text: string;
+}
+
+export type Severity = "error" | "warning" | "note" | "hint";
+
+export interface Problem {
+  line: number;
+  severity: Severity;
+  message: string;
+}
+
+export interface ChangedFile {
+  path: string;
+  /** `git status --short`'s two letters, where there are any. */
+  status?: string;
+  added?: number;
+  removed?: number;
+}
+
+export interface Commit {
+  sha: string;
+  date: string;
+  author: string;
+  subject: string;
+  unpushed: boolean;
+}
+
+export interface Entry {
+  name: string;
+  dir: boolean;
+  size: string;
+}
+
+export interface WebResult {
+  title: string;
+  url: string;
+  snippet: string;
+  published: string;
+}
+
 /* ─── Permission modes ────────────────────────────────────────────────────── */
 
 /**
@@ -179,6 +254,14 @@ export interface ToolRow {
   added?: number;
   removed?: number;
   diff?: DiffLine[];
+  /**
+   * The result drawn as what it is, where the tool said what it is.
+   *
+   * Takes precedence over `output`, which stays as the fallback for
+   * every tool that has not been given a view and for a backend older
+   * than this field.
+   */
+  view?: ToolView;
   output?: string[];
   /** Still going: the row is drawn with a spinner rather than a glyph. */
   running?: boolean;

@@ -175,12 +175,15 @@ impl Tool for Bash {
         }
 
         Ok(ToolOutput::new(outcome, body).with_detail(json!({
+            "view": "terminal",
+            "lines": kept.iter().map(|l| clip_line(l, MAX_LINE)).collect::<Vec<_>>(),
+            "more": dropped,
             "cmd": command,
             "why": why,
             "status": done.status,
             "timedOut": done.timed_out,
             "ms": done.ms,
-            "lines": total,
+            "total": total,
         })))
     }
 }
@@ -267,6 +270,10 @@ impl Tool for BashOutput {
         }
 
         Ok(ToolOutput::new(head, body).with_detail(json!({
+            "view": "terminal",
+            "cmd": id,
+            "lines": kept.iter().map(|l| clip_line(l, MAX_LINE)).collect::<Vec<_>>(),
+            "more": dropped,
             "id": id,
             "total": state.total,
             "finished": state.finished,
@@ -415,6 +422,10 @@ impl Tool for BashWait {
         }
 
         Ok(ToolOutput::new(head, body).with_detail(json!({
+            "view": "terminal",
+            "cmd": id,
+            "lines": kept.iter().map(|l| clip_line(l, MAX_LINE)).collect::<Vec<_>>(),
+            "more": dropped,
             "id": id,
             "total": state.total,
             "finished": state.finished,

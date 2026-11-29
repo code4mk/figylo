@@ -97,6 +97,20 @@ impl Tool for SearchWeb {
         }
 
         Ok(ToolOutput::new(head, body).with_detail(json!({
+            "view": "results",
+            "items": found
+                .iter()
+                .map(|result| json!({
+                    "title": result.title,
+                    "url": result.url,
+                    "snippet": result.snippet,
+                    "published": result
+                        .published
+                        .as_deref()
+                        .and_then(|p| p.split('T').next())
+                        .unwrap_or_default(),
+                }))
+                .collect::<Vec<_>>(),
             "query": query,
             "results": found.len(),
             "costUsd": cost,

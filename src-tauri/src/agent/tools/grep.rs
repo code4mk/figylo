@@ -167,11 +167,28 @@ impl Tool for Grep {
             out.push('\n');
         }
 
+        /*
+          The hits, structured, for the window.
+
+          `detail` never enters the conversation — the model is reading
+          the text above — so this costs no tokens and lets the row
+          draw matches as matches rather than as a wall of monospace.
+        */
         Ok(ToolOutput::new(head, out).with_detail(json!({
+            "view": "matches",
             "pattern": pattern,
             "matches": seen,
             "shown": hits.len(),
             "files": by_file.len(),
+            "more": seen.saturating_sub(hits.len()),
+            "hits": hits
+                .iter()
+                .map(|(path, line, text)| json!({
+                    "path": path,
+                    "line": line,
+                    "text": clip_line(text, MAX_LINE),
+                }))
+                .collect::<Vec<_>>(),
         })))
     }
 }

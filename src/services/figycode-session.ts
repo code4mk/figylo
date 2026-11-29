@@ -17,12 +17,14 @@ import type {
   Block,
   DiffLine,
   Prompt,
+  Severity,
   TodoItem,
   ToolClass,
   ToolRow,
+  ToolView,
 } from "./figycode-blocks";
 import { partialString, todosFromText } from "./figycode-blocks";
-import { addedLines, lineDiff } from "./figycode-diff";
+import { addedLines, lineDiff, unifiedDiff } from "./figycode-diff";
 
 /** A question the run has stopped on, waiting for the user. */
 export interface LivePrompt {
@@ -925,6 +927,19 @@ function body(text: string, detail: unknown, headline: string): Partial<ToolRow>
     return { diff };
   }
 
+  // A unified diff, coloured by the same component an edit uses, so
+  // `git_diff` and `edit` answer "what changed" the same way.
+  if (d.view === "diff" && typeof d.diff === "string" && d.diff.trim()) {
+    const diff = unifiedDiff(d.diff);
+    if (diff.length > 0) return { diff };
+  }
+
+  // Everything the tool said it was. Falls through to the plain text
+  // below when there is no view, which is what makes these shippable
+  // one tool at a time.
+  const view = viewOf(detail);
+  if (view) return { view };
+
   /*
     Everything under the headline.
 
@@ -1001,6 +1016,150 @@ function fromDetail(detail: unknown): Partial<ToolRow> {
   if (typeof d.removed === "number") out.removed = d.removed;
   const scale = scaleOf(d);
   if (scale) out.scale = scale;
+  return out;
+}
+
+/* ─── The structured half of a result ─────────────────────────────────────── */
+
+/**
+ * `detail`, read as something to draw — or `null`, which means the
+ * `<pre>` draws it.
+ *
+ * Everything here is validated rather than cast. `detail` crosses an
+ * IPC boundary from a backend that may be a different version from
+ * this window, so a field that is missing or the wrong type has to
+ * mean "fall back" and never "throw inside a reducer" — a render that
+ * crashes takes the whole transcript with it, including the rows that
+ * were fine.
+ *
+ * That is also what makes the views shippable one tool at a time: a
+ * result with no `view`, or a `view` this window has not heard of,
+ * renders exactly as it did before.
+ */
+export function viewOf(detail: unknown): ToolView | null {
+  if (!detail || typeof detail !== "object") return null;
+  const d = detail as Record<string, unknown>;
+
+  switch (d.view) {
+    case "matches": {
+      const hits = rows(d.hits, (row) => {
+        const path = str(row.path);
+        const line = num(row.line);
+        if (path === null || line === null) return null;
+        return { path, line, text: str(row.text) ?? "" };
+      });
+      return hits.length > 0 ? { kind: "matches", hits, more: num(d.more) ?? 0 } : null;
+    }
+
+    case "problems": {
+      const items = rows(d.items, (row) => {
+        const line = num(row.line);
+        if (line === null) return null;
+        const raw = str(row.severity);
+        const severity: Severity =
+          raw === "error" || raw === "warning" || raw === "note" ? raw : "hint";
+        return { line, severity, message: str(row.message) ?? "" };
+      });
+      return items.length > 0 ? { kind: "problems", items } : null;
+    }
+
+    case "terminal": {
+      const lines = Array.isArray(d.lines)
+        ? d.lines.filter((line): line is string => typeof line === "string")
+        : [];
+      return {
+        kind: "terminal",
+        cmd: str(d.cmd) ?? "",
+        status: num(d.status),
+        lines,
+        more: num(d.more) ?? 0,
+      };
+    }
+
+    case "files": {
+      const items = rows(d.items, (row) => {
+        const path = str(row.path);
+        if (path === null) return null;
+        return {
+          path,
+          // Two spaces is `git status --short` for "nothing here",
+          // and a blank badge is better than two blank cells.
+          status: (str(row.status) ?? "").trim() || undefined,
+          added: num(row.added) ?? undefined,
+          removed: num(row.removed) ?? undefined,
+        };
+      });
+      return items.length > 0 ? { kind: "files", items } : null;
+    }
+
+    case "commits": {
+      const items = rows(d.items, (row) => {
+        const sha = str(row.sha);
+        if (sha === null) return null;
+        return {
+          sha,
+          date: str(row.date) ?? "",
+          author: str(row.author) ?? "",
+          subject: str(row.subject) ?? "",
+          unpushed: row.unpushed === true,
+        };
+      });
+      return items.length > 0 ? { kind: "commits", items } : null;
+    }
+
+    case "tree": {
+      const entries = rows(d.entries, (row) => {
+        const name = str(row.name);
+        if (name === null) return null;
+        return { name, dir: row.dir === true, size: str(row.size) ?? "" };
+      });
+      return entries.length > 0 ? { kind: "tree", entries } : null;
+    }
+
+    case "results": {
+      const items = rows(d.items, (row) => {
+        const url = str(row.url);
+        if (url === null) return null;
+        return {
+          title: str(row.title) ?? url,
+          url,
+          snippet: str(row.snippet) ?? "",
+          published: str(row.published) ?? "",
+        };
+      });
+      return items.length > 0 ? { kind: "results", items } : null;
+    }
+
+    default:
+      return null;
+  }
+}
+
+/** A string field, or `null` when it is missing or something else. */
+function str(value: unknown): string | null {
+  return typeof value === "string" ? value : null;
+}
+
+/** A number field, or `null`. */
+function num(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+/**
+ * An array of objects, mapped, with anything unreadable dropped.
+ *
+ * One bad row loses that row rather than the view. A result of twenty
+ * matches where the nineteenth arrived malformed is still nineteen
+ * matches worth drawing.
+ */
+function rows<T>(value: unknown, read: (row: Record<string, unknown>) => T | null): T[] {
+  if (!Array.isArray(value)) return [];
+  const out: T[] = [];
+  for (const row of value) {
+    if (!row || typeof row !== "object") continue;
+    const one = read(row as Record<string, unknown>);
+    if (one) out.push(one);
+  }
   return out;
 }
 

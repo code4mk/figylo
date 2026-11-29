@@ -43,6 +43,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { Markdown } from "../Updates/Markdown";
+import { ToolViewBody, viewAsText } from "./FigyToolViews";
 import {
   formatElapsed,
   type Block,
@@ -260,7 +261,7 @@ export function ToolCall({ tool }: { tool: ToolRow }) {
     : tool.live
       ? `${tool.live.length} lines`
       : "";
-  const expandable = !!body && body.length > 0;
+  const expandable = !!tool.view || (!!body && body.length > 0);
   const open = toggled ?? !!tool.diff;
 
   /**
@@ -425,6 +426,16 @@ export function ToolCall({ tool }: { tool: ToolRow }) {
           <div className={`figy-tool-body ${whole ? "whole" : ""}`}>
             {tool.diff ? (
               <Diff lines={tool.diff} />
+            ) : tool.view ? (
+              /*
+                The result drawn as what it is. Keeps the copy button
+                the blob has, because a view that cannot be copied out
+                is a view people would rather was a blob.
+              */
+              <div className="figy-output-wrap">
+                <CopyButton text={viewAsText(tool.view)} label="Copy this result" />
+                <ToolViewBody view={tool.view} />
+              </div>
             ) : (
               <div className="figy-output-wrap">
                 <CopyButton text={tool.output!.join("\n")} label="Copy this output" />

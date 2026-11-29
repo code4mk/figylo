@@ -13614,6 +13614,326 @@ body > .cm-api-completions .cm-completionDetail {
   color: var(--ft-text);
 }
 
+/* ─── A result drawn as the thing it is ─────────────────────────────────────
+
+  Seven views over what `detail` has always carried and the window
+  used to print as grey monospace. They share one shell — the same
+  well, border and radius `.figy-output` has — so a row that has a
+  view and a row that does not are plainly the same kind of object.
+*/
+.figy-view {
+  padding: 8px 10px;
+  border: 1px solid var(--ft-border-subtle);
+  border-radius: 8px;
+  background: var(--figy-well);
+  font-family: var(--figy-mono);
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+/* A count that did not fit, in every view that can be capped. */
+.figy-view-more {
+  margin-top: 6px;
+  padding-top: 5px;
+  border-top: 1px dashed var(--figy-line);
+  color: var(--ft-text-muted);
+  font-size: 10.5px;
+}
+
+/* The line-number column every view that has one shares, so a grep
+   and a diagnostic line up against each other down the transcript. */
+.figy-view-no {
+  flex: none;
+  width: 4ch;
+  color: var(--ft-text-muted);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Matches ── */
+
+.figy-view-group + .figy-view-group {
+  margin-top: 7px;
+}
+
+.figy-view-path {
+  margin-bottom: 1px;
+  color: var(--ft-accent-hover);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+  text-align: left;
+}
+
+.figy-view-hit {
+  display: flex;
+  gap: 9px;
+  min-width: 0;
+}
+
+.figy-view-code {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--ft-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+
+/* ── Problems ── */
+
+.figy-view-problem {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.figy-view-severity-icon {
+  flex: none;
+  width: 12px;
+  transform: translateY(2px);
+  color: var(--ft-text-muted);
+}
+
+.figy-view-problem.error .figy-view-severity-icon,
+.figy-view-problem.error .figy-view-severity {
+  color: var(--figy-del);
+}
+
+.figy-view-problem.warning .figy-view-severity-icon,
+.figy-view-problem.warning .figy-view-severity {
+  color: var(--figy-amber);
+}
+
+/* The word as well as the colour: the only distinction that matters
+   in this view must not live in a channel some readers cannot use. */
+.figy-view-severity {
+  flex: none;
+  width: 7ch;
+  color: var(--ft-text-muted);
+}
+
+.figy-view-message {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--ft-text-secondary);
+}
+
+/* ── Terminal ── */
+
+.figy-view-terminal {
+  padding: 0;
+  overflow: hidden;
+}
+
+.figy-view-prompt {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--figy-line);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.figy-view-cmd {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--ft-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Zero is quiet; anything else is not. A build that exited 1 should
+   not have to be read for. */
+.figy-view-exit {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.figy-view-exit.ok {
+  background: var(--figy-add-bg);
+  color: var(--figy-add);
+}
+
+.figy-view-exit.bad {
+  background: var(--figy-del-bg);
+  color: var(--figy-del);
+}
+
+.figy-view-output {
+  margin: 0;
+  padding: 7px 10px;
+  color: var(--ft-text-secondary);
+  font-family: var(--figy-mono);
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.figy-view-terminal .figy-view-more {
+  margin: 0;
+  padding: 5px 10px;
+  border-top: 1px dashed var(--figy-line);
+}
+
+/* ── Changed files ── */
+
+.figy-view-file {
+  display: grid;
+  grid-template-columns: 2ch minmax(0, 1fr) auto;
+  gap: 9px;
+  align-items: baseline;
+}
+
+/* `git status --short`'s own two letters: the notation anybody who
+   uses git already reads, and spelling it out would make a
+   twenty-file list three times as tall for no new fact. */
+.figy-view-status {
+  color: var(--figy-amber);
+  white-space: pre;
+}
+
+.figy-view-filepath {
+  min-width: 0;
+  color: var(--ft-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+  text-align: left;
+}
+
+.figy-view-weight {
+  display: inline-flex;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Commits ── */
+
+.figy-view-commit {
+  display: grid;
+  grid-template-columns: 8ch minmax(0, 1fr) auto;
+  gap: 9px;
+  align-items: baseline;
+}
+
+/* The one part of a commit line that gets copied. */
+.figy-view-sha {
+  color: var(--ft-accent-hover);
+}
+
+.figy-view-subject {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  min-width: 0;
+  color: var(--ft-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Work that exists for other people, and work that does not. */
+.figy-view-unpushed {
+  flex: none;
+  padding: 0 5px;
+  border: 1px solid var(--figy-amber);
+  border-radius: 999px;
+  color: var(--figy-amber);
+  font-size: 9.5px;
+}
+
+.figy-view-who {
+  display: inline-flex;
+  gap: 8px;
+  color: var(--ft-text-muted);
+  white-space: nowrap;
+}
+
+.figy-view-date {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── A folder ── */
+
+.figy-view-entry {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr) auto;
+  gap: 7px;
+  align-items: baseline;
+}
+
+.figy-view-entry-icon {
+  color: var(--ft-text-muted);
+  transform: translateY(2px);
+}
+
+.figy-view-entry-name {
+  min-width: 0;
+  color: var(--ft-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.figy-view-entry.dir .figy-view-entry-name {
+  color: var(--ft-text);
+}
+
+/* Right-aligned in a column, because sizes trailing each name at
+   whatever column it happened to end on cannot be compared. */
+.figy-view-entry-size {
+  color: var(--ft-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Web results ── */
+
+.figy-view-result + .figy-view-result {
+  margin-top: 9px;
+  padding-top: 9px;
+  border-top: 1px solid var(--figy-line);
+}
+
+.figy-view-result-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.figy-view-result-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--ft-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.figy-view-result-url {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--figy-violet);
+  font-size: 10.5px;
+}
+
+.figy-view-snippet {
+  margin-top: 3px;
+  color: var(--ft-text-muted);
+  font-family: var(--figy-ui);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
 .figy-output {
   margin: 0;
   padding: 9px 11px;

@@ -27,6 +27,7 @@ import {
   subjectOf,
   TOOL_CLASS,
   TOOL_NAME,
+  viewOf,
   type SessionState,
 } from "./figycode-session";
 
@@ -1123,6 +1124,207 @@ test("a tool that reports no count has no scale, and the row falls back", () => 
   ).blocks[0];
   if (block.kind !== "tool") throw new Error("expected a tool row");
   assert.equal(block.tool.scale, undefined);
+});
+
+/* ─── The structured half of a result ─────────────────────────────────────── */
+
+test("a result with no view is drawn as text, exactly as before", () => {
+  // The whole reason the views can ship one tool at a time.
+  assert.equal(viewOf(null), null);
+  assert.equal(viewOf({ path: "src/x.ts", lines: 4 }), null);
+  assert.equal(viewOf({ view: "something-from-a-newer-backend" }), null);
+});
+
+test("grep's matches come back as matches", () => {
+  const view = viewOf({
+    view: "matches",
+    more: 3,
+    hits: [
+      { path: "src/a.ts", line: 4, text: "const x = 1" },
+      { path: "src/a.ts", line: 9, text: "return x" },
+      { path: "src/b.ts", line: 2, text: "import { x }" },
+    ],
+  });
+  assert.equal(view?.kind, "matches");
+  if (view?.kind !== "matches") throw new Error("expected matches");
+  assert.equal(view.hits.length, 3);
+  assert.equal(view.more, 3);
+  assert.deepEqual(view.hits[0], { path: "src/a.ts", line: 4, text: "const x = 1" });
+});
+
+test("diagnostics come back with a severity the window knows", () => {
+  const view = viewOf({
+    view: "problems",
+    items: [
+      { line: 12, severity: "error", message: "cannot find value" },
+      { line: 40, severity: "warning", message: "unused import" },
+      // A severity from a server nobody has seen: a hint, not a crash.
+      { line: 51, severity: "catastrophe", message: "who knows" },
+    ],
+  });
+  if (view?.kind !== "problems") throw new Error("expected problems");
+  assert.deepEqual(
+    view.items.map((one) => one.severity),
+    ["error", "warning", "hint"]
+  );
+});
+
+test("a command comes back with its exit code", () => {
+  const view = viewOf({
+    view: "terminal",
+    cmd: "npm test",
+    status: 1,
+    lines: ["ok 1", "not ok 2"],
+    more: 40,
+  });
+  if (view?.kind !== "terminal") throw new Error("expected terminal");
+  assert.equal(view.cmd, "npm test");
+  assert.equal(view.status, 1);
+  assert.equal(view.more, 40);
+});
+
+test("a command still running has no exit code rather than a zero", () => {
+  // `status: 0` and "not finished" must not be the same value: one is
+  // a build that worked and the other is a build that has not.
+  const view = viewOf({ view: "terminal", cmd: "bg_1", status: null, lines: [], more: 0 });
+  if (view?.kind !== "terminal") throw new Error("expected terminal");
+  assert.equal(view.status, null);
+});
+
+test("git_status comes back with its two-letter column", () => {
+  const view = viewOf({
+    view: "files",
+    items: [
+      { path: "src/a.ts", status: "M " },
+      // Two spaces is git's "nothing here", and a blank badge beats
+      // two blank cells.
+      { path: "src/b.ts", status: "  " },
+      { path: "src/c.ts", added: 12, removed: 3 },
+    ],
+  });
+  if (view?.kind !== "files") throw new Error("expected files");
+  assert.equal(view.items[0].status, "M");
+  assert.equal(view.items[1].status, undefined);
+  assert.equal(view.items[2].added, 12);
+});
+
+test("git_log comes back as commits, unpushed ones marked", () => {
+  const view = viewOf({
+    view: "commits",
+    items: [
+      { sha: "a1b2c3d", date: "2026-11-20", author: "Mostafa", subject: "Fix it", unpushed: true },
+      { sha: "e4f5a6b", date: "2026-11-19", author: "Mostafa", subject: "Add it" },
+    ],
+  });
+  if (view?.kind !== "commits") throw new Error("expected commits");
+  assert.equal(view.items[0].unpushed, true);
+  assert.equal(view.items[1].unpushed, false);
+});
+
+test("ls comes back as entries, folders knowing they are folders", () => {
+  const view = viewOf({
+    view: "tree",
+    entries: [
+      { name: "src", dir: true, size: "" },
+      { name: "Cargo.toml", dir: false, size: "2K" },
+    ],
+  });
+  if (view?.kind !== "tree") throw new Error("expected tree");
+  assert.equal(view.entries[0].dir, true);
+  assert.equal(view.entries[1].size, "2K");
+});
+
+test("a web search comes back as results", () => {
+  const view = viewOf({
+    view: "results",
+    items: [{ title: "Tokio", url: "https://docs.rs/tokio", snippet: "…", published: "2026-01-02" }],
+  });
+  if (view?.kind !== "results") throw new Error("expected results");
+  assert.equal(view.items[0].url, "https://docs.rs/tokio");
+});
+
+test("one malformed row loses that row, not the view", () => {
+  /*
+    `detail` crosses an IPC boundary from a backend that may be a
+    different version from this window. A field of the wrong type has
+    to mean "skip it" — a reducer that throws takes the whole
+    transcript with it, including the rows that were fine.
+  */
+  const view = viewOf({
+    view: "matches",
+    hits: [
+      { path: "src/a.ts", line: 4, text: "good" },
+      { path: "src/b.ts", line: "not a number", text: "bad" },
+      null,
+      "also not a row",
+      { path: "src/c.ts", line: 7, text: "good too" },
+    ],
+  });
+  if (view?.kind !== "matches") throw new Error("expected matches");
+  assert.equal(view.hits.length, 2, "the two readable ones survive");
+});
+
+test("a view with nothing in it is no view at all", () => {
+  // An empty list would draw an empty bordered box, which says less
+  // than the headline above it already did.
+  assert.equal(viewOf({ view: "matches", hits: [] }), null);
+  assert.equal(viewOf({ view: "commits", items: [] }), null);
+});
+
+test("a tool result carries its view onto the row", () => {
+  const block = play(
+    { kind: "toolStarted", id: "c1", name: "grep" },
+    {
+      kind: "toolFinished",
+      id: "c1",
+      name: "grep",
+      headline: "`x` — 1 match in 1 file",
+      text: "`x` — 1 match in 1 file\nsrc/a.ts\n  4: const x = 1",
+      detail: {
+        view: "matches",
+        matches: 1,
+        hits: [{ path: "src/a.ts", line: 4, text: "const x = 1" }],
+      },
+      tokens: 20,
+    }
+  ).blocks[0];
+  if (block.kind !== "tool") throw new Error("expected a tool row");
+  assert.equal(block.tool.view?.kind, "matches");
+  assert.equal(block.tool.output, undefined, "the blob is not drawn as well");
+  assert.equal(block.tool.scale, "1 match");
+});
+
+test("a unified diff is tinted rather than printed", () => {
+  const block = play(
+    { kind: "toolStarted", id: "c1", name: "git_diff" },
+    {
+      kind: "toolFinished",
+      id: "c1",
+      name: "git_diff",
+      headline: "1 file — +1 -1",
+      text: "1 file — +1 -1\n…",
+      detail: {
+        view: "diff",
+        diff: [
+          "diff --git a/src/x.ts b/src/x.ts",
+          "--- a/src/x.ts",
+          "+++ b/src/x.ts",
+          "@@ -4,3 +4,3 @@",
+          " const a = 1;",
+          "-const b = 2;",
+          "+const b = 3;",
+        ].join("\n"),
+        files: 1,
+      },
+      tokens: 30,
+    }
+  ).blocks[0];
+  if (block.kind !== "tool") throw new Error("expected a tool row");
+  const diff = block.tool.diff ?? [];
+  assert.ok(diff.some((line) => line.sign === "+" && line.text === "const b = 3;"));
+  assert.ok(diff.some((line) => line.sign === "-" && line.text === "const b = 2;"));
+  // The numbers come off the `@@` header and count the new side.
+  assert.equal(diff.find((line) => line.sign === "+")?.no, 5);
 });
 
 process.exit(failures ? 1 : 0);

@@ -149,6 +149,23 @@ impl Tool for Status {
         }
 
         Ok(ToolOutput::new(head, body).with_detail(json!({
+            "view": "files",
+            "items": repo
+                .files
+                .iter()
+                .take(MAX_FILES)
+                .map(|file| json!({
+                    "path": match &file.from {
+                        Some(from) => format!("{from} → {}", file.relative),
+                        None => file.relative.clone(),
+                    },
+                    "status": format!(
+                        "{}{}",
+                        file.staged.map(letter).unwrap_or(' '),
+                        file.unstaged.map(letter).unwrap_or(' ')
+                    ),
+                }))
+                .collect::<Vec<_>>(),
             "branch": repo.branch,
             "ahead": repo.ahead,
             "behind": repo.behind,
@@ -260,7 +277,13 @@ impl Tool for Diff {
             body.push('\n');
         }
 
-        Ok(ToolOutput::new(head, body).with_detail(json!({ "files": files, "added": added, "removed": removed })))
+        Ok(ToolOutput::new(head, body).with_detail(json!({
+            "view": "diff",
+            "diff": kept.join("\n"),
+            "files": files,
+            "added": added,
+            "removed": removed,
+        })))
     }
 }
 
@@ -346,7 +369,20 @@ impl Tool for Log {
             ),
             format!("{}\n", lines.join("\n")),
         )
-        .with_detail(json!({ "commits": total })))
+        .with_detail(json!({
+            "view": "commits",
+            "commits": total,
+            "items": commits
+                .iter()
+                .map(|commit| json!({
+                    "sha": commit.short,
+                    "date": commit.date.split('T').next().unwrap_or(&commit.date),
+                    "author": commit.author,
+                    "subject": commit.subject,
+                    "unpushed": commit.unpushed,
+                }))
+                .collect::<Vec<_>>(),
+        })))
     }
 }
 
@@ -541,6 +577,16 @@ impl Tool for Show {
         }
 
         Ok(ToolOutput::new(head, text).with_detail(json!({
+            "view": "files",
+            "items": found
+                .files
+                .iter()
+                .map(|file| json!({
+                    "path": file.relative,
+                    "added": file.added,
+                    "removed": file.removed,
+                }))
+                .collect::<Vec<_>>(),
             "sha": found.commit.short,
             "subject": found.commit.subject,
             "hasBody": !found.body.trim().is_empty(),
@@ -656,7 +702,15 @@ impl Tool for Commit {
                 }
             ),
         )
-        .with_detail(json!({ "files": relatives, "message": message })))
+        .with_detail(json!({
+            "view": "files",
+            "items": relatives
+                .iter()
+                .map(|path| json!({ "path": path }))
+                .collect::<Vec<_>>(),
+            "files": relatives,
+            "message": message,
+        })))
     }
 }
 

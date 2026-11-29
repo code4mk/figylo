@@ -239,8 +239,12 @@ impl Tool for References {
             body.push_str(&note);
             body.push('\n');
         }
-        Ok(ToolOutput::new(head, body)
-            .with_detail(json!({ "count": total, "files": files })))
+        Ok(ToolOutput::new(head, body).with_detail(json!({
+            "view": "matches",
+            "count": total,
+            "files": files,
+            "hits": kept.iter().map(|line| split_location(line)).collect::<Vec<_>>(),
+        })))
     }
 }
 
@@ -332,9 +336,44 @@ impl Tool for Diagnostics {
             body.push_str(&note);
             body.push('\n');
         }
-        Ok(ToolOutput::new(head, body)
-            .with_detail(json!({ "path": shown, "count": total, "errors": errors })))
+        Ok(ToolOutput::new(head, body).with_detail(json!({
+            "view": "problems",
+            "path": shown,
+            "count": total,
+            "errors": errors,
+            "items": kept.iter().map(|line| split_problem(line)).collect::<Vec<_>>(),
+        })))
     }
+}
+
+/// `src/x.ts:42:8` → the three fields the window draws it from.
+///
+/// Split here rather than in the window because this is where the
+/// shape was decided: `location_line` writes it, so this reads it, and
+/// a change to one is a change to its neighbour.
+fn split_location(line: &str) -> Value {
+    let mut parts = line.rsplitn(3, ':');
+    let column = parts.next().unwrap_or_default();
+    let row = parts.next().unwrap_or_default();
+    let path = parts.next().unwrap_or(line);
+    json!({
+        "path": path,
+        "line": row.parse::<u32>().unwrap_or(0),
+        "text": format!("column {column}"),
+    })
+}
+
+/// `42: error: cannot find value` → its parts.
+fn split_problem(line: &str) -> Value {
+    let mut parts = line.splitn(3, ": ");
+    let row = parts.next().unwrap_or_default();
+    let severity = parts.next().unwrap_or("hint");
+    let message = parts.next().unwrap_or_default();
+    json!({
+        "line": row.trim().parse::<u32>().unwrap_or(0),
+        "severity": severity,
+        "message": message,
+    })
 }
 
 #[cfg(test)]

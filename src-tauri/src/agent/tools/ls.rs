@@ -152,6 +152,15 @@ impl Tool for Ls {
         }
 
         Ok(ToolOutput::new(head, body).with_detail(json!({
+            "view": "tree",
+            "entries": entries
+                .iter()
+                .map(|entry| json!({
+                    "name": entry.name,
+                    "dir": entry.is_dir,
+                    "size": if entry.is_dir { String::new() } else { size(entry.size) },
+                }))
+                .collect::<Vec<_>>(),
             "path": shown,
             "folders": folders,
             "files": files,
