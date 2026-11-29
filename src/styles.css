@@ -1937,6 +1937,26 @@
   background: rgba(255, 255, 255, 0.1);
 }
 
+/*
+  Pressed, which this button has been claiming to be for as long as it
+  has existed.
+
+  It sets `on` and `aria-pressed` when the agent panel is open and
+  there was no rule behind either, so the one button in the toolbar
+  that opens a whole column looked exactly the same whether that
+  column was there or not. Same treatment `.editor-icon-btn.on` has,
+  because it is the same state.
+*/
+.editor-btn-text.on {
+  color: #a5b4fc;
+  background: rgba(99, 102, 241, 0.14);
+}
+
+.editor-btn-text.on:hover {
+  color: #c7d2fe;
+  background: rgba(99, 102, 241, 0.2);
+}
+
 /* Toolbar and breadcrumb */
 
 .editor-toolbar {
@@ -2376,6 +2396,131 @@
 
 .editor-divider:hover {
   background: #6366f1;
+}
+
+/* ─── The terminal drawer ────────────────────────────────────────────────────
+
+   Under the whole editor rather than inside the buffer's share: a
+   terminal is about the project, not about one file, so it spans the
+   explorer and the agent column too.
+   ──────────────────────────────────────────────────────────────────────────── */
+
+/* The vertical divider's twin, grabbed from the top edge. */
+.editor-divider-h {
+  height: 4px;
+  cursor: row-resize;
+  background: #2a2f37;
+  transition: background 0.12s ease;
+}
+
+.editor-divider-h:hover {
+  background: #6366f1;
+}
+
+.editor-terminals {
+  background: #0d1017;
+  border-top: 1px solid #2a2f37;
+}
+
+.editor-terminals-bar {
+  background: rgba(255, 255, 255, 0.02);
+  border-bottom: 1px solid #2a2f37;
+  color: #8b949e;
+}
+
+/* Scrolls rather than wraps: a second row of tabs would take the
+   height the shell is there for. */
+.editor-terminals-bar > div::-webkit-scrollbar {
+  height: 0;
+}
+
+.editor-terminal-tab {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  max-width: 180px;
+  padding: 2px 5px 2px 7px;
+  border-radius: 5px;
+  color: #8b949e;
+  font-size: 10.5px;
+  transition: color 0.12s ease, background 0.12s ease;
+}
+
+.editor-terminal-tab:hover {
+  background: rgba(255, 255, 255, 0.05);
+  color: #e6edf3;
+}
+
+.editor-terminal-tab.on {
+  background: rgba(99, 102, 241, 0.14);
+  color: #a5b4fc;
+}
+
+/* A shell that has exited keeps its tab — the scrollback is the
+   record of what it did — and says so by going quiet. */
+.editor-terminal-tab.dead .editor-terminal-tab-name {
+  opacity: 0.5;
+  text-decoration: line-through;
+}
+
+.editor-terminal-tab-no {
+  opacity: 0.55;
+  font-variant-numeric: tabular-nums;
+}
+
+.editor-terminal-tab-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Present but quiet until the tab is hovered, so a row of tabs is not
+   a row of close buttons. */
+.editor-terminal-tab-x {
+  display: flex;
+  align-items: center;
+  border-radius: 3px;
+  opacity: 0;
+  transition: opacity 0.12s ease, background 0.12s ease;
+}
+
+.editor-terminal-tab:hover .editor-terminal-tab-x,
+.editor-terminal-tab.on .editor-terminal-tab-x {
+  opacity: 0.6;
+}
+
+.editor-terminal-tab-x:hover {
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.editor-terminals-body {
+  padding: 4px 2px 2px 8px;
+}
+
+/*
+  Every terminal is mounted; all but one is hidden.
+
+  Absolutely positioned so the hidden ones take no part in layout —
+  and `hidden` rather than `visibility`, because a visible-but-zero
+  box is exactly what makes `FitAddon` propose a one-column grid and
+  a TUI redraw itself into it.
+*/
+.editor-terminal-pane {
+  position: absolute;
+  inset: 0;
+  padding: 2px 0 0 6px;
+}
+
+/* The one failure the xterm cannot report, because there is not one. */
+.editor-terminal-failed {
+  padding: 8px 10px;
+  color: #f9908b;
+  font-family: var(--figy-mono);
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre-wrap;
 }
 
 /* ── The editor with no folder open ─────────────────────────────────────── */
@@ -3185,6 +3330,58 @@
   background: rgba(0, 0, 0, 0.08);
 }
 
+.light .editor-btn-text.on {
+  color: #4338ca;
+  background: rgba(79, 70, 229, 0.12);
+}
+
+.light .editor-btn-text.on:hover {
+  color: #3730a3;
+  background: rgba(79, 70, 229, 0.18);
+}
+
+.light .editor-divider-h {
+  background: #e2e5eb;
+}
+
+.light .editor-divider-h:hover {
+  background: #6366f1;
+}
+
+.light .editor-terminals {
+  background: #ffffff;
+  border-top: 1px solid #e2e5eb;
+}
+
+.light .editor-terminals-bar {
+  background: #f7f8fa;
+  border-bottom: 1px solid #e2e5eb;
+  color: #4b5163;
+}
+
+.light .editor-terminal-tab {
+  color: #4b5163;
+}
+
+.light .editor-terminal-tab:hover {
+  background: rgba(0, 0, 0, 0.05);
+  color: #111827;
+}
+
+.light .editor-terminal-tab.on {
+  background: rgba(79, 70, 229, 0.12);
+  color: #4338ca;
+}
+
+.light .editor-terminal-tab-x:hover {
+  background: rgba(0, 0, 0, 0.1);
+}
+
+.light .editor-branch-heading {
+  background: #ffffff;
+  color: #6b7280;
+}
+
 .light .editor-toolbar {
   background: #ffffff;
   border-bottom: 1px solid #e2e5eb;
@@ -3672,6 +3869,58 @@
   color: #5d636e;
 }
 
+/* ─── Find, in the preview ───────────────────────────────────────────────────
+
+   The editor's find panel searches the source, which is right while
+   editing and wrong while reading: the preview hides the syntax, so a
+   source search finds matches nobody can see and misses words they
+   are looking straight at. This one searches what is rendered.
+   ──────────────────────────────────────────────────────────────────────────── */
+
+.editor-preview-find {
+  background: rgba(255, 255, 255, 0.03);
+  border-bottom: 1px solid #2a2f37;
+  color: #8b949e;
+}
+
+.editor-preview-find-input {
+  background: transparent;
+  border: none;
+  outline: none;
+  color: #e6edf3;
+  font-size: 11px;
+}
+
+.editor-preview-find-input::placeholder {
+  color: #5d636e;
+}
+
+.editor-preview-find-count {
+  color: #5d636e;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+/*
+  The matches themselves.
+
+  Painted through the Custom Highlight API, which tints ranges without
+  touching the tree — the only way to mark up React's own output that
+  React will not undo on the next render, and the preview re-renders
+  on every keystroke in the buffer. Where the API is missing these
+  rules simply never apply: the search still finds and still scrolls,
+  it just does not glow.
+*/
+::highlight(md-find) {
+  background: rgba(227, 179, 65, 0.28);
+  color: inherit;
+}
+
+::highlight(md-find-at) {
+  background: rgba(227, 179, 65, 0.65);
+  color: #0b0d11;
+}
+
 /*
   Vertical only. `overflow-y: auto` alone makes the horizontal axis `auto` too,
   which let a stray horizontal scroll shift the whole document sideways and
@@ -3721,6 +3970,31 @@
   background: #f7f8fa;
   border-bottom: 1px solid #e2e5eb;
   color: #4b5163;
+}
+
+.light .editor-preview-find {
+  background: #f2f4f7;
+  border-bottom: 1px solid #e2e5eb;
+  color: #4b5163;
+}
+
+.light .editor-preview-find-input {
+  color: #111827;
+}
+
+.light .editor-preview-find-input::placeholder,
+.light .editor-preview-find-count {
+  color: #6b7280;
+}
+
+/* Ink rather than neon, the same trade the diff tones make. */
+.light ::highlight(md-find) {
+  background: rgba(234, 179, 8, 0.3);
+}
+
+.light ::highlight(md-find-at) {
+  background: rgba(234, 179, 8, 0.7);
+  color: #111827;
 }
 
 .light .editor-preview-name,
@@ -5202,6 +5476,29 @@
 /* Remote branches are offered, and marked: picking one makes a local branch. */
 .editor-branch-remote {
   color: #8b949e;
+}
+
+/*
+  A section heading in the branch list.
+
+  Quiet and small: it is a label on a group, not a row — and the rows
+  under it are what the eye is going down. Sticky, because the list
+  scrolls and a heading that scrolls away leaves you reading names
+  with no idea which group you are in.
+*/
+.editor-branch-heading {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--ft-surface, #11141a);
+  color: #6b7280;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.editor-branch-heading:first-child {
+  padding-top: 4px;
 }
 
 .editor-branch-when {
@@ -12797,23 +13094,46 @@ body > .cm-api-completions .cm-completionDetail {
    at the end rather than a second palette.
    ════════════════════════════════════════════════════════════════════════════ */
 
-.figy-modal {
-  position: relative;
-  isolation: isolate;
-  background: var(--ft-surface);
+:root {
+  /*
+    The transcript's own tones, and the reason they are here rather
+    than on `.figy-modal`.
 
-  /* Tones the transcript needs and the app's tokens don't carry. */
+    They were declared on the FigyCode window, which is the surface
+    that was built first and for a while the only one that drew a
+    transcript. The editor panel draws the same transcript from the
+    same components and is **not inside that window** — so in the
+    panel every one of these resolved to nothing: a diff with no green
+    and no red, rows in the app's proportional font instead of mono,
+    output blocks with no well behind them, and tool icons with no
+    class colour. Every phase of `TOOL-PRESENTATION.md` leaned harder
+    on these, so the two surfaces drifted further apart the more work
+    went into them.
+
+    A token that two surfaces need is not a property of one of them.
+  */
   --figy-add: #6ee7a8;
   --figy-add-bg: rgba(63, 185, 80, 0.1);
   --figy-del: #f9908b;
   --figy-del-bg: rgba(248, 81, 73, 0.09);
   --figy-amber: #e3b341;
   --figy-teal: #4fd1b0;
+  /* The fourth permission class: a call that leaves the machine.
+     Distinct from the amber that means "runs a program" at the size a
+     row icon is drawn, which is what ruled out a second warm tone. */
+  --figy-violet: #b392f0;
   --figy-line: rgba(255, 255, 255, 0.07);
   --figy-well: rgba(0, 0, 0, 0.18);
   --figy-mono: ui-monospace, SFMono-Regular, Menlo, "JetBrains Mono", monospace;
 
   --figy-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+}
+
+.figy-modal {
+  position: relative;
+  isolation: isolate;
+  background: var(--ft-surface);
+
 
   color: var(--ft-text);
   /*
@@ -12991,6 +13311,22 @@ body > .cm-api-completions .cm-completionDetail {
 .figy-transcript {
   display: flex;
   flex-direction: column;
+  /*
+    What a row is narrow *relative to*.
+
+    The same transcript is drawn in a 960px window and in a sidebar
+    the user can drag down to about 280px, and a row laid out for the
+    first is unreadable in the second — the reason this is a container
+    and not a media query is that nothing about the viewport changes
+    when somebody drags the panel's edge.
+
+    Everything below degrades by shrinking on its own, so a webview
+    with no container queries gets a tight transcript rather than a
+    broken one; the queries only make the choices a human would make
+    about what to drop first.
+  */
+  container-type: inline-size;
+  container-name: transcript;
   /*
     A turn is a paragraph and then the work it set off, so the gap
     between blocks is smaller than the gap around a turn — see the
@@ -13257,8 +13593,29 @@ body > .cm-api-completions .cm-completionDetail {
   margin-top: -6px;
 }
 
+/*
+  Four columns, where this was a flex row of nine optional children.
+
+  Nothing after the glyph lined up: every row laid itself out from
+  whatever it happened to have, so a run of twenty calls was a ragged
+  list rather than a table of what the agent did. The columns are the
+  four questions a row answers — what kind of work, which verb, on
+  what, how much — and they are the same width down the whole
+  transcript whether a row fills them or not.
+
+  `8ch` on the verb is measured rather than guessed: the longest is
+  `Diagnostics` at eleven characters, and eleven would push every
+  subject a third of the way across a narrow panel. Eight fits the
+  twenty-two names that matter and lets the three longest spill into
+  their own gutter, which is cheaper than indenting everything else
+  for them.
+*/
 .figy-tool-row {
-  display: flex;
+  display: grid;
+  /* The last column shrinks too. It was `auto`, which is max-content
+     and never gives — so in a narrow panel the subject was squeezed
+     to nothing while the numbers kept their full width. */
+  grid-template-columns: 16px minmax(8ch, auto) minmax(0, 1fr) minmax(0, auto);
   align-items: baseline;
   gap: 8px;
   width: 100%;
@@ -13285,58 +13642,152 @@ body > .cm-api-completions .cm-completionDetail {
 
 /* The row the pointer is over owns its triangle; the others keep theirs
    quiet so a column of rows is not a column of controls. */
-.figy-tool-row .figy-tool-size {
+.figy-tool-row .figy-caret {
   opacity: 0.55;
   transition: opacity 0.1s ease;
 }
 
-.figy-tool-row:hover .figy-tool-size {
+.figy-tool-row:hover .figy-caret {
   opacity: 1;
 }
 
-.figy-tool-glyph {
-  flex: none;
-  font-size: 10px;
-}
-
-/* In the glyph's place while the call is still running: a row with no
-   result yet should not be wearing the mark that means it has one. */
-.figy-tool-spinner {
-  flex: none;
-  width: 9px;
-  height: 9px;
-  border: 1.5px solid rgb(var(--ft-accent-rgb) / 0.3);
-  border-top-color: var(--ft-accent-hover);
-  border-radius: 50%;
-  animation: figy-spin 0.8s linear infinite;
-}
-
-.figy-tool-glyph.read,
-.figy-tool-glyph.search {
+/*
+  Column one. The icon sits on the text baseline rather than in the
+  middle of the row, so a column of them reads with the words.
+*/
+.figy-tool-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 13px;
+  transform: translateY(2px);
   color: var(--ft-text-muted);
 }
 
-.figy-tool-glyph.edit,
-.figy-tool-glyph.write {
+/*
+  Colour is the permission class, and nothing else.
+
+  Four values the backend already has — the ones the permission card
+  is built on — so the row cannot disagree with the dialog that asks
+  about it. `read` recedes because most of a transcript is reading and
+  a column of coloured icons is a column nobody scans.
+*/
+.figy-tool-row.read .figy-tool-icon {
+  color: var(--ft-text-muted);
+}
+
+.figy-tool-row.write .figy-tool-icon {
   color: var(--figy-teal);
 }
 
-.figy-tool-glyph.bash {
+.figy-tool-row.exec .figy-tool-icon {
   color: var(--figy-amber);
 }
 
-.figy-tool-name {
+.figy-tool-row.net .figy-tool-icon {
+  color: var(--figy-violet);
+}
+
+/* A tool the registry does not have, which is a model inventing one. */
+.figy-tool-row.unknown .figy-tool-icon {
+  color: var(--figy-del);
+}
+
+/*
+  In the icon's place while the call is still running: a row with no
+  result yet should not be wearing the mark that means it has one.
+
+  It turns in the row's own colour — `currentColor`, which the class
+  rules above have already set on `.figy-tool-icon`. A ring in the
+  accent colour over a column of class-coloured icons was the one
+  thing on the row that changed colour when the call *finished*,
+  which is the moment nothing about a row should move.
+*/
+.figy-tool-spinner {
   flex: none;
+  width: 10px;
+  height: 10px;
+  border: 1.5px solid currentColor;
+  /* Three-quarters of a ring: a gap is what makes rotation visible,
+     and the two faded quarters keep the shape readable at 10px. */
+  opacity: 0.85;
+  border-right-color: transparent;
+  border-bottom-color: transparent;
+  border-radius: 50%;
+  animation: figy-spin 0.7s linear infinite;
+}
+
+/* While it runs there is no class yet on some rows — the call is
+   named before its spec is looked up — so the ring has a colour of
+   its own to fall back on rather than inheriting the muted text. */
+.figy-tool-row.running .figy-tool-icon {
+  color: var(--ft-accent-hover);
+}
+
+.figy-tool-row.running.write .figy-tool-icon {
+  color: var(--figy-teal);
+}
+
+.figy-tool-row.running.exec .figy-tool-icon {
+  color: var(--figy-amber);
+}
+
+.figy-tool-row.running.net .figy-tool-icon {
+  color: var(--figy-violet);
+}
+
+/* The same courtesy `.figy-spinner` gets further down this file, which
+   this one missed by being a different class: a transcript can have a
+   dozen of these turning at once, and at 0.8s that is the fastest thing
+   on the screen. Slowed rather than stopped — a still ring reads as a
+   row that has finished and found nothing. */
+@media (prefers-reduced-motion: reduce) {
+  .figy-tool-spinner {
+    animation-duration: 2.4s;
+  }
+}
+
+/* A failure and a refusal keep their own colours, over the class's. */
+.figy-tool-row.failed .figy-tool-icon {
+  color: var(--figy-del);
+}
+
+.figy-tool-row.refused .figy-tool-icon {
+  color: var(--ft-text-muted);
+}
+
+/*
+  A call that found nothing is a third thing, and it used to look like
+  a row whose result had not arrived. Quieter than a row with
+  something in it, and not quiet enough to miss.
+*/
+.figy-tool-row.empty .figy-tool-icon,
+.figy-tool-row.empty .figy-tool-what {
+  opacity: 0.62;
+}
+
+/* Column two. */
+.figy-tool-name {
   color: var(--ft-text);
   font-weight: 650;
   letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+
+/* Column three: what it acted on, then why, sharing the room. */
+.figy-tool-what {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
 }
 
 .figy-tool-target {
   /* Gives way before the reason does, and never takes more than its
      share of a row it is sharing. */
   flex: 0 1 auto;
-  max-width: 45%;
+  max-width: 100%;
   min-width: 0;
   color: var(--ft-text-secondary);
   overflow: hidden;
@@ -13352,8 +13803,23 @@ body > .cm-api-completions .cm-completionDetail {
    the one that keeps its room: a path is recognisable from its tail
    and a sentence cut in half is one nobody can finish. */
 .figy-tool-why {
-  flex: 1 1 auto;
-  min-width: 3ch;
+  /*
+    Takes the leftover room, and gives it back twenty times faster
+    than anything else on the row. It is the only prose here and the
+    only thing that is an opinion rather than a fact, so it is what
+    a tight row should lose.
+  */
+  flex: 1 20 auto;
+  /*
+    Collapses to nothing rather than to `…`.
+
+    It was `3ch`, which in a narrow panel is three characters of a
+    sentence and an ellipsis — noise where the row needs the path.
+    At zero it simply stops being drawn when there is no room, which
+    is the right order of loss: the reason is the most expendable
+    thing on the row and the only prose on it.
+  */
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -13361,14 +13827,25 @@ body > .cm-api-completions .cm-completionDetail {
   font-style: italic;
 }
 
-/* How long and how far, while it is still going. It sits where the
-   result's summary will be, so a row does not jump when it lands. */
-.figy-tool-ticking {
-  display: flex;
+.figy-tool-why::before {
+  content: "· ";
+  font-style: normal;
+}
+
+/*
+  Column four: every number on the row, in one place.
+
+  Tabular figures and a fixed alignment, so the carets form a straight
+  edge down a run of calls and the counts beside them can be compared
+  without reading each one.
+*/
+.figy-tool-scale {
+  display: inline-flex;
   align-items: baseline;
-  gap: 8px;
-  margin-left: auto;
-  flex: none;
+  justify-content: flex-end;
+  gap: 7px;
+  min-width: 0;
+  overflow: hidden;
   color: var(--ft-text-muted);
   font-size: 10.5px;
   font-variant-numeric: tabular-nums;
@@ -13403,7 +13880,58 @@ body > .cm-api-completions .cm-completionDetail {
   mask-image: linear-gradient(to bottom, transparent, #000 18px);
 }
 
+/*
+  The error, where somebody can do something with it.
+
+  A failed row is the one anybody looks at longest and it used to be a
+  red line and nothing else. The text is selectable here rather than
+  clipped into a column, and the copy button is the thing people
+  actually want: the next stop for a build error is a search box.
+*/
+.figy-tool-failed {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 2px 0 6px 21px;
+  padding: 6px 9px;
+  border: 1px solid rgb(248 81 73 / 0.25);
+  border-left: 2px solid var(--figy-del);
+  border-radius: 7px;
+  background: var(--figy-del-bg);
+}
+
+.figy-tool-failed-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--figy-del);
+  font-family: var(--figy-mono);
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.figy-tool-failed .figy-copy {
+  position: static;
+  flex: none;
+  opacity: 0.7;
+}
+
+/*
+  The result's own summary, and the thing on the row least willing to
+  give up room.
+
+  It had no flex properties at all, so it shrank at the same rate as
+  the reason beside it — and the reason has `flex-grow: 1`, so in a
+  narrow panel the row came out as `docs/new-dummy.md — created, 7
+  li…` next to a comfortable `· Add dummy markdown …`. The model's
+  prose was holding width the result needed. The order is: the caret,
+  then the count, then the headline, then the reason.
+*/
 .figy-tool-meta {
+  flex: 0 1 auto;
+  min-width: 0;
   color: var(--ft-text-muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -13440,8 +13968,17 @@ body > .cm-api-completions .cm-completionDetail {
 }
 
 .figy-caret {
+  flex: none;
   color: var(--ft-text-muted);
   font-size: 9px;
+}
+
+/* The count gives way before the caret does. */
+.figy-tool-size {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* Capped and scrollable, with the lid taken off on request.
@@ -13480,6 +14017,439 @@ body > .cm-api-completions .cm-completionDetail {
 .figy-tool-more:hover {
   border-color: var(--ft-accent);
   color: var(--ft-text);
+}
+
+/*
+  A run, opened.
+
+  Deliberately not a row: it is a control that was a row a moment ago,
+  and drawing it like one would make a column of eight reads look like
+  nine. Small, quiet, and aligned with the rows under it so the
+  indent does not jump when it opens.
+*/
+.figy-run-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 2px 0 2px 2px;
+  padding: 2px 6px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ft-text-muted);
+  font-family: var(--figy-mono);
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+.figy-run-head:hover {
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--ft-text-secondary);
+}
+
+/* ─── The same transcript, in a sidebar ──────────────────────────────────────
+
+  The editor panel opens at 420px and drags narrower. Everything above
+  already shrinks rather than overflowing, so this is not about
+  preventing damage — it is about choosing what goes first, which is a
+  judgement a layout algorithm cannot make.
+
+  The order of loss, and the reason for each:
+
+    1. The reason (`why`). Prose, and the only thing on a row that is
+       the model's opinion rather than a fact.
+    2. The author on a commit. Most repositories an agent touches have
+       one or two, and the date answers "is this recent" on its own.
+    3. The scale's count. The caret stays: it is the affordance, and a
+       row you cannot tell is openable is a row nobody opens.
+
+  The path, the verb and the icon never go. They are what the row is.
+*/
+@container transcript (max-width: 520px) {
+  .figy-tool-why {
+    display: none;
+  }
+
+  /* Tighter columns: eight characters of verb is a quarter of this
+     width, and `Diagnostics` can have the gutter. */
+  .figy-tool-row {
+    grid-template-columns: 14px minmax(0, auto) minmax(0, 1fr) minmax(0, auto);
+    gap: 6px;
+  }
+
+  .figy-view-commit {
+    grid-template-columns: 7ch minmax(0, 1fr) auto;
+  }
+
+  .figy-view-who span:not(.figy-view-date) {
+    display: none;
+  }
+
+  /*
+    The severity word goes, and this one is a trade rather than a
+    saving.
+
+    The view draws the word as well as the colour precisely so the
+    only distinction that matters is not carried by colour alone.
+    What makes dropping it defensible here is that the *shape* still
+    carries it — a circle for an error, a triangle for a warning, an
+    `i` for the rest — so the signal survives in a channel that does
+    not depend on seeing red against amber. If those icons ever
+    converge, this rule has to go before they do.
+  */
+  .figy-view-severity {
+    display: none;
+  }
+
+  /* Indents sized for a 960px window are a twentieth of this column. */
+  .figy-tool-live,
+  .figy-tool-failed {
+    margin-left: 10px;
+  }
+
+  .figy-view {
+    padding: 7px 8px;
+  }
+}
+
+/*
+  Narrower still — somebody has dragged the panel to a strip.
+
+  At this width a path and a count is all that fits, and the honest
+  thing is to drop the result's own summary rather than show four
+  characters of it.
+*/
+@container transcript (max-width: 340px) {
+  .figy-tool-scale .figy-tool-size {
+    display: none;
+  }
+
+  .figy-view-result-url,
+  .figy-view-snippet {
+    display: none;
+  }
+}
+
+/* ─── A result drawn as the thing it is ─────────────────────────────────────
+
+  Seven views over what `detail` has always carried and the window
+  used to print as grey monospace. They share one shell — the same
+  well, border and radius `.figy-output` has — so a row that has a
+  view and a row that does not are plainly the same kind of object.
+*/
+.figy-view {
+  padding: 8px 10px;
+  border: 1px solid var(--ft-border-subtle);
+  border-radius: 8px;
+  background: var(--figy-well);
+  font-family: var(--figy-mono);
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+/* A count that did not fit, in every view that can be capped. */
+.figy-view-more {
+  margin-top: 6px;
+  padding-top: 5px;
+  border-top: 1px dashed var(--figy-line);
+  color: var(--ft-text-muted);
+  font-size: 10.5px;
+}
+
+/* The line-number column every view that has one shares, so a grep
+   and a diagnostic line up against each other down the transcript. */
+.figy-view-no {
+  flex: none;
+  width: 4ch;
+  color: var(--ft-text-muted);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Matches ── */
+
+.figy-view-group + .figy-view-group {
+  margin-top: 7px;
+}
+
+.figy-view-path {
+  margin-bottom: 1px;
+  color: var(--ft-accent-hover);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+  text-align: left;
+}
+
+.figy-view-hit {
+  display: flex;
+  gap: 9px;
+  min-width: 0;
+}
+
+.figy-view-code {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--ft-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+
+/* ── Problems ── */
+
+.figy-view-problem {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.figy-view-severity-icon {
+  flex: none;
+  width: 12px;
+  transform: translateY(2px);
+  color: var(--ft-text-muted);
+}
+
+.figy-view-problem.error .figy-view-severity-icon,
+.figy-view-problem.error .figy-view-severity {
+  color: var(--figy-del);
+}
+
+.figy-view-problem.warning .figy-view-severity-icon,
+.figy-view-problem.warning .figy-view-severity {
+  color: var(--figy-amber);
+}
+
+/* The word as well as the colour: the only distinction that matters
+   in this view must not live in a channel some readers cannot use. */
+.figy-view-severity {
+  flex: none;
+  width: 7ch;
+  color: var(--ft-text-muted);
+}
+
+.figy-view-message {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--ft-text-secondary);
+}
+
+/* ── Terminal ── */
+
+.figy-view-terminal {
+  padding: 0;
+  overflow: hidden;
+}
+
+.figy-view-prompt {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--figy-line);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.figy-view-cmd {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--ft-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Zero is quiet; anything else is not. A build that exited 1 should
+   not have to be read for. */
+.figy-view-exit {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.figy-view-exit.ok {
+  background: var(--figy-add-bg);
+  color: var(--figy-add);
+}
+
+.figy-view-exit.bad {
+  background: var(--figy-del-bg);
+  color: var(--figy-del);
+}
+
+.figy-view-output {
+  margin: 0;
+  padding: 7px 10px;
+  color: var(--ft-text-secondary);
+  font-family: var(--figy-mono);
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.figy-view-terminal .figy-view-more {
+  margin: 0;
+  padding: 5px 10px;
+  border-top: 1px dashed var(--figy-line);
+}
+
+/* ── Changed files ── */
+
+.figy-view-file {
+  display: grid;
+  grid-template-columns: 2ch minmax(0, 1fr) auto;
+  gap: 9px;
+  align-items: baseline;
+}
+
+/* `git status --short`'s own two letters: the notation anybody who
+   uses git already reads, and spelling it out would make a
+   twenty-file list three times as tall for no new fact. */
+.figy-view-status {
+  color: var(--figy-amber);
+  white-space: pre;
+}
+
+.figy-view-filepath {
+  min-width: 0;
+  color: var(--ft-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+  text-align: left;
+}
+
+.figy-view-weight {
+  display: inline-flex;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Commits ── */
+
+.figy-view-commit {
+  display: grid;
+  grid-template-columns: 8ch minmax(0, 1fr) auto;
+  gap: 9px;
+  align-items: baseline;
+}
+
+/* The one part of a commit line that gets copied. */
+.figy-view-sha {
+  color: var(--ft-accent-hover);
+}
+
+.figy-view-subject {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  min-width: 0;
+  color: var(--ft-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Work that exists for other people, and work that does not. */
+.figy-view-unpushed {
+  flex: none;
+  padding: 0 5px;
+  border: 1px solid var(--figy-amber);
+  border-radius: 999px;
+  color: var(--figy-amber);
+  font-size: 9.5px;
+}
+
+.figy-view-who {
+  display: inline-flex;
+  gap: 8px;
+  min-width: 0;
+  color: var(--ft-text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.figy-view-date {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── A folder ── */
+
+.figy-view-entry {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr) auto;
+  gap: 7px;
+  align-items: baseline;
+}
+
+.figy-view-entry-icon {
+  color: var(--ft-text-muted);
+  transform: translateY(2px);
+}
+
+.figy-view-entry-name {
+  min-width: 0;
+  color: var(--ft-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.figy-view-entry.dir .figy-view-entry-name {
+  color: var(--ft-text);
+}
+
+/* Right-aligned in a column, because sizes trailing each name at
+   whatever column it happened to end on cannot be compared. */
+.figy-view-entry-size {
+  color: var(--ft-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Web results ── */
+
+.figy-view-result + .figy-view-result {
+  margin-top: 9px;
+  padding-top: 9px;
+  border-top: 1px solid var(--figy-line);
+}
+
+.figy-view-result-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.figy-view-result-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--ft-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.figy-view-result-url {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--figy-violet);
+  font-size: 10.5px;
+}
+
+.figy-view-snippet {
+  margin-top: 3px;
+  color: var(--ft-text-muted);
+  font-family: var(--figy-ui);
+  font-size: 11.5px;
+  line-height: 1.5;
 }
 
 .figy-output {
@@ -13558,20 +14528,17 @@ body > .cm-api-completions .cm-completionDetail {
 }
 
 /* The scale of the change, before the change itself. */
+/* Thin, and only where the scale is not already on the row above —
+   which is the approval card. It was 24px of chrome on every diff in
+   the transcript, carrying two numbers the row had just said. */
 .figy-diff-head {
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 24px;
-  padding: 0 6px 0 10px;
-  border-bottom: 1px solid var(--ft-border-subtle);
-  background: rgba(255, 255, 255, 0.022);
+  padding: 5px 10px 4px;
+  border-bottom: 1px solid var(--figy-line);
   font-size: 10.5px;
   font-variant-numeric: tabular-nums;
-}
-
-.figy-diff-head-spacer {
-  flex: 1;
 }
 
 /* Inside the header rather than floating over the first line of code. */
@@ -13817,9 +14784,16 @@ body > .cm-api-completions .cm-completionDetail {
   margin-top: 2px;
 }
 
+/* An icon now, the same one the row will wear once this has run. It
+   holds a 13px box like the row's does, so the card's heading and the
+   transcript's rows share a left edge. */
 .figy-prompt-glyph {
+  display: flex;
+  align-items: center;
   flex: none;
-  font-size: 10px;
+  width: 16px;
+  height: 13px;
+  transform: translateY(2px);
   color: var(--figy-teal);
 }
 
@@ -13830,7 +14804,6 @@ body > .cm-api-completions .cm-completionDetail {
 .figy-prompt-glyph.question,
 .figy-prompt-glyph.plan {
   color: var(--ft-accent-hover);
-  font-size: 12px;
 }
 
 .figy-prompt-title {
@@ -16244,16 +17217,22 @@ body > .cm-api-completions .cm-completionDetail {
    invisible on paper — and the diff tones, which need ink rather than neon.
    ──────────────────────────────────────────────────────────────────────────── */
 
-.light .figy-modal {
+/* On `.light` rather than on `.light .figy-modal`, for the same reason
+   the dark ones moved to the root: the panel needs ink too, and a 7%
+   white wash is invisible on paper wherever it is drawn. */
+.light {
   --figy-add: #117a42;
   --figy-add-bg: rgba(5, 150, 105, 0.12);
   --figy-del: #c0362f;
   --figy-del-bg: rgba(220, 38, 38, 0.09);
   --figy-amber: #a9690a;
   --figy-teal: #0f8a74;
+  --figy-violet: #6f42c1;
   --figy-line: rgba(15, 17, 23, 0.08);
   --figy-well: rgba(15, 17, 23, 0.04);
+}
 
+.light .figy-modal {
   box-shadow: 0 24px 64px -16px rgba(15, 23, 42, 0.28);
 }
 
@@ -16402,21 +17381,129 @@ body > .cm-api-completions .cm-completionDetail {
   font-size: 10px;
 }
 
+/*
+  The first thing anybody sees of this column.
+
+  It was an icon over three grey paragraphs, which is the wrong shape
+  for what it has to do: somebody opening the panel is checking
+  whether it is ready, and that is four facts rather than an essay.
+  It wears the window's welcome in a column now — the same
+  label-and-detail rows in the same order — because the two screens
+  are the same product answering the same questions.
+*/
 .figy-panel-welcome {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 22px 6px;
+  gap: 10px;
+  padding: 18px 4px;
   color: var(--ft-text-muted);
   font-size: 11.5px;
   line-height: 1.55;
 }
 
+.figy-panel-welcome-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--ft-accent-hover);
+}
+
+.figy-panel-welcome-name {
+  color: var(--ft-text);
+  font-weight: 650;
+  font-size: 13px;
+  letter-spacing: -0.01em;
+}
+
+.figy-panel-welcome-where {
+  color: var(--ft-text-muted);
+  font-size: 11px;
+}
+
+.figy-panel-welcome-copy {
+  color: var(--ft-text-secondary);
+}
+
+/*
+  The facts, as a table rather than as sentences.
+
+  A label column wide enough for the longest of the three and no
+  wider, so the details line up and the eye goes down them — which is
+  the whole difference between reading a screen and scanning one.
+*/
+.figy-panel-facts {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 9px;
+  border: 1px solid var(--ft-border-subtle);
+  border-radius: 8px;
+  background: var(--figy-well);
+}
+
+.figy-panel-fact {
+  display: grid;
+  grid-template-columns: 6ch minmax(0, 1fr);
+  gap: 9px;
+  align-items: baseline;
+  font-family: var(--figy-mono);
+  font-size: 11px;
+}
+
+.figy-panel-fact-label {
+  color: var(--ft-text-muted);
+}
+
+.figy-panel-fact-detail {
+  min-width: 0;
+  color: var(--ft-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Why this is not the window in a narrower box. */
 .figy-panel-welcome-note {
-  padding-top: 2px;
+  padding-top: 8px;
   border-top: 1px solid var(--ft-border-subtle);
   font-size: 11px;
-  opacity: 0.8;
+  opacity: 0.85;
+}
+
+/* An offer rather than the name of a command to go and type. */
+.figy-panel-welcome-resume {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 9px;
+  border: 1px solid var(--ft-border-subtle);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ft-text-secondary);
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.12s ease, color 0.12s ease;
+}
+
+.figy-panel-welcome-resume:hover {
+  border-color: var(--ft-accent);
+  color: var(--ft-text);
+}
+
+.figy-panel-welcome-go {
+  margin-left: auto;
+  color: var(--ft-text-muted);
+  white-space: nowrap;
+}
+
+/* The same keyboard line the window ends its welcome with. */
+.figy-panel-welcome-keys {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  font-size: 10.5px;
 }
 
 /* ─── /tools ──────────────────────────────────────────────────────────────── *
@@ -17111,13 +18198,24 @@ body > .cm-api-completions .cm-completionDetail {
 }
 
 /* Which model is answering, under the box. */
+/* A button now, because what it says leads somewhere. */
 .figy-panel-foot {
   display: flex;
   align-items: baseline;
   gap: 5px;
   flex-shrink: 0;
+  width: 100%;
   padding: 0 10px 7px;
+  border: none;
+  background: transparent;
   overflow: hidden;
+  text-align: left;
+  cursor: pointer;
+}
+
+.figy-panel-foot:hover .figy-panel-model,
+.figy-panel-foot:hover .figy-panel-foot-dim {
+  color: var(--ft-text);
 }
 
 .figy-panel-foot-dim {

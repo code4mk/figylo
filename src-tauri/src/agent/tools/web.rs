@@ -12,7 +12,7 @@
 
 use serde_json::{json, Value};
 
-use super::output::{cap_lines, truncation_note};
+use super::output::{cap_lines, clip_part, headline, truncation_note};
 use super::{arg_str, arg_usize, Class, Tool, ToolContext, ToolError, ToolOutput, ToolSpec};
 
 const DEFAULT_RESULTS: usize = 5;
@@ -64,29 +64,53 @@ impl Tool for SearchWeb {
         let limit = arg_usize(args, "limit", DEFAULT_RESULTS, MAX_RESULTS);
 
         let (found, cost) = ctx
-            .web()?
+            .web("search_web")?
             .search(&query, limit)
             .map_err(|e| format!("search_web: {e}"))?;
 
+        let asked = format!("“{}”", clip_part(&query, 48));
+
         if found.is_empty() {
-            return Ok(ToolOutput::text(format!("No results for “{query}”.")));
+            return Ok(ToolOutput::line(headline(&asked, "no results")));
         }
 
-        let mut text = format!("{} results for “{query}”\n", found.len());
+        let head = headline(
+            &asked,
+            &format!(
+                "{} result{}",
+                found.len(),
+                if found.len() == 1 { "" } else { "s" }
+            ),
+        );
+        let mut body = String::new();
         for result in &found {
-            text.push_str(&format!("\n{}\n{}\n", result.title, result.url));
+            body.push_str(&format!("\n{}\n{}\n", result.title, result.url));
             if let Some(published) = &result.published {
                 // The date, trimmed to the day: an agent asking about a
                 // library wants to know whether it is reading last year.
-                text.push_str(&format!("{}  ", published.split('T').next().unwrap_or(published)));
+                body.push_str(&format!("{}  ", published.split('T').next().unwrap_or(published)));
             }
             if !result.snippet.is_empty() {
-                text.push_str(&result.snippet);
-                text.push('\n');
+                body.push_str(&result.snippet);
+                body.push('\n');
             }
         }
 
-        Ok(ToolOutput::text(text).with_detail(json!({
+        Ok(ToolOutput::new(head, body).with_detail(json!({
+            "view": "results",
+            "items": found
+                .iter()
+                .map(|result| json!({
+                    "title": result.title,
+                    "url": result.url,
+                    "snippet": result.snippet,
+                    "published": result
+                        .published
+                        .as_deref()
+                        .and_then(|p| p.split('T').next())
+                        .unwrap_or_default(),
+                }))
+                .collect::<Vec<_>>(),
             "query": query,
             "results": found.len(),
             "costUsd": cost,
@@ -126,7 +150,7 @@ impl Tool for FetchUrl {
         }
 
         let (page, cost) = ctx
-            .web()?
+            .web("fetch_url")?
             .fetch(&url, PAGE_CHARS)
             .map_err(|e| format!("fetch_url: {e}"))?;
 
@@ -139,15 +163,27 @@ impl Tool for FetchUrl {
         let total = lines.len();
         let (kept, note) = cap_lines(lines, PAGE_LINES, "search for the part you need instead");
 
-        let mut text = format!("{}\n{}\n\n{}\n", page.title, page.url, kept.join("\n"));
+        /*
+          A headline of its own, where the page's title used to be it.
+
+          The title is content — it is the first thing the model should
+          read of the page — and the transcript was taking it for the
+          row and starting the body at the URL below it. What the row
+          wants is which page, and how much of it came back.
+        */
+        let head = headline(
+            &clip_part(&page.url, 56),
+            &format!("{total} line{} of text", if total == 1 { "" } else { "s" }),
+        );
+        let mut body = format!("{}\n{}\n\n{}\n", page.title, page.url, kept.join("\n"));
         if let Some(note) = note {
-            text.push_str(&note);
-            text.push('\n');
+            body.push_str(&note);
+            body.push('\n');
         } else if total == 0 {
-            text.push_str(&truncation_note(0, "line", "the page was empty"));
+            body.push_str(&truncation_note(0, "line", "the page was empty"));
         }
 
-        Ok(ToolOutput::text(text).with_detail(json!({
+        Ok(ToolOutput::new(head, body).with_detail(json!({
             "url": page.url,
             "title": page.title,
             "lines": total,
@@ -159,6 +195,7 @@ impl Tool for FetchUrl {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::super::assert_headline;
     use crate::agent::web::{Found, Page, Web};
     use std::path::PathBuf;
     use std::sync::{Arc, Mutex};
@@ -214,12 +251,13 @@ mod tests {
             .call(&ctx(Arc::clone(&web)), &json!({ "query": "rust async runtime" }))
             .unwrap();
 
-        assert!(out.text.contains("1 results"));
-        assert!(out.text.contains("https://docs.rs/tokio"));
-        assert!(out.text.contains("What the page says"));
+        assert_headline(&out);
+        assert!(out.headline.contains("1 result"), "{}", out.headline);
+        assert!(out.text().contains("https://docs.rs/tokio"));
+        assert!(out.text().contains("What the page says"));
         // Trimmed to the day: the year is the part that matters.
-        assert!(out.text.contains("2026-02-03"));
-        assert!(!out.text.contains("10:00:00"));
+        assert!(out.text().contains("2026-02-03"));
+        assert!(!out.text().contains("10:00:00"));
     }
 
     #[test]
@@ -236,7 +274,8 @@ mod tests {
     fn nothing_found_is_an_answer() {
         let web = Arc::new(FakeWeb::default());
         let out = SearchWeb.call(&ctx(web), &json!({ "query": "zzzz" })).unwrap();
-        assert!(out.text.contains("No results"));
+        assert_headline(&out);
+        assert!(out.headline.ends_with(" — no results"), "{}", out.headline);
     }
 
     #[test]
@@ -252,8 +291,13 @@ mod tests {
         let out = FetchUrl
             .call(&ctx(web), &json!({ "url": "https://x/docs" }))
             .unwrap();
-        assert!(out.text.starts_with("Docs\nhttps://x/docs"));
-        assert!(out.text.contains("Second line."));
+        // The title and the URL open the page, which is the body. The
+        // row gets the address and the size — the title was being
+        // taken for the summary and skipped on the way in.
+        assert_headline(&out);
+        assert_eq!(out.headline, "https://x/docs — 2 lines of text");
+        assert!(out.body.starts_with("Docs\nhttps://x/docs"));
+        assert!(out.text().contains("Second line."));
     }
 
     #[test]
@@ -269,8 +313,8 @@ mod tests {
             ..FakeWeb::default()
         });
         let out = FetchUrl.call(&ctx(web), &json!({ "url": "https://x" })).unwrap();
-        assert!(out.text.contains("800 more lines"));
-        assert!(!out.text.contains("line 999"));
+        assert!(out.text().contains("800 more lines"));
+        assert!(!out.text().contains("line 999"));
     }
 
     #[test]

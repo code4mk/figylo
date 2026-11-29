@@ -665,17 +665,39 @@ export function useAgentSurface(options: AgentSurfaceOptions) {
               id: state.nextId,
               kind: "tool",
               callId,
-              tool: { kind: "bash", name: "Bash", target: value, running: true },
+              tool: {
+                tool: "bash",
+                cls: "exec",
+                name: "Bash",
+                target: value,
+                running: true,
+              },
             },
           ],
           nextId: state.nextId + 1,
         }));
         void agentCallTool(surface, "bash", { cmd: value })
           .then((result) =>
-            setSession((state) => patchLocal(state, callId, result.text.split("\n").slice(1), false))
+            setSession((state) =>
+              patchLocal(
+                state,
+                callId,
+                result.headline,
+                // The body, which the tool marked off for us. This
+                // used to be `text.split("\n").slice(1)` and then the
+                // row took line 1 of *that* for its summary — so the
+                // outcome went on the row, the command went nowhere,
+                // and the two were one line apart in the result.
+                result.text
+                  .slice(result.headline.length)
+                  .split("\n")
+                  .filter((line) => line.trim().length > 0),
+                false
+              )
+            )
           )
           .catch((error: unknown) =>
-            setSession((state) => patchLocal(state, callId, [String(error)], true))
+            setSession((state) => patchLocal(state, callId, String(error), [], true))
           );
         return;
       }
@@ -1195,6 +1217,8 @@ export function useAgentSurface(options: AgentSurfaceOptions) {
 function patchLocal(
   state: SessionState,
   callId: string,
+  /** The row's summary: the tool's own headline, or the error. */
+  headline: string,
   output: string[],
   failed: boolean
 ): SessionState {
@@ -1210,8 +1234,8 @@ function patchLocal(
       ...block.tool,
       running: false,
       failed,
-      meta: output[0] ?? "",
-      output: output.length > 1 ? output : undefined,
+      meta: headline,
+      output: output.length > 0 ? output : undefined,
     },
   };
   return { ...state, blocks };

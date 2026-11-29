@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 
 use serde_json::json;
 
-use super::output::{clip_line, truncation_note};
+use super::output::{clip_line, headline, truncation_note};
 use super::{arg_str, arg_usize, Class, Tool, ToolContext, ToolError, ToolOutput, ToolSpec};
 use crate::filesystem::operations::{self, SearchOptions};
 
@@ -116,10 +116,13 @@ impl Tool for Grep {
         .map_err(|e| format!("grep: {e}"))?;
 
         if seen == 0 {
-            return Ok(ToolOutput::text(match &glob {
-                Some(g) => format!("No matches for `{pattern}` in {g}."),
-                None => format!("No matches for `{pattern}`."),
-            }));
+            return Ok(ToolOutput::line(headline(
+                &format!("`{pattern}`"),
+                &match &glob {
+                    Some(g) => format!("no matches in {g}"),
+                    None => "no matches".to_string(),
+                },
+            )));
         }
 
         /*
@@ -137,13 +140,17 @@ impl Tool for Grep {
                 .push((*line, text.clone()));
         }
 
-        let mut out = format!(
-            "{} {} for `{pattern}` in {} {}\n",
-            seen,
-            if seen == 1 { "match" } else { "matches" },
-            by_file.len(),
-            if by_file.len() == 1 { "file" } else { "files" }
+        let head = headline(
+            &format!("`{pattern}`"),
+            &format!(
+                "{seen} {} in {} {}",
+                if seen == 1 { "match" } else { "matches" },
+                by_file.len(),
+                if by_file.len() == 1 { "file" } else { "files" }
+            ),
         );
+
+        let mut out = String::new();
         for (path, lines) in &by_file {
             out.push_str(&format!("{path}\n"));
             for (line, text) in lines {
@@ -160,11 +167,28 @@ impl Tool for Grep {
             out.push('\n');
         }
 
-        Ok(ToolOutput::text(out).with_detail(json!({
+        /*
+          The hits, structured, for the window.
+
+          `detail` never enters the conversation — the model is reading
+          the text above — so this costs no tokens and lets the row
+          draw matches as matches rather than as a wall of monospace.
+        */
+        Ok(ToolOutput::new(head, out).with_detail(json!({
+            "view": "matches",
             "pattern": pattern,
             "matches": seen,
             "shown": hits.len(),
             "files": by_file.len(),
+            "more": seen.saturating_sub(hits.len()),
+            "hits": hits
+                .iter()
+                .map(|(path, line, text)| json!({
+                    "path": path,
+                    "line": line,
+                    "text": clip_line(text, MAX_LINE),
+                }))
+                .collect::<Vec<_>>(),
         })))
     }
 }

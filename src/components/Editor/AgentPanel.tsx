@@ -30,12 +30,13 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Bot, Eraser, X } from "lucide-react";
+import { Bot, Eraser, MessageSquare, X } from "lucide-react";
 
 import {
   agentTestRouter,
   settingsFrom,
   type AgentSettings,
+  type ProjectRules,
 } from "../../services/figycode-agent";
 import {
   MODE_LABEL,
@@ -51,7 +52,8 @@ import {
   type EditorContext,
 } from "../../services/figycode-panel";
 import { screenFor, type Screen } from "../../services/figycode-views";
-import { BlockView } from "../FigyCode/FigyBlocks";
+import { projectLabel } from "../../services/figycode-projects";
+import { Transcript } from "../FigyCode/FigyBlocks";
 import { PromptCard } from "../FigyCode/FigyPrompt";
 import {
   BackgroundBar,
@@ -77,10 +79,25 @@ export interface AgentPanelProps {
    * time. What matters is what was on screen when enter was pressed.
    */
   look: () => EditorContext;
+  /**
+   * A reference to code, to put in the composer and leave there.
+   *
+   * From the editor's context menu: right-click a selection, ask the
+   * agent about it, and `@path:12-30` is waiting in the box with the
+   * caret after it. The `id` changes per click so asking about the
+   * same lines twice does something the second time.
+   *
+   * Written rather than sent, because the question is still theirs.
+   * The panel already seeds every message with whatever is selected,
+   * so the agent would have seen these lines either way — what this
+   * adds is that the *person* meant them, which is what makes "and
+   * the one above it" answerable two messages later.
+   */
+  mention?: { text: string; id: number } | null;
   onClose: () => void;
 }
 
-export function AgentPanel({ root, look, onClose }: AgentPanelProps) {
+export function AgentPanel({ root, look, mention, onClose }: AgentPanelProps) {
   const scroll = useRef<HTMLDivElement>(null);
   /** Which compact screen is over the transcript, if any. */
   const [sheet, setSheet] = useState<Sheet>(null);
@@ -414,9 +431,30 @@ export function AgentPanel({ root, look, onClose }: AgentPanelProps) {
     setAtBottom(true);
   }, []);
 
+  /*
+    A reference from the editor's context menu, landing in the box.
+
+    Appended rather than replacing: somebody who has half a question
+    typed and then goes to point at the code should come back to
+    their half-question with the reference on the end of it.
+
+    Keyed on the mention's id rather than its text, so asking about
+    the same lines twice works — and `told` keeps the last one, which
+    is what stops a re-render from pasting it again.
+  */
+  const toldMention = useRef<number | null>(null);
+  useEffect(() => {
+    if (!mention || toldMention.current === mention.id) return;
+    toldMention.current = mention.id;
+    setText((was) => {
+      const before = was.trimEnd();
+      return before ? `${before} ${mention.text}` : mention.text;
+    });
+    inputRef.current?.focus();
+  }, [mention, setText, inputRef]);
+
   /* ─── Render ───────────────────────────────────────────────────────────── */
 
-  const model = status.models.find((m) => m.id === status.active);
   /* The same ladder the window uses, in fewer words — the box is a
      third of the width and a sentence would not fit in it. */
   const placeholder = shell
@@ -493,18 +531,20 @@ export function AgentPanel({ root, look, onClose }: AgentPanelProps) {
         }}
       >
         {session.blocks.length === 0 ? (
-          <PanelWelcome root={root} configured={configured} earlier={past.length} />
+          <PanelWelcome
+            root={root}
+            model={status.model}
+            configured={configured}
+            rules={rules}
+            earlier={past.length}
+            onConfigure={() => show("settings")}
+            onResume={() => show("resume")}
+          />
         ) : (
           <div className="figy-transcript figy-panel-transcript">
-            {session.blocks.map((block) => (
-              <BlockView
-                key={block.id}
-                block={block}
-                /* A notice's chip is a sentence the user is sending, so
-                   it goes through `ask` like any other. */
-                onAction={ask}
-              />
-            ))}
+            {/* A notice's chip is a sentence the user is sending, so
+                it goes through `ask` like any other. */}
+            <Transcript blocks={session.blocks} onAction={ask} />
           </div>
         )}
       </div>
@@ -669,57 +709,171 @@ export function AgentPanel({ root, look, onClose }: AgentPanelProps) {
         />
       </div>
 
-      {/* The model, under the box rather than in a bar there is no room
-          for. Mono, because it is a name to check and not prose. */}
-      <div className="figy-panel-foot">
-        <span className="figy-panel-model">{model?.label ?? "No model"}</span>
-        {model && <span className="figy-panel-foot-dim">{model.model}</span>}
-      </div>
+      {/*
+        How full the window is — the one thing the window's status bar
+        shows that this column had no room for.
+
+        It used to be the model's name, directly under a composer with
+        a model picker in it showing the same name. Two rows apart,
+        the same string twice, and the one below was the one you could
+        not click. The picker is the place that both names it and
+        changes it, so this says the thing nothing else here says.
+
+        Absent until a turn has been costed: a context meter reading
+        nothing is worse than no meter.
+      */}
+      {session.usage?.contextPercent != null && (
+        <button
+          type="button"
+          className="figy-panel-foot"
+          onClick={() => show("context")}
+          title="What is filling the context window"
+        >
+          <span className="figy-panel-model">
+            ctx {Math.round(session.usage.contextPercent)}%
+          </span>
+          <span className="figy-panel-foot-dim">what is in it…</span>
+        </button>
+      )}
     </div>
   );
 }
 
 /**
- * The empty state.
+ * The empty state, which is the first thing anybody sees of this panel.
  *
- * Three lines, because the column is 320px wide and the window's
- * welcome screen — projects, rules, recent conversations — is a page.
- * What somebody needs to know here is that this one is about the file
- * they are looking at, and that it cannot run anything.
+ * It was an icon and three grey paragraphs. Prose is the wrong shape
+ * for the job: somebody opening this column is checking whether it is
+ * ready — which folder, which model, what it will carry — and those
+ * are four facts, not an essay. They read as an essay because they
+ * were written as one.
+ *
+ * So it says the same things the window's welcome says, in the same
+ * order and the same label-and-detail shape, narrowed to a column.
+ * The two screens are the same product and should answer the same
+ * questions the same way; the window has the room for projects and a
+ * conversation list, and this has the room for the four lines that
+ * decide whether you can start.
+ *
+ * **Two of those lines were dead ends.** "Open the FigyCode window and
+ * add one in Settings" sent somebody to another window for a sheet
+ * this panel has, and `{n} earlier here, under /resume` named a
+ * command rather than offering the thing. Both are buttons now, which
+ * is the same bug `ls` had when it recommended a tool that did not
+ * exist: advice is cheap to write and expensive to follow.
  */
 function PanelWelcome({
   root,
+  model,
   configured,
+  rules,
   earlier,
+  onConfigure,
+  onResume,
 }: {
   root: string | null;
+  model: string;
   configured: boolean;
+  rules: ProjectRules | null;
   earlier: number;
+  onConfigure: () => void;
+  onResume: () => void;
 }) {
+  if (!root) {
+    return (
+      <div className="figy-panel-welcome">
+        <Bot size={18} className="opacity-40" />
+        <p>Open a folder and this will answer questions about the files in it.</p>
+      </div>
+    );
+  }
+
   return (
     <div className="figy-panel-welcome">
-      <Bot size={18} className="opacity-40" />
-      {!root ? (
-        <p>Open a folder and this will answer questions about the files in it.</p>
-      ) : !configured ? (
-        <p>
-          No model is set up yet. Open the FigyCode window and add one in Settings — the panel
-          uses the same one.
-        </p>
-      ) : (
-        <>
-          <p>Ask about the file you have open. What is selected comes with the question.</p>
-          <p className="figy-panel-welcome-note">
-            The same tools as the FigyCode window — the shell, git and the rest. The open
-            file and your selection come with the question, which the window has to go
-            looking for.
-          </p>
-          <p className="figy-panel-welcome-note">
-            <code>@</code> names a file · <code>/</code> a command
-            {earlier > 0 && <> · {earlier} earlier here, under /resume</>}
-          </p>
-        </>
+      <div className="figy-panel-welcome-head">
+        <Bot size={15} />
+        <span className="figy-panel-welcome-name">Figy</span>
+        <span className="figy-panel-welcome-where">in the editor</span>
+      </div>
+
+      <p className="figy-panel-welcome-copy">
+        Ask about the code in front of you — a change, a fix, or an explanation.
+      </p>
+
+      <div className="figy-panel-facts">
+        <div className="figy-panel-fact">
+          <span className="figy-panel-fact-label">folder</span>
+          <span className="figy-panel-fact-detail truncate" title={root}>
+            {projectLabel(root)}
+          </span>
+        </div>
+
+        {/*
+          The one thing that stops the column working, said where it
+          will be read rather than discovered on the first message —
+          and with the way to fix it attached, because this panel has
+          the sheet that fixes it.
+        */}
+        <div className="figy-panel-fact">
+          <span className="figy-panel-fact-label">model</span>
+          <span className="figy-panel-fact-detail">
+            {configured ? (
+              model
+            ) : (
+              <button type="button" className="figy-link" onClick={onConfigure}>
+                not set up yet — add one…
+              </button>
+            )}
+          </span>
+        </div>
+
+        <div className="figy-panel-fact">
+          <span className="figy-panel-fact-label">rules</span>
+          <span className="figy-panel-fact-detail">
+            {rules ? (
+              <>
+                {rules.name}
+                <span className="figy-sub"> · ~{formatTokens(rules.tokens)} a turn</span>
+              </>
+            ) : (
+              <span className="dim">none</span>
+            )}
+          </span>
+        </div>
+      </div>
+
+      {/*
+        Why this is not just the window in a narrower box.
+
+        It is the panel's whole reason to exist and it was the third
+        paragraph of three. The open file is deliberately *not* named:
+        `look()` is a function rather than a prop precisely so the
+        selection does not re-render this column, so a filename here
+        would be a fact the screen does not subscribe to and would
+        eventually be wrong about.
+      */}
+      <p className="figy-panel-welcome-note">
+        The file you have open and whatever is selected go with every question. The
+        FigyCode window has to go looking for them.
+      </p>
+
+      {earlier > 0 && (
+        <button type="button" className="figy-panel-welcome-resume" onClick={onResume}>
+          <MessageSquare size={11} />
+          <span>
+            {earlier} earlier {earlier === 1 ? "conversation" : "conversations"} here
+          </span>
+          <span className="figy-panel-welcome-go">carry one on…</span>
+        </button>
       )}
+
+      <div className="figy-panel-welcome-keys">
+        <span className="figy-key">@</span> a file
+        <span className="figy-sub">·</span>
+        <span className="figy-key accent">/</span> a command
+        <span className="figy-sub">·</span>
+        <span className="figy-key accent">shift+tab</span> plan
+      </div>
     </div>
   );
 }

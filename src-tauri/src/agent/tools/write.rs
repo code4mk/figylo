@@ -14,7 +14,7 @@
 
 use serde_json::json;
 
-use super::output::approx_tokens;
+use super::output::{approx_tokens, headline_with};
 use super::{arg_bool, arg_str, Class, Tool, ToolContext, ToolError, ToolOutput, ToolSpec};
 use crate::filesystem::operations::{self, Encoding, FileKind, LineEnding};
 
@@ -110,7 +110,7 @@ impl Tool for Write {
 
         let lines = content.lines().count();
         let created = matches!(existing.kind, FileKind::Missing);
-        let verb = if created { "Created" } else { "Replaced" };
+        let verb = if created { "created" } else { "replaced" };
         /*
           The content goes in `detail`, not in the text.
 
@@ -131,7 +131,8 @@ impl Tool for Write {
             .join("\n");
 
         Ok(
-            ToolOutput::text(format!("{verb} {shown}, {lines} lines")).with_detail(json!({
+            ToolOutput::line(headline_with(&shown, verb, &format!("{lines} lines")))
+                .with_detail(json!({
                 "path": shown,
                 "lines": lines,
                 "bytes": content.len(),
@@ -147,6 +148,7 @@ impl Tool for Write {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::super::assert_headline;
     use std::fs;
 
     fn scratch(name: &str) -> ToolContext {
@@ -169,7 +171,8 @@ mod tests {
             fs::read_to_string(ctx.root().join("src/deep/new.rs")).unwrap(),
             "fn main() {}\n"
         );
-        assert!(out.text.contains("Created src/deep/new.rs"));
+        assert_headline(&out);
+        assert!(out.headline.starts_with("src/deep/new.rs — created"), "{}", out.headline);
     }
 
     #[test]
@@ -201,7 +204,8 @@ mod tests {
             )
             .unwrap();
         assert_eq!(fs::read_to_string(ctx.root().join("gen.ts")).unwrap(), "new\n");
-        assert!(out.text.contains("Replaced"));
+        assert_headline(&out);
+        assert!(out.headline.contains("replaced"), "{}", out.headline);
     }
 
     #[test]

@@ -1433,6 +1433,95 @@ pub struct GitBranch {
     pub date: String,
     /// The tip's subject line, so a branch name means something in the list.
     pub subject: String,
+    /// The repository's default branch — `main`, usually.
+    ///
+    /// Taken from what `origin/HEAD` points at, which is what the forge
+    /// says rather than what this clone guesses. Falls back to a local
+    /// `main` or `master` for a repository with no remote, and to
+    /// nothing at all rather than picking one when neither is there:
+    /// a list that labels an arbitrary branch "default" is worse than
+    /// one with no default section.
+    pub is_default: bool,
+    /// Where this branch sits in the checkout history, 0 being the
+    /// most recent. `None` for one that has never been checked out
+    /// here.
+    ///
+    /// From the reflog, which is the difference between "recent" and
+    /// "recently committed to". A branch somebody else pushed an hour
+    /// ago has a newer tip than the one you were on this morning and
+    /// is not, in any sense that matters to the person switching,
+    /// recent.
+    pub recent: Option<u32>,
+}
+
+/// The branches HEAD has moved to, most recent first, deduplicated.
+///
+/// The reflog is already in reverse-chronological order, so the
+/// position in this list *is* the recency and no dates are needed.
+///
+/// A repository with no reflog — a fresh clone that has never
+/// switched — answers with nothing, and the picker simply has no
+/// recent section. That is the honest answer rather than falling back
+/// to tip dates, which would put a section called "recent" in front
+/// of branches the person has never seen.
+fn checkout_history(root: &Path) -> Vec<String> {
+    match git(root, &["reflog", "show", "--format=%gs", "HEAD"]) {
+        Ok(raw) => parse_checkouts(&raw),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// The branch names out of `git reflog`'s subject lines.
+///
+/// Split from the command so the parsing can be tested without a
+/// repository, which matters because the shape it is reading is
+/// git's and not ours: `checkout: moving from <a> to <b>`, where
+/// either side may be a sha rather than a name.
+///
+/// `rsplit_once` rather than `split_once` because the *from* side can
+/// be a detached sha and the separator is a plain " to " — a branch
+/// name cannot contain a space, so the last one is always the right
+/// one.
+fn parse_checkouts(raw: &str) -> Vec<String> {
+    let mut seen: Vec<String> = Vec::new();
+    for line in raw.lines() {
+        let Some(rest) = line.strip_prefix("checkout: moving from ") else {
+            continue;
+        };
+        let Some((_, to)) = rest.rsplit_once(" to ") else {
+            continue;
+        };
+        let to = to.trim();
+        if to.is_empty() || seen.iter().any(|one| one == to) {
+            continue;
+        }
+        seen.push(to.to_string());
+    }
+    seen
+}
+
+/// The default branch's short name, if the repository names one.
+fn default_branch(root: &Path, locals: &[String]) -> Option<String> {
+    // What the forge says, through `origin/HEAD`.
+    if let Ok(raw) = git(root, &["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"])
+    {
+        let full = raw.trim();
+        if let Some((_, name)) = full.rsplit_once('/') {
+            if !name.is_empty() {
+                return Some(name.to_string());
+            }
+        }
+    }
+
+    // No remote, or no `origin/HEAD` — which is common in a clone made
+    // before git started writing it. The two conventional names, in
+    // the order the world moved through them.
+    for name in ["main", "master"] {
+        if locals.iter().any(|one| one == name) {
+            return Some(name.to_string());
+        }
+    }
+    None
 }
 
 /// Whether a name is safe to hand git as a ref argument.
@@ -1515,7 +1604,37 @@ pub fn branches(root: &Path) -> Result<Vec<GitBranch>, String> {
             upstream,
             date,
             subject,
+            // Filled below: both answers are one lookup for the whole
+            // list rather than one per branch.
+            is_default: false,
+            recent: None,
         });
+    }
+
+    /*
+      The two facts that let a picker group rather than just sort.
+
+      Both are about the *list*, so they are read once here — a
+      `symbolic-ref` and a `reflog` per branch would be two processes
+      per row on a repository that already pays for one.
+    */
+    let locals: Vec<String> = out
+        .iter()
+        .filter(|branch| !branch.remote)
+        .map(|branch| branch.name.clone())
+        .collect();
+    let default = default_branch(root, &locals);
+    let history = checkout_history(root);
+
+    for branch in &mut out {
+        // A remote-tracking ref is never the default row: `origin/main`
+        // and `main` would both claim it, and the one you switch to is
+        // the local one.
+        branch.is_default = !branch.remote && Some(&branch.name) == default.as_ref();
+        branch.recent = history
+            .iter()
+            .position(|one| one == &branch.name)
+            .map(|at| at as u32);
     }
 
     // The branch you are on goes first however old its tip is: it is the one
@@ -1810,6 +1929,65 @@ fn parse_blame(raw: &str) -> GitBlame {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /* ─── The branch list's two groupings ──────────────────────────────── */
+
+    #[test]
+    fn the_checkout_history_is_branch_names_most_recent_first() {
+        // git's own wording, newest line first.
+        let raw = "\
+checkout: moving from main to feature/x
+commit: something
+checkout: moving from feature/y to main
+checkout: moving from main to feature/y
+";
+        assert_eq!(
+            parse_checkouts(raw),
+            vec!["feature/x".to_string(), "main".to_string(), "feature/y".to_string()]
+        );
+    }
+
+    #[test]
+    fn a_branch_switched_to_twice_appears_once() {
+        // The reflog is a log, not a set: a branch you keep coming back
+        // to is most of it, and five rows of the same name is not a
+        // recent list.
+        let raw = "\
+checkout: moving from main to work
+checkout: moving from work to main
+checkout: moving from main to work
+";
+        assert_eq!(parse_checkouts(raw), vec!["work".to_string(), "main".to_string()]);
+    }
+
+    #[test]
+    fn a_detached_checkout_does_not_become_a_branch_called_nothing() {
+        /*
+          `rsplit_once(" to ")`, so the *from* side being a sha is
+          fine. What this is really guarding is the empty name: an
+          earlier version pushed `to` whenever it was empty *or*
+          unseen, so a malformed line added a branch whose name was
+          the empty string — a row in the picker with nothing in it
+          that checks out nothing.
+        */
+        let raw = "\
+checkout: moving from 9fceb02 to main
+checkout: moving from main to 
+checkout: moving from main to 9fceb02
+";
+        assert_eq!(parse_checkouts(raw), vec!["main".to_string(), "9fceb02".to_string()]);
+    }
+
+    #[test]
+    fn anything_that_is_not_a_checkout_is_not_a_branch() {
+        let raw = "\
+commit: add a thing
+pull: Fast-forward
+reset: moving to HEAD~1
+rebase (finish): returning to refs/heads/main
+";
+        assert!(parse_checkouts(raw).is_empty());
+    }
 
     /// Real `blame --porcelain` output: two commits, the second stating its
     /// metadata once and then owning two consecutive lines by header alone.

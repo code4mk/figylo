@@ -141,6 +141,50 @@ fn subject_of(arguments: &Value) -> String {
     String::new()
 }
 
+/// What a named tool does to the world, if the registry has it.
+///
+/// A lookup rather than a table kept beside this one: `ToolSpec` is
+/// where a tool's class is declared, and a second copy of that
+/// mapping is a second thing to forget.
+fn class_of(name: &str) -> Option<tools::Class> {
+    tools::specs()
+        .into_iter()
+        .find(|spec| spec.name == name)
+        .map(|spec| spec.class)
+}
+
+/// What one tool call left behind.
+///
+/// Three things rather than two, because the headline has to reach the
+/// history as well as the window: a resumed conversation is rebuilt
+/// from stored messages, and without it the transcript falls back to
+/// guessing that line 1 is the summary — the guess that opened a
+/// ten-commit `git_log` to nine.
+///
+/// `headline` is `None` for everything that is not a tool's own answer:
+/// a refusal, an interruption, a tool that failed, a name that does not
+/// exist. Those are one line already, and the row has its own way of
+/// drawing each of them.
+struct Ran {
+    /// What goes into the history, which is what the model re-reads.
+    text: String,
+    headline: Option<String>,
+    /// Dollars the tool itself spent, if it spends any.
+    charged: f64,
+}
+
+impl Ran {
+    /// A result that is one sentence and cost nothing: an error, a
+    /// refusal, an interruption.
+    fn said(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            headline: None,
+            charged: 0.0,
+        }
+    }
+}
+
 /// Forwards a running tool's output to the window, as the call it
 /// belongs to.
 ///
@@ -251,10 +295,34 @@ pub enum TurnEvent {
     ToolStarted {
         id: String,
         name: String,
+        /// What this tool does to the world: `read`, `write`, `exec`
+        /// or `net`.
+        ///
+        /// Sent so the row can be drawn correctly the moment it
+        /// appears. The window kept its own name-to-shape table and
+        /// defaulted anything it did not recognise to "this changed
+        /// something" — which was wrong for twelve of twenty-six
+        /// tools, every git read and both language-server lookups
+        /// among them. The spec has known the answer all along; it
+        /// was simply never asked on this path.
+        ///
+        /// `None` for a tool the registry does not have, which is a
+        /// model inventing one. The row says so rather than guessing.
+        class: Option<tools::Class>,
     },
     ToolFinished {
         id: String,
         name: String,
+        /// The result's first line, which is also the row's summary.
+        ///
+        /// Carried rather than sliced off `text` at the other end. The
+        /// window did that for a year and it works only while every
+        /// tool opens with a summary — five of them did not, and their
+        /// first line was content the row quoted and the body then
+        /// skipped. `ToolOutput` has the argument in full.
+        headline: String,
+        /// The whole result, headline included: what the model is
+        /// handed and pays for on every remaining turn.
         text: String,
         detail: Option<Value>,
         /// What this result will cost on every remaining turn of the
@@ -988,7 +1056,8 @@ impl Session {
                     let out = match event {
                         StreamEvent::Text { text } => Some(TurnEvent::Text { text }),
                         StreamEvent::ToolCallStarted { id, name } => {
-                            Some(TurnEvent::ToolStarted { id, name })
+                            let class = class_of(&name);
+                            Some(TurnEvent::ToolStarted { id, name, class })
                         }
                         StreamEvent::ToolCallArguments { id, delta } => {
                             Some(TurnEvent::ToolArguments { id, delta })
@@ -1118,11 +1187,11 @@ impl Session {
                     continue;
                 }
 
-                let (text, charged) = tokio::select! {
+                let ran = tokio::select! {
                     biased;
                     _ = &mut cancel => {
                         interrupted = true;
-                        (INTERRUPTED.to_string(), 0.0)
+                        Ran::said(INTERRUPTED)
                     }
                     out = self.run(call, approver, ctx, &events) => out,
                 };
@@ -1135,9 +1204,23 @@ impl Session {
                         reason: "Interrupted by you".into(),
                     });
                 }
-                tool_cost += charged;
-                biggest = biggest.max(approx_tokens(&text) as u32);
-                self.history.push(Message::tool_result(&call.id, text));
+                tool_cost += ran.charged;
+                biggest = biggest.max(approx_tokens(&ran.text) as u32);
+                /*
+                  The headline rides along into the history.
+
+                  `as_openai` does not write it, so the request is the
+                  same request. It is here for the *next* time this
+                  conversation is opened: a resumed transcript draws
+                  its rows from stored messages, and this is the one
+                  thing it was missing to draw them the way a live
+                  turn does.
+                */
+                let result = Message::tool_result(&call.id, ran.text);
+                self.history.push(match ran.headline {
+                    Some(headline) => result.with_headline(headline),
+                    None => result,
+                });
             }
 
             if interrupted {
@@ -1183,7 +1266,7 @@ impl Session {
         approver: &impl Approver,
         ctx: &ToolContext,
         events: &UnboundedSender<TurnEvent>,
-    ) -> (String, f64) {
+    ) -> Ran {
         let arguments = match call.parsed() {
             Ok(value) => value,
             Err(error) => {
@@ -1192,7 +1275,7 @@ impl Session {
                     name: call.name.clone(),
                     error: error.clone(),
                 });
-                return (error, 0.0);
+                return Ran::said(error);
             }
         };
 
@@ -1203,7 +1286,7 @@ impl Session {
                 name: call.name.clone(),
                 error: error.clone(),
             });
-            return (error, 0.0);
+            return Ran::said(error);
         };
 
         let command = arguments.get("cmd").and_then(Value::as_str);
@@ -1216,7 +1299,7 @@ impl Session {
                     name: call.name.clone(),
                     reason: why.clone(),
                 });
-                return (why, 0.0);
+                return Ran::said(why);
             }
             Decision::Ask => {
                 let _ = events.send(TurnEvent::NeedsApproval {
@@ -1233,7 +1316,7 @@ impl Session {
                         name: call.name.clone(),
                         reason: refused.clone(),
                     });
-                    return (refused, 0.0);
+                    return Ran::said(refused);
                 }
             }
         }
@@ -1291,12 +1374,23 @@ impl Session {
 
         match outcome {
             Ok(out) => {
+                let text = out.text();
                 let _ = events.send(TurnEvent::ToolFinished {
                     id: call.id.clone(),
                     name: call.name.clone(),
-                    text: out.text.clone(),
+                    /*
+                      Which line of `text` is the summary, said rather
+                      than left to be worked out.
+
+                      The window used to take the first line for the row
+                      and start the body at the second, which is right
+                      for a tool that opens with a summary and silently
+                      deletes a line from the five that do not.
+                    */
+                    headline: out.headline.clone(),
+                    text: text.clone(),
                     detail: out.detail.clone(),
-                    tokens: approx_tokens(&out.text),
+                    tokens: approx_tokens(&text),
                 });
                 /* What the tool itself charged, if it charges. */
                 let charged = out
@@ -1305,7 +1399,11 @@ impl Session {
                     .and_then(|d| d.get("costUsd"))
                     .and_then(Value::as_f64)
                     .unwrap_or(0.0);
-                (out.text, charged)
+                Ran {
+                    text,
+                    headline: Some(out.headline),
+                    charged,
+                }
             }
             Err(error) => {
                 let _ = events.send(TurnEvent::ToolFailed {
@@ -1313,7 +1411,7 @@ impl Session {
                     name: call.name.clone(),
                     error: error.clone(),
                 });
-                (error, 0.0)
+                Ran::said(error)
             }
         }
     }
@@ -1372,6 +1470,36 @@ mod tests {
     use crate::agent::provider::Completion;
     use serde_json::json;
     use std::path::PathBuf;
+
+    /// The row's colour, answered where it is declared.
+    ///
+    /// The window used to work this out from a table of its own and
+    /// default anything it did not recognise to "this changed
+    /// something" — wrong for twelve of twenty-six tools. It is read
+    /// off `ToolSpec` now, so the transcript and the permission card
+    /// cannot disagree about what a call does.
+    #[test]
+    fn a_tool_is_classed_by_its_own_spec() {
+        assert_eq!(class_of("git_log"), Some(tools::Class::Read));
+        assert_eq!(class_of("edit"), Some(tools::Class::Write));
+        assert_eq!(class_of("bash"), Some(tools::Class::Exec));
+        assert_eq!(class_of("fetch_url"), Some(tools::Class::Net));
+        // A model inventing one. The row says so rather than guessing.
+        assert_eq!(class_of("summon"), None);
+    }
+
+    /// And it goes on the wire in the shape the window reads.
+    #[test]
+    fn the_class_is_serialised_as_the_window_spells_it() {
+        let event = TurnEvent::ToolStarted {
+            id: "c1".into(),
+            name: "fetch_url".into(),
+            class: class_of("fetch_url"),
+        };
+        let json = serde_json::to_value(&event).unwrap();
+        assert_eq!(json["kind"], "toolStarted");
+        assert_eq!(json["class"], "net");
+    }
     use std::sync::Mutex;
 
     /// A provider that replays prepared answers, so the loop can be tested

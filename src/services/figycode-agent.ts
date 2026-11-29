@@ -49,11 +49,42 @@ export interface ToolInfo {
  */
 export type TurnEvent =
   | { kind: "text"; text: string }
-  | { kind: "toolStarted"; id: string; name: string }
+  | {
+      kind: "toolStarted";
+      id: string;
+      name: string;
+      /**
+       * What the tool does to the world, from its own `ToolSpec`.
+       *
+       * Sent so the row is drawn right the moment it appears. The
+       * window kept a name-to-shape table of its own and defaulted
+       * anything it did not recognise to "this changed something",
+       * which was wrong for twelve of twenty-six tools.
+       *
+       * Absent for a tool the registry does not have — a model
+       * inventing one — and for a backend older than this field.
+       */
+      class?: ToolClass | null;
+    }
   | {
       kind: "toolFinished";
       id: string;
       name: string;
+      /**
+       * The result's first line, which is the row's summary.
+       *
+       * Sent rather than worked out here. The window used to take line
+       * 1 of `text` for the row and start the body at line 2, which is
+       * right only while every tool opens with a summary — five did
+       * not, and their first line was content the row quoted and the
+       * body then skipped. `ToolOutput` in `agent/tools/mod.rs` has
+       * the argument.
+       *
+       * Optional, because a conversation stored before this existed
+       * has only `text`. See `resumeSession`.
+       */
+      headline?: string;
+      /** The whole result, headline included: what the model was handed. */
       text: string;
       detail: unknown | null;
       /** What this result costs on every remaining turn of the session. */
@@ -360,6 +391,8 @@ export function agentClear(surface: Surface): Promise<void> {
 }
 
 export interface ToolResult {
+  /** The result's first line, so a caller does not have to find it. */
+  headline: string;
   text: string;
   detail: unknown | null;
   approxTokens: number;
@@ -517,6 +550,14 @@ export interface PastMessage {
   calls: PastCall[];
   /** Tool results only: the id of the call this answers. */
   answers: string | null;
+  /**
+   * Tool results only: where the result's headline ends.
+   *
+   * Absent for a conversation stored before the field existed, and for
+   * the results that never had one — a refusal, an interruption, a
+   * failure. `resumeSession` falls back to the first line for those.
+   */
+  headline?: string | null;
 }
 
 export interface Resumed {

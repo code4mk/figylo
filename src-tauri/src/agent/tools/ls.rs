@@ -12,7 +12,7 @@
 
 use serde_json::json;
 
-use super::output::cap_lines;
+use super::output::{cap_lines, headline};
 use super::{arg_str, arg_usize, Class, Tool, ToolContext, ToolError, ToolOutput, ToolSpec};
 use crate::filesystem::operations;
 
@@ -25,10 +25,16 @@ impl Tool for Ls {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "ls",
+            // This said `glob` for months while no such tool existed,
+            // then said `grep` for one commit because a dead end in
+            // the cached prefix is worse than imprecise advice. The
+            // tool is built now, so the sentence can go back to being
+            // the right one: `grep` searches what is *inside* files
+            // and cannot answer "where are the tests".
             description: "List what is in a folder: sub-folders first, then files with their \
                 sizes. Hidden entries are included only when asked for. Use it to find \
                 your way around a project; use `glob` when you know the shape of the \
-                name you want.",
+                name you want, and `grep` when you know the text inside it.",
             parameters: json!({
                 "type": "object",
                 "properties": {
@@ -120,21 +126,42 @@ impl Tool for Ls {
             }
         }
 
-        let (kept, note) = cap_lines(lines, limit, "list a sub-folder, or use glob");
-        let mut text = format!(
-            "{shown} — {folders} folder{}, {files} file{}\n{}\n",
-            if folders == 1 { "" } else { "s" },
-            if files == 1 { "" } else { "s" },
-            kept.join("\n")
-        );
-        if let Some(note) = note {
-            text.push_str(&note);
-            text.push('\n');
-        } else if entries.is_empty() {
-            text = format!("{shown} is empty\n");
+        let (kept, note) = cap_lines(lines, limit, "list a sub-folder, or glob for the name");
+
+        // An empty folder is a headline and nothing under it: the one
+        // fact there is about it is the whole result.
+        if entries.is_empty() && note.is_none() {
+            return Ok(ToolOutput::line(headline(&shown, "empty")).with_detail(json!({
+                "path": shown,
+                "folders": 0,
+                "files": 0,
+            })));
         }
 
-        Ok(ToolOutput::text(text).with_detail(json!({
+        let head = headline(
+            &shown,
+            &format!(
+                "{folders} folder{}, {files} file{}",
+                if folders == 1 { "" } else { "s" },
+                if files == 1 { "" } else { "s" },
+            ),
+        );
+        let mut body = format!("{}\n", kept.join("\n"));
+        if let Some(note) = note {
+            body.push_str(&note);
+            body.push('\n');
+        }
+
+        Ok(ToolOutput::new(head, body).with_detail(json!({
+            "view": "tree",
+            "entries": entries
+                .iter()
+                .map(|entry| json!({
+                    "name": entry.name,
+                    "dir": entry.is_dir,
+                    "size": if entry.is_dir { String::new() } else { size(entry.size) },
+                }))
+                .collect::<Vec<_>>(),
             "path": shown,
             "folders": folders,
             "files": files,
@@ -156,6 +183,7 @@ fn size(bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::super::assert_headline;
     use std::fs;
 
     fn scratch(name: &str) -> ToolContext {
@@ -173,7 +201,8 @@ mod tests {
     fn the_root_is_the_default_and_folders_come_first() {
         let ctx = scratch("default");
         let out = Ls.call(&ctx, &json!({})).unwrap();
-        let lines: Vec<&str> = out.text.lines().collect();
+        let text = out.text();
+        let lines: Vec<&str> = text.lines().collect();
         assert!(lines[0].contains("2 folders, 2 files"));
         assert_eq!(lines[1], "docs/");
         assert_eq!(lines[2], "src/");
@@ -184,19 +213,19 @@ mod tests {
     fn the_same_listing_twice_is_the_same_bytes() {
         // Unstable order would rewrite the cache prefix for nothing.
         let ctx = scratch("stable");
-        let first = Ls.call(&ctx, &json!({})).unwrap().text;
-        let second = Ls.call(&ctx, &json!({})).unwrap().text;
+        let first = Ls.call(&ctx, &json!({})).unwrap().text();
+        let second = Ls.call(&ctx, &json!({})).unwrap().text();
         assert_eq!(first, second);
     }
 
     #[test]
     fn dotfiles_are_left_out_until_they_are_asked_for() {
         let ctx = scratch("hidden");
-        assert!(!Ls.call(&ctx, &json!({})).unwrap().text.contains(".hidden"));
+        assert!(!Ls.call(&ctx, &json!({})).unwrap().text().contains(".hidden"));
         assert!(Ls
             .call(&ctx, &json!({ "hidden": true }))
             .unwrap()
-            .text
+            .text()
             .contains(".hidden"));
     }
 
@@ -207,8 +236,37 @@ mod tests {
             fs::write(ctx.root().join(format!("f{i:03}.txt")), "x").unwrap();
         }
         let out = Ls.call(&ctx, &json!({ "limit": 10 })).unwrap();
-        assert!(out.text.contains("more lines"));
-        assert!(out.text.contains("glob"));
+        assert!(out.text().contains("more lines"));
+        assert!(out.text().contains("glob"));
+    }
+
+    /// Nothing `ls` says may send the model to a tool that is not there.
+    ///
+    /// Both halves — the schema the model reads before calling, and
+    /// the note it reads after a capped call — named `glob` for
+    /// months while no such tool existed. They name it again now, and
+    /// what makes that fine rather than a regression is the second
+    /// assertion: the tool is in the registry.
+    ///
+    /// The general version of this guard, over every description in
+    /// the registry, is `no_description_names_a_tool_that_does_not
+    /// _exist` in `tools/mod.rs`.
+    #[test]
+    fn the_tools_it_names_are_tools_that_exist() {
+        let ctx = scratch("advice");
+        for i in 0..50 {
+            fs::write(ctx.root().join(format!("f{i:03}.txt")), "x").unwrap();
+        }
+        let out = Ls.call(&ctx, &json!({ "limit": 10 })).unwrap();
+        let named: Vec<&str> = vec!["glob", "grep", "read"];
+        let registry: Vec<&str> = super::super::specs().iter().map(|s| s.name).collect();
+
+        for tool in named {
+            if out.text().contains(tool) || Ls.spec().description.contains(tool) {
+                assert!(registry.contains(&tool), "`ls` names `{tool}`, which does not exist");
+            }
+        }
+        assert!(out.text().contains("glob"), "the advice is the useful one again");
     }
 
     #[test]
@@ -224,7 +282,8 @@ mod tests {
         let ctx = scratch("empty");
         fs::create_dir_all(ctx.root().join("nothing")).unwrap();
         let out = Ls.call(&ctx, &json!({ "path": "nothing" })).unwrap();
-        assert!(out.text.contains("is empty"));
+        assert_headline(&out);
+        assert!(out.headline.ends_with(" — empty"), "{}", out.headline);
     }
 
     #[test]

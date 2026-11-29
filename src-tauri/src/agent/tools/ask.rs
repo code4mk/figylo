@@ -21,6 +21,7 @@
 
 use serde_json::{json, Value};
 
+use super::output::{clip_part, headline};
 use super::{arg_str, Class, Tool, ToolContext, ToolError, ToolOutput, ToolSpec};
 use crate::agent::ask::Question;
 
@@ -71,7 +72,7 @@ impl Tool for AskUser {
     }
 
     fn call(&self, ctx: &ToolContext, args: &Value) -> Result<ToolOutput, ToolError> {
-        let asker = ctx.asker()?;
+        let asker = ctx.asker("ask_user")?;
         let question = arg_str(args, "question", "ask_user")?;
         let options = options(args)?;
 
@@ -90,9 +91,23 @@ impl Tool for AskUser {
           twenty turns later — to the model re-reading its own history
           as much as to anybody looking at a transcript.
         */
-        Ok(ToolOutput::text(format!(
-            "Asked: {question}\nThey answered: {answer}\n"
-        ))
+        /*
+          The question is the subject and the answer is the outcome,
+          which is the right way round for a row: twenty turns later
+          the thing being scanned for is what was decided, and the
+          question it settles is how you recognise it.
+
+          Both are clipped — these are sentences somebody typed, and
+          a row is not where a paragraph goes. The full text of each
+          is in the body, which is in the conversation anyway.
+        */
+        Ok(ToolOutput::new(
+            headline(
+                &format!("“{}”", clip_part(&question, 44)),
+                &format!("answered “{}”", clip_part(&answer, 32)),
+            ),
+            format!("Asked: {question}\nThey answered: {answer}\n"),
+        )
         .with_detail(json!({ "question": question, "answer": answer })))
     }
 }
@@ -149,6 +164,7 @@ fn clip(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::super::assert_headline;
     use crate::agent::ask::Asker;
     use std::sync::Arc;
 
@@ -189,10 +205,14 @@ mod tests {
             )
             .unwrap();
 
-        assert!(out.text.contains("They answered: Rename it"));
+        assert_headline(&out);
+        // The decision on the row, the question that settles it as the
+        // subject — which is the way round somebody scans for it.
+        assert!(out.headline.ends_with("— answered “Rename it”"), "{}", out.headline);
+        assert!(out.text().contains("They answered: Rename it"));
         // Readable twenty turns later, to the model as much as to anybody
         // reading the transcript.
-        assert!(out.text.contains("Rename both?"));
+        assert!(out.text().contains("Rename both?"));
 
         let asked = picks.seen.lock().unwrap().clone().unwrap();
         assert_eq!(asked.options.len(), 2);

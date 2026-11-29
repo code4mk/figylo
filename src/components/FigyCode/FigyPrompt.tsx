@@ -11,8 +11,16 @@
  * reason: one way to choose between a few things.
  */
 
+import {
+  Map,
+  MessageCircleQuestion,
+  PenLine,
+  Terminal,
+  type LucideIcon,
+} from "lucide-react";
+
 import type { Prompt, PromptOption } from "../../services/figycode-blocks";
-import { Diff } from "./FigyBlocks";
+import { Diff, iconFor } from "./FigyBlocks";
 
 /* ─── The numbered list ───────────────────────────────────────────────────── */
 
@@ -59,11 +67,24 @@ export function ChoiceList({
 
 /* ─── The card ────────────────────────────────────────────────────────────── */
 
-const TITLE_GLYPH: Record<Prompt["variant"], string> = {
-  edit: "◆",
-  bash: "▲",
-  question: "?",
-  plan: "?",
+/**
+ * The mark on the proposal, which is the row's mark.
+ *
+ * This was `◆ ▲ ?` — a fourth glyph vocabulary, after the transcript's,
+ * the notices' and the to-do list's. The comment below has always said
+ * the card should look like the row it becomes; it now does, because
+ * both take the icon from the same place.
+ *
+ * `tool` is the call being approved, so an `edit` card wears the pen
+ * the edit row will wear and a `bash` card wears the terminal. The
+ * variant is the fallback for the two cards that are not about a
+ * tool at all: a question the model asked, and a plan.
+ */
+const VARIANT_ICON: Record<Prompt["variant"], LucideIcon> = {
+  edit: PenLine,
+  bash: Terminal,
+  question: MessageCircleQuestion,
+  plan: Map,
 };
 
 export function PromptCard({
@@ -111,8 +132,15 @@ export function PromptCard({
             happened are visibly the same object.
           */}
           <div className="figy-proposal-head">
-            <span className={`figy-prompt-glyph ${prompt.variant}`}>
-              {TITLE_GLYPH[prompt.variant]}
+            <span className={`figy-prompt-glyph ${prompt.variant}`} aria-hidden>
+              {(() => {
+                // The tool's own icon where there is a tool, so what
+                // you approved and what ran wear the same mark.
+                const Icon = prompt.tool
+                  ? iconFor(prompt.tool)
+                  : VARIANT_ICON[prompt.variant];
+                return <Icon size={13} strokeWidth={1.75} />;
+              })()}
             </span>
             {prompt.variant === "edit" ? (
               <>
@@ -155,7 +183,7 @@ export function PromptCard({
           )}
           {prompt.diff && (
             <div className="figy-proposal-diff">
-              <Diff lines={prompt.diff} />
+              <Diff lines={prompt.diff} counts />
             </div>
           )}
         </div>

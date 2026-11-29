@@ -30,6 +30,7 @@
 
 use serde_json::{json, Value};
 
+use super::output::headline;
 use super::{Class, Tool, ToolContext, ToolError, ToolOutput, ToolSpec};
 
 /// More than this is not a plan, it is a backlog. The model can write the
@@ -117,14 +118,11 @@ impl Tool for TodoWrite {
             .iter()
             .map(|item| format!("{} {}", item.status.glyph(), item.text))
             .collect();
-        let text = format!(
-            "{} of {} done\n{}\n",
-            done,
-            items.len(),
-            lines.join("\n")
-        );
-
-        Ok(ToolOutput::text(text).with_detail(json!({
+        Ok(ToolOutput::new(
+            headline("the plan", &format!("{} of {} done", done, items.len())),
+            format!("{}\n", lines.join("\n")),
+        )
+        .with_detail(json!({
             "items": items
                 .iter()
                 .map(|item| json!({ "text": item.text, "status": item.status.as_str() }))
@@ -248,6 +246,7 @@ fn clip(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::super::assert_headline;
 
     fn ctx() -> ToolContext {
         ToolContext::new(std::env::temp_dir())
@@ -266,10 +265,11 @@ mod tests {
         ] }))
         .unwrap();
 
-        assert!(out.text.starts_with("1 of 3 done"));
-        assert!(out.text.contains("✓ read the handler"));
-        assert!(out.text.contains("▸ add the timeout"));
-        assert!(out.text.contains("○ test it"));
+        assert_headline(&out);
+        assert_eq!(out.headline, "the plan — 1 of 3 done");
+        assert!(out.text().contains("✓ read the handler"));
+        assert!(out.text().contains("▸ add the timeout"));
+        assert!(out.text().contains("○ test it"));
 
         let detail = out.detail.expect("the window needs the structured list");
         let items = detail["items"].as_array().unwrap();
@@ -331,8 +331,8 @@ mod tests {
             { "text": "  fix the\n  wrapping   bug  ", "status": "pending" },
         ] }))
         .unwrap();
-        assert!(out.text.contains("○ fix the wrapping bug"));
-        assert_eq!(out.text.lines().count(), 2, "a header and one item");
+        assert!(out.text().contains("○ fix the wrapping bug"));
+        assert_eq!(out.text().lines().count(), 2, "a header and one item");
     }
 
     /// A step written in Bengali is cut on a character, not a byte.

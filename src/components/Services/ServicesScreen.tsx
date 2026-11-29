@@ -102,10 +102,32 @@ export function ServicesScreen({
   asModal = false,
 }: ServicesScreenProps) {
   const options = selectableServices();
-  const [focused, setFocused] = useState<ServiceId>(
-    current && options.some((o) => o.id === current) ? current : options[0].id
+  /**
+   * The card the keyboard is on, or `null` for none yet.
+   *
+   * `null` on a first run, and that is the point of it being
+   * nullable. It used to fall back to `options[0]`, so the very first
+   * thing anybody saw of this app was the services list with Figy
+   * Terminal ringed — the screen exists to say "seven programs, pick
+   * one" and it was answering its own question before it had been
+   * read.
+   *
+   * Reopened over a primary it starts on that primary, which is a
+   * different case: there the question is "something else?" and
+   * where you already are is the right place to be standing.
+   */
+  const [focused, setFocused] = useState<ServiceId | null>(
+    current && options.some((o) => o.id === current) ? current : null
   );
   const gridRef = useRef<HTMLDivElement>(null);
+  /**
+   * The scroller, which is what holds focus when no card does.
+   *
+   * Focusable but not tabbable (`tabIndex={-1}`): it is a place for
+   * focus to rest so the key handler on it hears Escape and the
+   * arrows, not a stop on the way through the window.
+   */
+  const bodyRef = useRef<HTMLDivElement>(null);
 
   const onKeyDown = useCallback(
     (event: React.KeyboardEvent) => {
@@ -130,7 +152,13 @@ export function ServicesScreen({
       if (step === 0) return;
       event.preventDefault();
 
-      const index = options.findIndex((o) => o.id === focused);
+      /*
+        With nothing focused the first arrow enters the grid rather
+        than moving within it: forwards lands on the first card and
+        backwards on the last, which is what a list with no selection
+        does everywhere else.
+      */
+      const index = focused === null ? (step === 1 ? -1 : 0) : options.findIndex((o) => o.id === focused);
       const next = options[(index + step + options.length) % options.length];
       setFocused(next.id);
       gridRef.current?.querySelector<HTMLElement>(`[data-service="${next.id}"]`)?.focus();
@@ -139,18 +167,25 @@ export function ServicesScreen({
   );
 
   /*
-    The keyboard starts on a card.
+    The keyboard starts *inside* this screen, not on one of its cards.
 
-    `onKeyDown` is a React handler on the container, so it only sees keys from
-    something inside it — with nothing focused, Escape and the arrows went to
-    the document and this list answered neither. It matters most as a modal,
-    where Escape is how anybody expects to leave.
+    `onKeyDown` is a React handler on the container, so it only sees
+    keys from something within it — with focus left on the document,
+    Escape and the arrows went nowhere and this list answered
+    neither. It matters most as a modal, where Escape is how anybody
+    expects to leave.
+
+    So the container takes focus, and a card only takes it when there
+    is a reason: reopening over a primary, where the card for the
+    thing you are already in is where to be standing. On a first run
+    there is no such reason, and ringing the first card would have
+    this screen answering its own question before it had been read.
   */
   useEffect(() => {
-    const target = gridRef.current?.querySelector<HTMLElement>(
-      `[data-service="${focused}"]`
-    );
-    target?.focus({ preventScroll: true });
+    const card = focused
+      ? gridRef.current?.querySelector<HTMLElement>(`[data-service="${focused}"]`)
+      : null;
+    (card ?? bodyRef.current)?.focus({ preventScroll: true });
     // Once, on open. The arrow handler moves focus itself afterwards, and
     // re-running this would take it back off whatever a pointer had reached.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -158,10 +193,15 @@ export function ServicesScreen({
 
   const body = (
     <div
+      ref={bodyRef}
+      tabIndex={-1}
       className={
+        /* `focus:outline-none` because this takes focus to hear the
+           keyboard, not to be looked at — a ring around the whole
+           screen is a worse answer than the ring this change removed. */
         asModal
-          ? "w-full max-w-[940px] overflow-y-auto rounded-2xl border border-ft-border bg-ft-bg shadow-2xl"
-          : "h-full overflow-y-auto bg-ft-bg"
+          ? "w-full max-w-[940px] overflow-y-auto rounded-2xl border border-ft-border bg-ft-bg shadow-2xl focus:outline-none"
+          : "h-full overflow-y-auto bg-ft-bg focus:outline-none"
       }
       style={asModal ? { maxHeight: "min(78vh, 760px)" } : undefined}
       role={asModal ? "dialog" : undefined}
@@ -257,7 +297,9 @@ export function ServicesScreen({
                 key={def.id}
                 type="button"
                 data-service={def.id}
-                tabIndex={def.id === focused ? 0 : -1}
+                /* With nothing focused the first card is the way in,
+                   so Tab still reaches the grid in one press. */
+                tabIndex={def.id === (focused ?? options[0].id) ? 0 : -1}
                 onFocus={() => setFocused(def.id)}
                 onClick={() => onOpen(def.id)}
                 title={def.tagline}

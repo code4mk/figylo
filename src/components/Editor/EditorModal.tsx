@@ -124,6 +124,7 @@ import { WorkspacePicker } from "./WorkspacePicker";
 import { MarkdownPreview, MarkdownPreviewHandle } from "./MarkdownPreview";
 import { QuickOpen } from "./QuickOpen";
 import { AgentPanel } from "./AgentPanel";
+import { EditorTerminals } from "./EditorTerminals";
 import type { EditorContext } from "../../services/figycode-panel";
 
 /**
@@ -623,6 +624,39 @@ export function EditorModal({
    * in picture-in-picture to leave the editor anything.
    */
   const [rightPane, setRightPane] = useState<"none" | "preview" | "agent">("none");
+  /**
+   * The preview, with the buffer out of the way.
+   *
+   * A Markdown file is often the thing being read rather than the
+   * thing being edited — release notes, a design doc, this plan — and
+   * at 420px beside a code pane it is a column of broken lines. This
+   * gives it the room without closing the buffer: the tab stays
+   * open, the scroll position is kept, and one click puts it back.
+   *
+   * Not persisted, and that is deliberate. It is a way to read
+   * something now, not a layout somebody should find the editor in
+   * tomorrow having forgotten they set it.
+   */
+  const [previewWide, setPreviewWide] = useState(false);
+  /**
+   * A reference to code, on its way to the agent's composer.
+   *
+   * Carried as state rather than pushed through a ref because the
+   * panel may not be mounted yet when the menu item is clicked — the
+   * same click opens it. The `id` is what makes asking about the same
+   * lines twice do something the second time; without it the prop
+   * would be unchanged and the effect would not fire.
+   */
+  const [askMention, setAskMention] = useState<{ text: string; id: number } | null>(null);
+  /**
+   * The terminal drawer, and how tall it is.
+   *
+   * Height is state rather than a stored setting for now: the drawer
+   * closes with the editor, so there is nothing yet for a remembered
+   * number to be remembered *across*.
+   */
+  const [terminalOpen, setTerminalOpen] = useState(false);
+  const [terminalHeight, setTerminalHeight] = useState(240);
   /** The preview is one of the column's modes; the rest of this file
       asks the question that way round. */
   const previewOpen = rightPane === "preview";
@@ -1924,6 +1958,8 @@ export function EditorModal({
   const previewShown = previewOpen && isMarkdown;
   /** Whether the column opposite the explorer is taking any width. */
   const rightShown = previewShown || agentOpen;
+  /* Only the preview expands, and only while it is the pane showing. */
+  const wide = previewShown && previewWide;
 
   /**
   /** Keeps a fullscreen modal the size of the window it's filling. */
@@ -2611,6 +2647,46 @@ export function EditorModal({
     });
   }, []);
 
+  /**
+   * What the menu item says, which depends on what is selected.
+   *
+   * Named after the thing rather than the tool — "Ask the agent about
+   * lines 12–30" rather than "Ask agent" — so the item says what
+   * will be asked about before it is clicked. One line is one line;
+   * none is the file.
+   */
+  const askLabel = (() => {
+    const selection = surfaceRef.current?.getSelection() ?? null;
+    if (!selection) return "Ask the agent about this file";
+    if (selection.startLine === selection.endLine) {
+      return `Ask the agent about line ${selection.startLine}`;
+    }
+    return `Ask the agent about lines ${selection.startLine}–${selection.endLine}`;
+  })();
+
+  /**
+   * Opens the agent with a reference to the selection already typed.
+   *
+   * The reference is `@path:12-30`, which is the `@` mention the
+   * composer already understands with the range the agent can pass
+   * straight to `read(path, offset, limit)`.
+   */
+  const askAgentAboutSelection = useCallback(() => {
+    setSurfaceMenu(null);
+    const seen = lookAtEditor();
+    const path = seen.file;
+    if (!path) return;
+
+    const where = seen.selection
+      ? seen.selection.startLine === seen.selection.endLine
+        ? `:${seen.selection.startLine}`
+        : `:${seen.selection.startLine}-${seen.selection.endLine}`
+      : "";
+
+    setRightPane("agent");
+    setAskMention({ text: `@${path}${where} `, id: Date.now() });
+  }, [lookAtEditor]);
+
   const runSurfaceCommand = useCallback((command: SurfaceCommand) => {
     setSurfaceMenu(null);
     surfaceRef.current?.command(command);
@@ -2642,6 +2718,22 @@ export function EditorModal({
       // open open-then-closed.
       if (e.defaultPrevented) {
         e.stopPropagation();
+        return;
+      }
+
+      /*
+        Ctrl+` on every platform, macOS included.
+
+        It is what every editor binds, and ⌘` is already taken by the
+        OS for "next window" — binding it here would break a system
+        shortcut to duplicate one that already works. Checked before
+        the `mod` gate below because that gate treats ctrl and cmd as
+        the same key, and this is the one chord where they differ.
+      */
+      if (e.ctrlKey && !e.metaKey && !e.altKey && e.key === "`" && root) {
+        e.preventDefault();
+        e.stopPropagation();
+        setTerminalOpen((was) => !was);
         return;
       }
 
@@ -2716,6 +2808,9 @@ export function EditorModal({
       openPanel,
       activeBufferId,
       requestCloseBuffer,
+      // Ctrl+` only opens a terminal when there is a folder to open
+      // one in.
+      root,
     ]
   );
 
@@ -3367,7 +3462,23 @@ export function EditorModal({
           <div className="flex-1 min-h-0 flex overflow-hidden">
             {panelShown && panelSide === "left" && sidePanelColumn}
 
-            <div className="flex-1 min-w-0 min-h-0 relative">
+            {/*
+              Hidden rather than unmounted while the preview is wide, so
+              coming back does not rebuild every document, lose a scroll
+              position or re-run a language server.
+            */}
+            {/*
+              The editor's own column, which is now a stack: whatever is
+              being edited, and the terminal under it.
+
+              Under the *buffer* rather than under the whole editor. A
+              terminal spanning the explorer and the agent column as well
+              squashes two things that are already narrow to give width to
+              a shell that does not need it — and it puts the output
+              somewhere other than beneath the code it came from.
+            */}
+            <div className={`flex-1 min-w-0 min-h-0 flex flex-col ${wide ? "hidden" : ""}`}>
+              <div className="flex-1 min-h-0 relative">
               {/*
                 A diff takes the editor's whole column rather than the side
                 panel's: it is the thing being read, and 300px of unified diff
@@ -3476,6 +3587,16 @@ export function EditorModal({
                   gitRemote={gitRemote}
                 />
               </div>
+              </div>
+
+              {terminalOpen && rootReady && root && (
+                <EditorTerminals
+                  cwd={root}
+                  height={terminalHeight}
+                  onResize={setTerminalHeight}
+                  onClose={() => setTerminalOpen(false)}
+                />
+              )}
             </div>
 
             {/*
@@ -3489,21 +3610,24 @@ export function EditorModal({
             */}
             {rightShown && (
               <>
+                {!wide && (
+                  <div
+                    className="editor-divider shrink-0"
+                    onPointerDown={startPreviewResize}
+                    role="separator"
+                    aria-orientation="vertical"
+                    aria-label={agentOpen ? "Resize the agent panel" : "Resize the preview"}
+                  />
+                )}
                 <div
-                  className="editor-divider shrink-0"
-                  onPointerDown={startPreviewResize}
-                  role="separator"
-                  aria-orientation="vertical"
-                  aria-label={agentOpen ? "Resize the agent panel" : "Resize the preview"}
-                />
-                <div
-                  className="shrink-0 min-h-0"
-                  style={{ width: (previewDragWidth ?? previewWidth) }}
+                  className={wide ? "flex-1 min-w-0 min-h-0" : "shrink-0 min-h-0"}
+                  style={wide ? undefined : { width: previewDragWidth ?? previewWidth }}
                 >
                   {agentOpen ? (
                     <AgentPanel
                       root={root}
                       look={lookAtEditor}
+                      mention={askMention}
                       onClose={() => setRightPane("none")}
                     />
                   ) : (
@@ -3511,6 +3635,8 @@ export function EditorModal({
                       ref={previewRef}
                       source={previewSource}
                       name={activeBuffer?.name ?? ""}
+                      wide={previewWide}
+                      onToggleWide={() => setPreviewWide((was) => !was)}
                       onScrollLine={onPreviewScrollLine}
                       activeLine={outlineLine}
                       onSelectHeading={goToHeading}
@@ -3537,6 +3663,11 @@ export function EditorModal({
               setIndent(next);
             }}
             onOpenSourceControl={() => openPanel("git")}
+            terminalOpen={terminalOpen}
+            /* No folder, nowhere for a shell to start, no control. */
+            onToggleTerminal={
+              rootReady && root ? () => setTerminalOpen((was) => !was) : null
+            }
             onToggleWrap={() => {
               surfaceRef.current?.command("toggleWrap");
               setWrapped(surfaceRef.current?.isWrapped() ?? false);
@@ -3646,6 +3777,31 @@ export function EditorModal({
                     hint={chord("A")}
                     onClick={() => runSurfaceCommand("selectAll")}
                   />
+
+                  {/*
+                    Ask about exactly this, and say which lines.
+
+                    The panel already sends whatever is selected with
+                    every message, so the agent would have seen this
+                    either way. What it could not see is that the
+                    *person* meant these lines — a selection is
+                    ambient and a reference is deliberate, and the
+                    difference matters when the next message is "and
+                    the one above it".
+
+                    Written into the composer rather than sent, so
+                    the question is still theirs to write.
+                  */}
+                  {root && (
+                    <>
+                      <ContextMenuSeparator />
+                      <ContextMenuItem
+                        icon={<Bot size={12} />}
+                        label={askLabel}
+                        onClick={askAgentAboutSelection}
+                      />
+                    </>
+                  )}
 
                   <ContextMenuSeparator />
                   <ContextMenuItem

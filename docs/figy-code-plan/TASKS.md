@@ -48,6 +48,9 @@ The shape of the thing being built, decided and not re-opened here:
 
 - [x] `read(path, offset, limit)` — ranged, numbered, says what it did not show
 - [x] `grep(pattern, glob, limit)` — locations, not content
+- [x] `glob(pattern, limit)` — files by the shape of their name. Listed in
+      `TOOLS.md` §A from the start and not built for months, while `ls` told
+      the model to use it; see phase 7 of [`TOOL-TASKS.md`](./TOOL-TASKS.md)
 - [x] `edit(path, old, new, all)` — exact match, encoding and line endings
       preserved, refuses an ambiguous match
 - [ ] **The dirty-buffer handshake.** An edit to a file with unsaved changes in

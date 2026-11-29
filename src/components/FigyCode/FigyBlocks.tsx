@@ -14,10 +14,41 @@
  */
 
 import { memo, useEffect, useState } from "react";
-import { Check, Copy } from "lucide-react";
+import {
+  AlertCircle,
+  AlertTriangle,
+  ArrowRight,
+  Bot,
+  Check,
+  Copy,
+  Crosshair,
+  FilePlus,
+  FileSearch,
+  FileText,
+  Folder,
+  GitBranch,
+  GitCommitHorizontal,
+  Globe,
+  Hammer,
+  History,
+  Link,
+  ListChecks,
+  Map,
+  MessageCircleQuestion,
+  PenLine,
+  Search,
+  ShieldOff,
+  Square,
+  Terminal,
+  Trash2,
+  type LucideIcon,
+} from "lucide-react";
 import { Markdown } from "../Updates/Markdown";
+import { ToolViewBody, viewAsText } from "./FigyToolViews";
+import { groupRuns, type Rendered } from "../../services/figycode-session";
 import {
   formatElapsed,
+  rowScale,
   type Block,
   type DiffLine,
   type Notice,
@@ -97,7 +128,22 @@ function CopyButton({ text, label }: { text: string; label: string }) {
 
 /* ─── Diffs ───────────────────────────────────────────────────────────────── */
 
-export function Diff({ lines }: { lines: DiffLine[] }) {
+export function Diff({
+  lines,
+  /**
+   * Put `+n −m` above the hunk.
+   *
+   * Off in the transcript, where the row immediately above already
+   * says it — a 24px bar holding a number that is four pixels higher
+   * up is a bar holding nothing. On in the approval card, which has
+   * no row above it and where the scale of a change is most of what
+   * is being approved.
+   */
+  counts = false,
+}: {
+  lines: DiffLine[];
+  counts?: boolean;
+}) {
   const added = lines.filter((line) => line.sign === "+").length;
   const removed = lines.filter((line) => line.sign === "-").length;
   const text = lines
@@ -108,15 +154,20 @@ export function Diff({ lines }: { lines: DiffLine[] }) {
   return (
     <div className="figy-diff">
       {/*
-        A header, because a diff with no scale on it makes the reader
-        count rows to find out whether this was a tweak or a rewrite.
+        The copy button floats, the way it does over an output block.
+
+        It used to need a 24px bar of its own, which also carried
+        `+n −m` — and in the transcript that bar sat directly under a
+        row that had just said the same two numbers. A strip of chrome
+        per diff, to repeat the line above it.
       */}
-      <div className="figy-diff-head">
-        {added > 0 && <span className="figy-add">+{added}</span>}
-        {removed > 0 && <span className="figy-del">-{removed}</span>}
-        <span className="figy-diff-head-spacer" />
-        <CopyButton text={text} label="Copy this change" />
-      </div>
+      <CopyButton text={text} label="Copy this change" />
+      {counts && (added > 0 || removed > 0) && (
+        <div className="figy-diff-head">
+          {added > 0 && <span className="figy-add">+{added}</span>}
+          {removed > 0 && <span className="figy-del">-{removed}</span>}
+        </div>
+      )}
       {lines.map((line, i) =>
         line.sign === "…" ? (
           <div key={i} className="figy-diff-gap">
@@ -142,20 +193,70 @@ export function Diff({ lines }: { lines: DiffLine[] }) {
 /* ─── A tool call ─────────────────────────────────────────────────────────── */
 
 /**
- * Hollow for the calls that only look, filled for the ones that change
- * something.
+ * One icon per tool, and the colour comes from somewhere else.
  *
- * The distinction is the one a reader actually scans for — "what did it
- * *do*" — so it is carried by the shape rather than by the verb, which is a
- * word among other words.
+ * This was two hollow and three filled Unicode glyphs — `◇ ◆` — chosen
+ * so the shape would say whether anything changed. The idea was right
+ * and the execution had two problems. The glyphs render at different
+ * weights and baselines on every platform at 10px, and the mapping
+ * behind them was a five-value guess the window made for itself,
+ * which defaulted twelve read-only tools into the mark that means
+ * *this changed something*.
+ *
+ * So the icon says **what kind of work** and the colour says **what it
+ * does to the world** — and the colour comes from the backend's own
+ * `Class`, the thing the permission model already runs on. Two signals
+ * that cannot disagree with each other, because neither is invented
+ * here.
+ *
+ * `lucide-react` is already a dependency and is used throughout the
+ * rest of the app, so this costs nothing and finally makes the
+ * transcript look like the same program as the window around it.
  */
-const GLYPH: Record<ToolRow["kind"], string> = {
-  read: "◇",
-  search: "◇",
-  edit: "◆",
-  write: "◆",
-  bash: "◆",
+const ICON: Record<string, LucideIcon> = {
+  read: FileText,
+  ls: Folder,
+  grep: Search,
+  // Finding a file by its name rather than its contents.
+  glob: FileSearch,
+  definition: Crosshair,
+  references: Crosshair,
+  diagnostics: AlertTriangle,
+  edit: PenLine,
+  write: FilePlus,
+  move: ArrowRight,
+  delete: Trash2,
+  bash: Terminal,
+  bash_output: Terminal,
+  bash_wait: Terminal,
+  bash_kill: Square,
+  git_status: GitBranch,
+  git_diff: GitBranch,
+  git_log: History,
+  git_blame: History,
+  git_show: GitCommitHorizontal,
+  git_commit: GitCommitHorizontal,
+  search_web: Globe,
+  fetch_url: Link,
+  todo_write: ListChecks,
+  ask_user: MessageCircleQuestion,
+  plan: Map,
+  task: Bot,
 };
+
+/** A tool nothing recognises, which is a model inventing one. */
+const UNKNOWN_ICON = Hammer;
+
+/**
+ * A tool's icon, for anything that draws one.
+ *
+ * Exported because the approval card needs the same answer: the mark
+ * on "may I edit this file?" should be the mark on the row that
+ * appears when you say yes.
+ */
+export function iconFor(tool: string): LucideIcon {
+  return ICON[tool] ?? UNKNOWN_ICON;
+}
 
 export function ToolCall({ tool }: { tool: ToolRow }) {
   /*
@@ -196,82 +297,134 @@ export function ToolCall({ tool }: { tool: ToolRow }) {
     : tool.live
       ? `${tool.live.length} lines`
       : "";
-  const expandable = !!body && body.length > 0;
+  const expandable = !!tool.view || (!!body && body.length > 0);
   const open = toggled ?? !!tool.diff;
 
-  /** What opening would show, so the triangle is worth pressing. */
-  const size = tool.diff
-    ? `${tool.diff.filter((line) => line.sign === "+" || line.sign === "-").length} changed`
-    : tool.output
-      ? `${tool.output.length} lines`
-      : "";
+  /**
+   * What opening would show, so the triangle is worth pressing.
+   *
+   * From the result's own counts where the tool reported them, and
+   * from the lines on screen otherwise. `12 matches` and `3 problems`
+   * are what decide whether to open a row; `18 lines` is a fact about
+   * the box rather than about the work.
+   */
+  const size = rowScale(tool);
+
+  /*
+    Which of the five a row is in, said once.
+
+    Running, failed, refused, empty, done. They were a handful of
+    booleans read in four places, and `empty` was not one of them at
+    all — a call that found nothing looked exactly like a call whose
+    result nobody had drawn yet.
+  */
+  const state = tool.running
+    ? "running"
+    : tool.failed
+      ? "failed"
+      : tool.refused
+        ? "refused"
+        : !expandable
+          ? "empty"
+          : "done";
+
+  const Icon = iconFor(tool.tool);
 
   return (
-    <div className="figy-tool">
+    <div className={`figy-tool ${state}`}>
       <button
         type="button"
-        className={`figy-tool-row ${expandable ? "expandable" : ""}`}
+        className={`figy-tool-row ${state} ${tool.cls ?? "unknown"} ${
+          expandable ? "expandable" : ""
+        }`}
         onClick={expandable ? () => setToggled(!open) : undefined}
         tabIndex={expandable ? 0 : -1}
         aria-expanded={expandable ? open : undefined}
       >
-        {/* While it runs there is no result to glyph, and a spinner in the
-            same place says the row is not finished rather than that it
-            found nothing. */}
-        {tool.running ? (
-          <span className="figy-tool-spinner" aria-hidden />
-        ) : (
-          <span className={`figy-tool-glyph ${tool.kind}`}>{GLYPH[tool.kind]}</span>
-        )}
+        {/*
+          Column one, always 16px wide whatever is in it.
+
+          A spinner while it runs, because a row with no result yet
+          must not wear the mark that means it has one. The failure
+          and the refusal get their own, so the two are told apart by
+          shape and not only by colour — a refusal is plan mode
+          working, and somebody who cannot tell the reds from the
+          greys should still see that it is not a crash.
+        */}
+        <span className="figy-tool-icon" aria-hidden>
+          {state === "running" ? (
+            <span className="figy-tool-spinner" />
+          ) : state === "failed" ? (
+            <AlertCircle size={13} strokeWidth={1.75} />
+          ) : state === "refused" ? (
+            <ShieldOff size={13} strokeWidth={1.75} />
+          ) : (
+            <Icon size={13} strokeWidth={1.75} />
+          )}
+        </span>
+
+        {/* Column two: the verb, in a column of its own so twenty
+            rows start their subject in the same place. */}
         <span className="figy-tool-name">{tool.name}</span>
+
         {/*
-          The reason, and the thing it acted on — but only until the
-          result can say that itself.
+          Column three: what it acted on, and why.
 
-          Every tool's first line of output names its own subject:
-          `src/main.rs · 1 line`, `. — 3 folders, 12 files`,
-          `exit 0 in 27.0s` over a `$ docker build …` a line below.
-          So once that lands, a target on the row is the same string
-          a second time, and the row was spending its width on
-          something the reader had already read.
-
-          While it runs there is no summary yet, and the target is
-          the only thing identifying the row — so it stays until
-          there is something better.
+          The target gives way to the result's own summary when there
+          is one — every headline names its own subject, so keeping
+          both would print the path twice. While it runs there is no
+          summary yet and the target is all that identifies the row.
         */}
-        {tool.target && !tool.meta && (
-          <span className="figy-tool-target">{tool.target}</span>
-        )}
-        {tool.why && <span className="figy-tool-why">{tool.why}</span>}
-        {tool.added !== undefined && <span className="figy-add">+{tool.added}</span>}
-        {tool.removed !== undefined && <span className="figy-del">-{tool.removed}</span>}
-        {tool.meta && (
-          <span
-            className={`figy-tool-meta ${tool.failed ? "failed" : ""} ${
-              tool.refused ? "refused" : ""
-            }`}
-          >
-            {tool.meta}
-          </span>
-        )}
+        <span className="figy-tool-what">
+          {tool.meta ? (
+            <span className="figy-tool-meta">{tool.meta}</span>
+          ) : (
+            tool.target && <span className="figy-tool-target">{tool.target}</span>
+          )}
+          {tool.why && <span className="figy-tool-why">{tool.why}</span>}
+        </span>
+
         {/*
-          While it runs, how long and how far — in the place the
-          result's summary will take when there is one.
+          Column four: the numbers, right-aligned and tabular, so the
+          carets line up down the edge of a run of calls.
         */}
-        {tool.running && (seconds > 0 || progress) && (
-          <span className="figy-tool-ticking">
-            {progress && <span>{progress}</span>}
-            {seconds > 0 && <span className="figy-tool-seconds">{formatElapsed(seconds * 1000)}</span>}
-          </span>
-        )}
-
-        {expandable && (
-          <span className="figy-tool-size">
-            {size}
-            <span className="figy-caret">{open ? "▾" : "▸"}</span>
-          </span>
-        )}
+        <span className="figy-tool-scale">
+          {tool.added !== undefined && <span className="figy-add">+{tool.added}</span>}
+          {tool.removed !== undefined && <span className="figy-del">-{tool.removed}</span>}
+          {state === "running" && progress && <span>{progress}</span>}
+          {state === "running" && seconds > 0 && (
+            <span className="figy-tool-seconds">{formatElapsed(seconds * 1000)}</span>
+          )}
+          {expandable && (
+            <>
+              {size && <span className="figy-tool-size">{size}</span>}
+              <span className="figy-caret">{open ? "▾" : "▸"}</span>
+            </>
+          )}
+        </span>
       </button>
+
+      {/*
+        The one row with nothing to do about it, given something.
+
+        A failed call is what somebody looks at longest, and until now
+        it offered a red line and no way to act on it. The error is
+        copyable because the next thing anybody does with it is paste
+        it somewhere.
+
+        There is deliberately no "retry" beside it. A failed tool
+        result goes straight back to the model, which reads it and
+        decides what to do next inside the same turn — usually before
+        anybody has finished reading the row. A button that ran the
+        call again would either duplicate that or put work into the
+        window that the conversation has no record of.
+      */}
+      {state === "failed" && tool.meta && (
+        <div className="figy-tool-failed">
+          <span className="figy-tool-failed-text">{tool.meta}</span>
+          <CopyButton text={tool.meta} label="Copy this error" />
+        </div>
+      )}
 
       {/*
         The file, as it is written.
@@ -303,6 +456,16 @@ export function ToolCall({ tool }: { tool: ToolRow }) {
           <div className={`figy-tool-body ${whole ? "whole" : ""}`}>
             {tool.diff ? (
               <Diff lines={tool.diff} />
+            ) : tool.view ? (
+              /*
+                The result drawn as what it is. Keeps the copy button
+                the blob has, because a view that cannot be copied out
+                is a view people would rather was a blob.
+              */
+              <div className="figy-output-wrap">
+                <CopyButton text={viewAsText(tool.view)} label="Copy this result" />
+                <ToolViewBody view={tool.view} />
+              </div>
             ) : (
               <div className="figy-output-wrap">
                 <CopyButton text={tool.output!.join("\n")} label="Copy this output" />
@@ -519,6 +682,115 @@ export const AssistantTurn = memo(function AssistantTurn({ text }: { text: strin
     </div>
   );
 });
+
+/* ─── A run of the same call ──────────────────────────────────────────────── */
+
+/**
+ * Four or more calls to the same tool, as one line that opens.
+ *
+ * An agent finding its way around a project reads eight files, and
+ * eight rows of `Read` push the answer under them off the screen.
+ * They are one act of reading and they are drawn as one — until
+ * somebody wants the detail, which is a click.
+ *
+ * Shut by default. The run exists because the individual rows were
+ * noise; opening it by default would be the same noise with an extra
+ * control above it.
+ */
+function ToolRun({ run }: { run: Extract<Rendered, { kind: "run" }> }) {
+  const [open, setOpen] = useState(false);
+
+  if (open) {
+    return (
+      <>
+        <button
+          type="button"
+          className="figy-run-head open"
+          onClick={() => setOpen(false)}
+          aria-expanded
+        >
+          <span className="figy-caret">▾</span>
+          {run.rows.length} {run.name} calls
+        </button>
+        {run.rows.map((row, i) => (
+          <ToolCall tool={row} key={`${run.id}-${i}`} />
+        ))}
+      </>
+    );
+  }
+
+  const Icon = iconFor(run.tool);
+  const cls = run.rows[0]?.cls ?? "unknown";
+
+  return (
+    <div className="figy-tool">
+      <button
+        type="button"
+        className={`figy-tool-row expandable ${cls}`}
+        onClick={() => setOpen(true)}
+        aria-expanded={false}
+      >
+        <span className="figy-tool-icon" aria-hidden>
+          <Icon size={13} strokeWidth={1.75} />
+        </span>
+        <span className="figy-tool-name">{run.name}</span>
+        {/*
+          What they were, not how many there were. Four paths is the
+          fact somebody wants from a run of four reads; "4 calls" is
+          the fact they would have counted for themselves.
+        */}
+        <span className="figy-tool-what">
+          <span className="figy-tool-target">{subjects(run.rows)}</span>
+        </span>
+        <span className="figy-tool-scale">
+          <span className="figy-tool-size">{run.rows.length} calls</span>
+          <span className="figy-caret">▸</span>
+        </span>
+      </button>
+    </div>
+  );
+}
+
+/**
+ * What a run touched, in the width of one row.
+ *
+ * The tails of the paths, because the tail is what identifies a file
+ * and the head is what every path in a project has in common.
+ */
+function subjects(rows: ToolRow[]): string {
+  const names = rows
+    .map((row) => row.target.split("/").filter(Boolean).pop() ?? row.target)
+    .filter(Boolean);
+  const shown = names.slice(0, 3).join(", ");
+  return names.length > 3 ? `${shown} and ${names.length - 3} more` : shown;
+}
+
+/**
+ * The transcript, grouped.
+ *
+ * A component rather than a loop in each surface, because there were
+ * two identical loops — the window's and the editor panel's — and the
+ * grouping would have had to be written into both.
+ */
+export function Transcript({
+  blocks,
+  onAction,
+}: {
+  blocks: Block[];
+  onAction: (label: string) => void;
+}) {
+  return (
+    <>
+      {groupRuns(blocks).map((item) =>
+        item.kind === "run" ? (
+          <ToolRun run={item} key={`run-${item.id}`} />
+        ) : (
+          <BlockView block={item.block} onAction={onAction} key={item.block.id} />
+        )
+      )}
+    </>
+  );
+}
 
 /** The union, dispatched. Keeps the switch out of the window itself. */
 export function BlockView({

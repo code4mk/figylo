@@ -11,6 +11,71 @@
 //! from a cut one, so it re-runs the call with a query it has to guess at,
 //! and pays for both. An explicit one tells it what to do instead.
 
+/* ─── The headline ───────────────────────────────────────────────────────── */
+
+/// One grammar for twenty-six tools:
+///
+/// > `<subject> — <outcome>[, <scale>]`
+///
+/// Before this there were seven. `read` wrote a parenthetical, `grep`
+/// led with a count, `edit` narrated in the past tense, `bash` gave an
+/// outcome with no subject at all, and `delete` announced itself with
+/// `move`'s verb. Each was a reasonable local decision and the set was
+/// not a product — a transcript of twenty rows read as twenty
+/// different programs reporting in.
+///
+/// The parts, and why they are in this order:
+///
+/// - **subject** — the path, pattern, command, job id, sha or URL. The
+///   thing the call was about, written the way the model would have to
+///   write it to call again. It goes first because a transcript is
+///   scanned down the left edge.
+/// - **outcome** — what happened, as a fact rather than as a boast:
+///   `12 matches`, `exit 0 in 27.0s`, `3 problems`. Not `Edited x` —
+///   that is the agent telling you what a good agent it was.
+/// - **scale** — the number that decides whether to open the row.
+///
+/// No trailing stop. It is a label, not a sentence, and a full stop at
+/// the end of a row is a speck nobody can click.
+pub fn headline(subject: &str, outcome: &str) -> String {
+    let subject = subject.trim();
+    if subject.is_empty() {
+        return outcome.trim().to_string();
+    }
+    format!("{subject} — {}", outcome.trim())
+}
+
+/// The same, with the number that says whether to open the row.
+pub fn headline_with(subject: &str, outcome: &str, scale: &str) -> String {
+    let scale = scale.trim();
+    if scale.is_empty() {
+        return headline(subject, outcome);
+    }
+    format!("{}, {scale}", headline(subject, outcome))
+}
+
+/// How long a headline may be before it is cut.
+///
+/// It has to fit on one row beside a verb, a reason and a caret, in a
+/// panel that can be three hundred pixels wide. A hundred characters
+/// is already more than that shows; past it the string is costing
+/// tokens to be truncated by CSS.
+pub const MAX_HEADLINE: usize = 100;
+
+/// A piece of a headline, short enough to leave room for the rest.
+///
+/// For the parts that come from outside — a question somebody typed, a
+/// commit subject, a sub-agent's answer. A path or an exit code needs
+/// no help; a 400-character question does.
+pub fn clip_part(text: &str, max: usize) -> String {
+    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if flat.chars().count() <= max {
+        return flat;
+    }
+    let kept: String = flat.chars().take(max.saturating_sub(1)).collect();
+    format!("{}…", kept.trim_end())
+}
+
 /// Rough tokens for a string, for the caps below.
 ///
 /// Four bytes to a token is the usual English approximation and it is wrong

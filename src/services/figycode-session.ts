@@ -17,12 +17,14 @@ import type {
   Block,
   DiffLine,
   Prompt,
+  Severity,
   TodoItem,
-  ToolKind,
+  ToolClass,
   ToolRow,
+  ToolView,
 } from "./figycode-blocks";
 import { partialString, todosFromText } from "./figycode-blocks";
-import { addedLines, lineDiff } from "./figycode-diff";
+import { addedLines, lineDiff, unifiedDiff } from "./figycode-diff";
 
 /** A question the run has stopped on, waiting for the user. */
 export interface LivePrompt {
@@ -56,7 +58,19 @@ export interface SessionState {
   blocks: Block[];
   live: LivePrompt | null;
   running: boolean;
-  /** What the spinner says. */
+  /**
+   * What the spinner says *instead of* a verb.
+   *
+   * Empty almost always, and that is the normal case: the running
+   * line shows a rotating verb, because the row for whatever is
+   * happening is on screen directly above it with a spinner of its
+   * own, and `Grep…` under `◇ Grep src/…` is the same word twice.
+   *
+   * Non-empty only when the session has something to say that
+   * nothing else on screen is saying — a retry, a compaction. Those
+   * take the line, because a whimsical verb over a rate limit is the
+   * window hiding the one fact somebody needs.
+   */
   status: string;
   /** The last turn's accounting, for the status bar. */
   usage: {
@@ -87,7 +101,7 @@ export function emptySession(): SessionState {
     blocks: [],
     live: null,
     running: false,
-    status: "Working…",
+    status: "",
     usage: null,
     spent: 0,
     streamed: 0,
@@ -131,7 +145,7 @@ export function pushUser(
       : state.blocks,
     nextId: shown ? state.nextId + 1 : state.nextId,
     running: true,
-    status: "Working…",
+    status: "",
     streamed: 0,
     live: null,
   };
@@ -159,6 +173,16 @@ export function resumeSession(messages: PastMessage[], spentUsd: number): Sessio
   let nextId = 1;
   /** Where each call's row landed, so its result can find it. */
   const rowOf = new Map<string, number>();
+  /**
+   * What the tool was actually called, which the row no longer says.
+   *
+   * The row carries the *written* name — `To-dos`, `Git log` — and how a
+   * result is read depends on the registry name underneath it. Comparing
+   * against `title("todo_write")`, which is what this used to do, broke
+   * the moment a tool's written name stopped being a function of its
+   * registry name.
+   */
+  const nameOf = new Map<string, string>();
 
   for (const message of messages) {
     if (message.role === "system") continue;
@@ -174,12 +198,14 @@ export function resumeSession(messages: PastMessage[], spentUsd: number): Sessio
       }
       for (const call of message.calls) {
         rowOf.set(call.id, blocks.length);
+        nameOf.set(call.id, call.name);
         blocks.push({
           id: nextId++,
           kind: "tool",
           callId: call.id,
           tool: {
-            kind: kindOf(call.name),
+            tool: call.name,
+            cls: classOf(call.name),
             name: title(call.name),
             target: subjectOf(call.name, call.arguments),
           },
@@ -192,6 +218,7 @@ export function resumeSession(messages: PastMessage[], spentUsd: number): Sessio
     const at = message.answers != null ? rowOf.get(message.answers) : undefined;
     const block = at != null ? blocks[at] : undefined;
     if (!block || block.kind !== "tool") continue;
+    const called = (message.answers != null ? nameOf.get(message.answers) : "") ?? "";
 
     /*
       The plan, recovered from the only copy that was kept.
@@ -201,7 +228,7 @@ export function resumeSession(messages: PastMessage[], spentUsd: number): Sessio
       The row it was going to be becomes the list, and the earlier copy
       goes, exactly as it would have live.
     */
-    if (block.tool.name === title("todo_write")) {
+    if (called === "todo_write") {
       const items = todosFromText(message.content);
       if (items.length > 0) {
         // Earlier copies are emptied here and dropped below, so the one
@@ -217,7 +244,35 @@ export function resumeSession(messages: PastMessage[], spentUsd: number): Sessio
 
     blocks[at as number] = {
       ...block,
-      tool: { ...block.tool, meta: summarise(message.content), ...body(message.content, null) },
+      /*
+        A stored result says where its headline ends, the same as a
+        live one.
+
+        It is stored beside the text rather than derived from it, and
+        it does not go to the provider — `as_openai` never writes it,
+        so the conversation the model re-reads is unchanged. Without
+        it a resumed transcript had to guess that line 1 was the
+        summary, which is the guess this whole change removed: a
+        `git_log` of ten commits opened to nine, again, on every
+        conversation anybody picked back up.
+
+        A conversation stored before the field existed has no headline
+        and falls back to the first line, which is what the window did
+        for everything until now.
+      */
+      tool: {
+        ...block.tool,
+        meta: message.headline ?? firstLine(message.content),
+        // The *whole* first line as the fallback, not the shortened
+        // one the row shows: `body` strips the headline by matching
+        // it, and a summary cut at 120 characters would match nothing
+        // and leave the line in twice.
+        ...body(
+          message.content,
+          null,
+          message.headline ?? message.content.split("\n")[0] ?? ""
+        ),
+      },
     };
   }
 
@@ -237,34 +292,121 @@ export function resumeSession(messages: PastMessage[], spentUsd: number): Sessio
  * Which glyph a tool row wears: hollow for the ones that only look, filled
  * for the ones that change something. The distinction is what a reader
  * scans for, so it is carried by the shape rather than by the verb.
+ *
+ * **Every tool in the registry is named here**, and that is the point of
+ * the table. It was a `switch` with eleven cases and a `default` of
+ * `"bash"`, so the fifteen it did not name all came out filled and amber —
+ * the mark that means *this changed something* — and twelve of them change
+ * nothing at all. Every git read, all three language-server tools, both
+ * web tools and the two that look at a background job were drawn exactly
+ * like `git_commit`.
+ *
+ * A default cannot be right for both halves of a registry, so there is a
+ * table instead and `tools/mod.rs` has a test that fails when a tool is
+ * added without a row in it.
+ *
+ * The two `net` tools are hollow: the glyph's question is whether the
+ * project changed, and fetching a page does not change it. Leaving the
+ * machine is a different fact and it gets its own colour in phase 4 of
+ * `docs/figy-code-plan/TOOL-TASKS.md`; until then the permission card is
+ * where that is said, which is where it matters.
  */
-function kindOf(tool: string): ToolKind {
-  switch (tool) {
-    case "read":
-    case "ls":
-      return "read";
-    case "grep":
-    // A sub-agent is a search with a model in it: it reads, it reports,
-    // and it changes nothing.
-    case "task":
-      return "search";
-    case "ask_user":
-    case "plan":
-    case "todo_write":
-      return "read";
-    case "edit":
-    case "move":
-    case "delete":
-      return "edit";
-    case "write":
-      return "write";
-    default:
-      return "bash";
-  }
+export const TOOL_CLASS: Record<string, ToolClass> = {
+  read: "read",
+  grep: "read",
+  glob: "read",
+  ls: "read",
+  // A sub-agent reads, reports, and changes nothing.
+  task: "read",
+  ask_user: "read",
+  plan: "read",
+  todo_write: "read",
+  definition: "read",
+  references: "read",
+  diagnostics: "read",
+  // A glance at a job, and a wait on one. Neither starts anything.
+  bash_output: "read",
+  bash_wait: "read",
+  git_status: "read",
+  git_diff: "read",
+  git_log: "read",
+  git_blame: "read",
+  git_show: "read",
+  edit: "write",
+  write: "write",
+  move: "write",
+  delete: "write",
+  git_commit: "write",
+  bash: "exec",
+  bash_kill: "exec",
+  search_web: "net",
+  fetch_url: "net",
+};
+
+/**
+ * What a call does to the world, when nothing told us.
+ *
+ * A live turn is sent the class with the call — `ToolSpec` is where it
+ * is declared and the loop reads it there. This table is for the
+ * other case: a conversation picked back up, which has the tool's
+ * name and nothing else.
+ *
+ * `undefined` rather than a guess for a name that is in neither. That
+ * is a model inventing a tool, and a row that says so is better than
+ * a row that quietly picks a colour.
+ */
+function classOf(tool: string): ToolClass | undefined {
+  return TOOL_CLASS[tool];
 }
 
-/** `read` → `Read`, `bash_output` → `Bash output`. */
+/**
+ * What the row calls a tool.
+ *
+ * It was `tool.replace(/_/g, " ")` with the first letter upper-cased,
+ * which is how a transcript comes to say **Fetch url**, **Todo write** and
+ * **Search web**. The names are read by a person, several times a turn, in
+ * the one part of this window nobody can avoid looking at — so they are
+ * written out rather than derived.
+ *
+ * Short where a short word is unambiguous. The subject beside it carries
+ * the rest: `Wait job-3`, `Fetch example.com/docs`.
+ */
+export const TOOL_NAME: Record<string, string> = {
+  read: "Read",
+  grep: "Grep",
+  glob: "Glob",
+  ls: "List",
+  edit: "Edit",
+  write: "Write",
+  move: "Move",
+  delete: "Delete",
+  bash: "Bash",
+  bash_output: "Output",
+  bash_wait: "Wait",
+  bash_kill: "Stop",
+  definition: "Definition",
+  references: "References",
+  diagnostics: "Diagnostics",
+  search_web: "Web search",
+  fetch_url: "Fetch",
+  git_status: "Git status",
+  git_diff: "Git diff",
+  git_log: "Git log",
+  git_blame: "Git blame",
+  git_show: "Git show",
+  git_commit: "Git commit",
+  // `plan` is the one the model proposes and this is the list it keeps,
+  // so they must not both be called "Plan".
+  todo_write: "To-dos",
+  ask_user: "Ask",
+  plan: "Plan",
+  task: "Task",
+};
+
+/** `read` → `Read`. An unknown name falls back to what it is called. */
 function title(tool: string): string {
+  const written = TOOL_NAME[tool];
+  if (written) return written;
   const words = tool.replace(/_/g, " ");
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
@@ -346,7 +488,13 @@ export function applyEvent(state: SessionState, event: TurnEvent): SessionState 
     case "toolStarted":
       return {
         ...state,
-        status: `${title(event.name)}…`,
+        /*
+          No status. The row this event just created says `Grep` with
+          a spinner on it, and repeating that under the composer was
+          a label that flickered through six tool names in four
+          seconds while saying nothing the transcript did not.
+        */
+        status: "",
         blocks: [
           ...state.blocks,
           {
@@ -354,7 +502,11 @@ export function applyEvent(state: SessionState, event: TurnEvent): SessionState 
             kind: "tool",
             callId: event.id,
             tool: {
-              kind: kindOf(event.name),
+              tool: event.name,
+              // Sent with the call. The window used to work it out
+              // from a table of its own and default anything it did
+              // not know to "this changed something".
+              cls: event.class ?? classOf(event.name),
               name: title(event.name),
               target: "",
               running: true,
@@ -404,7 +556,14 @@ export function applyEvent(state: SessionState, event: TurnEvent): SessionState 
         live: undefined,
         writing: undefined,
         args: undefined,
-        meta: summarise(event.text),
+        /*
+          The summary the tool wrote, not the one the window guessed.
+
+          A result that arrives without one is a backend older than
+          this field, which is a case worth surviving rather than
+          crashing on: fall back to what the window always did.
+        */
+        meta: event.headline ?? firstLine(event.text),
         /*
           The body, so every row can be opened.
 
@@ -414,7 +573,9 @@ export function applyEvent(state: SessionState, event: TurnEvent): SessionState 
           difference between watching an agent work and watching it claim
           to have worked.
         */
-        ...body(event.text, event.detail),
+        // Same fallback as the row's: with no headline to go by, the
+        // body starts after line 1, which is what it always did.
+        ...body(event.text, event.detail, event.headline ?? event.text.split("\n")[0] ?? ""),
         ...fromDetail(event.detail),
       }));
     }
@@ -444,7 +605,8 @@ export function applyEvent(state: SessionState, event: TurnEvent): SessionState 
               kind: "tool",
               callId: event.id,
               tool: {
-                kind: kindOf(event.name),
+                tool: event.name,
+                cls: classOf(event.name),
                 name: title(event.name),
                 target: event.target,
                 why: event.why || undefined,
@@ -772,7 +934,7 @@ const LIVE_LINES = 8;
  * a command's output, a page's text — is already laid out the way it
  * should be read.
  */
-function body(text: string, detail: unknown): Partial<ToolRow> {
+function body(text: string, detail: unknown, headline: string): Partial<ToolRow> {
   const d = (detail && typeof detail === "object" ? detail : {}) as Record<string, unknown>;
 
   if (typeof d.old === "string" && typeof d.new === "string") {
@@ -785,9 +947,37 @@ function body(text: string, detail: unknown): Partial<ToolRow> {
     return { diff };
   }
 
-  // The first line is the summary on the row itself; repeating it inside
-  // the body is a heading nobody asked for.
-  const rest = text.split("\n").slice(1).filter((line) => line.trim().length > 0);
+  // A unified diff, coloured by the same component an edit uses, so
+  // `git_diff` and `edit` answer "what changed" the same way.
+  if (d.view === "diff" && typeof d.diff === "string" && d.diff.trim()) {
+    const diff = unifiedDiff(d.diff);
+    if (diff.length > 0) return { diff };
+  }
+
+  // Everything the tool said it was. Falls through to the plain text
+  // below when there is no view, which is what makes these shippable
+  // one tool at a time.
+  const view = viewOf(detail);
+  if (view) return { view };
+
+  /*
+    Everything under the headline.
+
+    The tool said where that line ends, so this takes the text after
+    it rather than guessing that it was line 1. The guess was right
+    for twenty-one tools and a silent deletion for the five that
+    opened with content — `git_log` of ten commits opened to nine.
+
+    A result with no headline at all is a stored conversation from
+    before the field existed: the whole text is the body, and the row
+    keeps the old first-line summary. Losing a line on a transcript
+    somebody is re-reading is better than hiding one on every new
+    turn, and this is the only place the old shape survives.
+  */
+  const rest = (headline && text.startsWith(headline) ? text.slice(headline.length) : text)
+    .split("\n")
+    .filter((line) => line.trim().length > 0);
+
   if (rest.length === 0) return {};
   return {
     output:
@@ -798,15 +988,15 @@ function body(text: string, detail: unknown): Partial<ToolRow> {
 }
 
 /**
- * The first line of a tool's result, as the row's summary.
+ * The row's summary, for a result that did not bring one.
  *
- * The whole result is in the conversation and costs tokens there; showing
- * it again in the row would be a wall of text per call. The first line is
- * what every tool here writes its headline on — and it names its own
- * subject, which is why the row drops the target once this arrives
- * rather than printing the path twice.
+ * Only `resumeSession` needs this now. A live turn is told the
+ * headline by the tool that wrote it; a conversation stored before
+ * that field existed has nothing but the text, and its first line is
+ * the best guess available — which is exactly what the window used to
+ * do for everything.
  */
-function summarise(text: string): string {
+function firstLine(text: string): string {
   const first = text.split("\n").find((line) => line.trim()) ?? "";
   return first.length > 120 ? `${first.slice(0, 119)}…` : first;
 }
@@ -844,7 +1034,283 @@ function fromDetail(detail: unknown): Partial<ToolRow> {
   if (typeof d.pattern === "string") out.target = d.pattern;
   if (typeof d.added === "number") out.added = d.added;
   if (typeof d.removed === "number") out.removed = d.removed;
+  const scale = scaleOf(d);
+  if (scale) out.scale = scale;
   return out;
+}
+
+/* ─── Runs of the same call ───────────────────────────────────────────────── */
+
+/**
+ * How many of the same call in a row before they become one line.
+ *
+ * Three is the threshold because three is still a list somebody can
+ * take in, and because the fourth is where a run stops being work and
+ * starts being scrollback: an agent finding its way around a project
+ * reads eight files, and eight rows of `Read` push the answer under
+ * them off the screen.
+ */
+export const RUN_FROM = 4;
+
+/** A block to draw, or a run of them drawn as one. */
+export type Rendered =
+  | { kind: "block"; block: Block }
+  | {
+      kind: "run";
+      /** The first row's id, so the run is keyed stably. */
+      id: number;
+      /** The registry name they share, for the icon. */
+      tool: string;
+      /** The written name they share. */
+      name: string;
+      rows: ToolRow[];
+    };
+
+/**
+ * Consecutive calls to the same tool, folded into one row.
+ *
+ * The single biggest reduction in transcript noise available, and it
+ * is only possible now: before the rows lined up, a run of them did
+ * not read as a run of anything, so there was nothing to fold.
+ *
+ * **A run is never allowed to hide something.** A call that failed,
+ * one that was refused, and one still going all break the run — those
+ * are the rows somebody is looking for, and burying the one red row in
+ * a run of eight greys is worse than the eight greys. So is folding a
+ * row whose result nobody has seen yet: a run that collapses while it
+ * grows is a transcript that moves under the reader.
+ */
+export function groupRuns(blocks: Block[]): Rendered[] {
+  const out: Rendered[] = [];
+  let run: { id: number; tool: string; name: string; rows: ToolRow[] } | null = null;
+
+  const flush = () => {
+    if (!run) return;
+    // Under the threshold it goes back to being ordinary rows: a
+    // "show 2 calls" control is more work to read than two calls.
+    if (run.rows.length >= RUN_FROM) out.push({ kind: "run", ...run });
+    else {
+      for (const row of run.rows) {
+        out.push({ kind: "block", block: blockOf(row) });
+      }
+    }
+    run = null;
+  };
+
+  /** The block a collected row came from, kept so ids survive. */
+  const sources = new Map<ToolRow, Block>();
+  const blockOf = (row: ToolRow): Block => sources.get(row)!;
+
+  for (const block of blocks) {
+    const foldable =
+      block.kind === "tool" &&
+      !block.tool.running &&
+      !block.tool.failed &&
+      !block.tool.refused;
+
+    if (!foldable || block.kind !== "tool") {
+      flush();
+      out.push({ kind: "block", block });
+      continue;
+    }
+
+    sources.set(block.tool, block);
+    if (run && run.tool === block.tool.tool) {
+      run.rows.push(block.tool);
+      continue;
+    }
+    flush();
+    run = {
+      id: block.id,
+      tool: block.tool.tool,
+      name: block.tool.name,
+      rows: [block.tool],
+    };
+  }
+  flush();
+
+  return out;
+}
+
+/* ─── The structured half of a result ─────────────────────────────────────── */
+
+/**
+ * `detail`, read as something to draw — or `null`, which means the
+ * `<pre>` draws it.
+ *
+ * Everything here is validated rather than cast. `detail` crosses an
+ * IPC boundary from a backend that may be a different version from
+ * this window, so a field that is missing or the wrong type has to
+ * mean "fall back" and never "throw inside a reducer" — a render that
+ * crashes takes the whole transcript with it, including the rows that
+ * were fine.
+ *
+ * That is also what makes the views shippable one tool at a time: a
+ * result with no `view`, or a `view` this window has not heard of,
+ * renders exactly as it did before.
+ */
+export function viewOf(detail: unknown): ToolView | null {
+  if (!detail || typeof detail !== "object") return null;
+  const d = detail as Record<string, unknown>;
+
+  switch (d.view) {
+    case "matches": {
+      const hits = rows(d.hits, (row) => {
+        const path = str(row.path);
+        const line = num(row.line);
+        if (path === null || line === null) return null;
+        return { path, line, text: str(row.text) ?? "" };
+      });
+      return hits.length > 0 ? { kind: "matches", hits, more: num(d.more) ?? 0 } : null;
+    }
+
+    case "problems": {
+      const items = rows(d.items, (row) => {
+        const line = num(row.line);
+        if (line === null) return null;
+        const raw = str(row.severity);
+        const severity: Severity =
+          raw === "error" || raw === "warning" || raw === "note" ? raw : "hint";
+        return { line, severity, message: str(row.message) ?? "" };
+      });
+      return items.length > 0 ? { kind: "problems", items } : null;
+    }
+
+    case "terminal": {
+      const lines = Array.isArray(d.lines)
+        ? d.lines.filter((line): line is string => typeof line === "string")
+        : [];
+      return {
+        kind: "terminal",
+        cmd: str(d.cmd) ?? "",
+        status: num(d.status),
+        lines,
+        more: num(d.more) ?? 0,
+      };
+    }
+
+    case "files": {
+      const items = rows(d.items, (row) => {
+        const path = str(row.path);
+        if (path === null) return null;
+        return {
+          path,
+          // Two spaces is `git status --short` for "nothing here",
+          // and a blank badge is better than two blank cells.
+          status: (str(row.status) ?? "").trim() || undefined,
+          added: num(row.added) ?? undefined,
+          removed: num(row.removed) ?? undefined,
+        };
+      });
+      return items.length > 0 ? { kind: "files", items } : null;
+    }
+
+    case "commits": {
+      const items = rows(d.items, (row) => {
+        const sha = str(row.sha);
+        if (sha === null) return null;
+        return {
+          sha,
+          date: str(row.date) ?? "",
+          author: str(row.author) ?? "",
+          subject: str(row.subject) ?? "",
+          unpushed: row.unpushed === true,
+        };
+      });
+      return items.length > 0 ? { kind: "commits", items } : null;
+    }
+
+    case "tree": {
+      const entries = rows(d.entries, (row) => {
+        const name = str(row.name);
+        if (name === null) return null;
+        return { name, dir: row.dir === true, size: str(row.size) ?? "" };
+      });
+      return entries.length > 0 ? { kind: "tree", entries } : null;
+    }
+
+    case "results": {
+      const items = rows(d.items, (row) => {
+        const url = str(row.url);
+        if (url === null) return null;
+        return {
+          title: str(row.title) ?? url,
+          url,
+          snippet: str(row.snippet) ?? "",
+          published: str(row.published) ?? "",
+        };
+      });
+      return items.length > 0 ? { kind: "results", items } : null;
+    }
+
+    default:
+      return null;
+  }
+}
+
+/** A string field, or `null` when it is missing or something else. */
+function str(value: unknown): string | null {
+  return typeof value === "string" ? value : null;
+}
+
+/** A number field, or `null`. */
+function num(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+/**
+ * An array of objects, mapped, with anything unreadable dropped.
+ *
+ * One bad row loses that row rather than the view. A result of twenty
+ * matches where the nineteenth arrived malformed is still nineteen
+ * matches worth drawing.
+ */
+function rows<T>(value: unknown, read: (row: Record<string, unknown>) => T | null): T[] {
+  if (!Array.isArray(value)) return [];
+  const out: T[] = [];
+  for (const row of value) {
+    if (!row || typeof row !== "object") continue;
+    const one = read(row as Record<string, unknown>);
+    if (one) out.push(one);
+  }
+  return out;
+}
+
+/**
+ * How much is in a result, in the tool's own units.
+ *
+ * The row said `18 lines` for everything, counted off the text it had
+ * been handed — a fact about the box, not about the work. These are
+ * the counts the tools already report and the window already
+ * discarded: `12 matches`, `3 problems`, `10 commits`.
+ *
+ * Ordered by how specific each is, because several tools report more
+ * than one. `grep` sends `matches` and `files`; the matches are what
+ * somebody opens the row for.
+ */
+function scaleOf(d: Record<string, unknown>): string | null {
+  const n = (key: string): number | null =>
+    typeof d[key] === "number" ? (d[key] as number) : null;
+  const plural = (count: number, one: string, many = `${one}s`) =>
+    `${count} ${count === 1 ? one : many}`;
+
+  const matches = n("matches");
+  if (matches !== null) return plural(matches, "match", "matches");
+  const count = n("count");
+  // `references` and `diagnostics` both send `count`, and they are
+  // counting different things — the `problems` key tells them apart.
+  if (count !== null) return plural(count, d.errors !== undefined ? "problem" : "reference");
+  const commits = n("commits");
+  if (commits !== null) return plural(commits, "commit");
+  const files = n("files");
+  if (files !== null) return plural(files, "file");
+  const changed = n("changed");
+  if (changed !== null) return plural(changed, "file");
+  const total = n("total");
+  if (total !== null) return plural(total, "line");
+  const lines = n("lines");
+  if (lines !== null) return plural(lines, "line");
+  return null;
 }
 
 /* ─── Permission questions ────────────────────────────────────────────────── */
@@ -867,8 +1333,38 @@ export function promptFor(
     return typeof value === "string" ? value : "";
   };
 
-  if (tool === "bash" || tool === "bash_kill") {
-    const command = text("cmd") || text("id");
+  /*
+    Stopping a job is not running a command.
+
+    `bash_kill` shared `bash`'s card, so it showed a job id under
+    "Bash command" and asked "Run this command?" about stopping
+    something — the one card in the window that described the
+    opposite of what the button did.
+  */
+  if (tool === "bash_kill") {
+    const job = text("id");
+    return {
+      kind: "approval",
+      id,
+      rememberKey: null,
+      prompt: {
+        variant: "bash",
+        tool,
+        title: "Stop a background job",
+        question: questionFor(tool, job),
+        subtitle: job,
+        options: [
+          { label: "Yes, stop it", effect: "once" },
+          { label: "No, leave it running", chord: "esc" },
+        ],
+        footer: "↑↓ select · ↵ confirm · esc to say no",
+        denyIndex: 1,
+      },
+    };
+  }
+
+  if (tool === "bash") {
+    const command = text("cmd");
     const head = command.split(/\s+/).slice(0, 2).join(" ");
     return {
       kind: "approval",
@@ -876,13 +1372,14 @@ export function promptFor(
       rememberKey: head ? `${tool}:${head}` : null,
       prompt: {
         variant: "bash",
+        tool,
         title: "Bash command",
         question: args.background ? "Start this in the background?" : "Run this command?",
         command,
         facts: `in the project folder${args.background ? " · in the background" : ""}`,
         options: [
-          { label: "Yes" },
-          { label: `Yes, and don't ask again for ${head}` },
+          { label: "Yes", effect: "once" },
+          { label: `Yes, and don't ask again for ${head}`, effect: "remember" },
           { label: "No, tell FigyCode what to do instead", chord: "esc" },
         ],
         footer: "↑↓ select · ↵ confirm · esc to say no",
@@ -901,14 +1398,19 @@ export function promptFor(
       rememberKey: null,
       prompt: {
         variant: "edit",
+        tool,
         title: `${title(tool)} ${path}`,
         question: questionFor(tool, path),
         // The same view the row will show once it has run, so saying yes
         // does not change what you were looking at.
         diff: old || replacement ? lineDiff(old, replacement) : undefined,
         options: [
-          { label: "Yes" },
-          { label: "Yes, allow all edits this session", chord: "shift+tab" },
+          { label: "Yes", effect: "once" },
+          {
+            label: "Yes, allow all edits this session",
+            chord: "shift+tab",
+            effect: "acceptEdits",
+          },
           { label: "No, tell FigyCode what to change", chord: "esc" },
         ],
         footer: "↑↓ select · ↵ confirm",
@@ -923,12 +1425,13 @@ export function promptFor(
     rememberKey: tool,
     prompt: {
       variant: "question",
+      tool,
       title: title(tool),
       question: questionFor(tool, subjectOf(tool, args)),
       subtitle: subjectOf(tool, args),
       options: [
-        { label: "Yes" },
-        { label: `Yes, and don't ask again for ${tool}` },
+        { label: "Yes", effect: "once" },
+        { label: `Yes, and don't ask again for ${title(tool)}`, effect: "remember" },
         { label: "No", chord: "esc" },
       ],
       footer: "↑↓ select · ↵ confirm · esc to say no",
@@ -960,29 +1463,71 @@ function questionFor(tool: string, subject: string): string {
       return `Search the web for “${subject}”?`;
     case "fetch_url":
       return `Fetch ${name}?`;
+    /*
+      The two that used to fall through.
+
+      `git_commit` showed `Run git_commit on …?` — the registry name,
+      raw, to the person being asked. And it is the one write whose
+      subject is not a file, so naming the thing rather than the tool
+      means naming what it writes to: the history.
+    */
+    case "git_commit":
+      return "Commit this to the repository's history?";
+    case "bash_kill":
+      return `Stop ${subject || "this job"}?`;
     default:
-      return `Run ${tool}${subject ? ` on ${name}` : ""}?`;
+      /*
+        A tool the window has no sentence for, which is a tool added
+        without one. It gets the written name rather than the
+        registry name — `Run Git commit on …?` reads as unfinished,
+        where `Run git_commit on …?` reads as a leak.
+      */
+      return `Run ${title(tool)}${subject ? ` on ${name}` : ""}?`;
   }
 }
 
 /**
- * What an answer means: whether to run it, and what to remember.
+ * Every tool that can stop and ask, and the sentence it asks with.
  *
- * Option 1 is always yes-once and the deny index is always no; the middle
- * option is the only one that varies, and it is the only one that writes
- * anything down.
+ * Exported for the test that walks it: the question for a tool that
+ * can ask must not be the fallback, because the fallback is the one
+ * that shows somebody a registry name.
+ */
+export const ASKING_TOOLS = [
+  "edit",
+  "write",
+  "move",
+  "delete",
+  "git_commit",
+  "bash",
+  "bash_kill",
+  "search_web",
+  "fetch_url",
+] as const;
+
+/**
+ * What an answer means: whether to run it, what to remember, and
+ * whether it changes the mode.
+ *
+ * All three now come off the option itself. This used to infer them:
+ * the memory from the answer being *index 1*, and the mode change
+ * from `/allow all edits/i` over the button's text. Both were true
+ * and both were one copy-edit away from silently not being — reword
+ * a button and the mode stops changing, add an option and the wrong
+ * one starts remembering, and neither failure says anything out
+ * loud.
  */
 export function answerOf(
   live: LivePrompt,
   index: number
 ): { allow: boolean; remember?: string; acceptEdits: boolean } {
   if (index === live.prompt.denyIndex) return { allow: false, acceptEdits: false };
-  const label = live.prompt.options[index]?.label ?? "";
+  const effect = live.prompt.options[index]?.effect ?? "once";
   return {
     allow: true,
-    remember: index === 1 ? live.rememberKey ?? undefined : undefined,
-    // The edit card's middle option is a mode change rather than a memory:
-    // "all edits this session" is exactly what acceptEdits means.
-    acceptEdits: /allow all edits/i.test(label),
+    remember: effect === "remember" ? live.rememberKey ?? undefined : undefined,
+    // A mode rather than a memory: "all edits this session" is
+    // exactly what acceptEdits means.
+    acceptEdits: effect === "acceptEdits",
   };
 }

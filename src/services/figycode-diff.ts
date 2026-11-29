@@ -53,6 +53,61 @@ export function lineDiff(before: string, after: string, startLine = 1): DiffLine
 }
 
 /** Every line of a new file, as additions. */
+/**
+ * A unified diff — what `git diff` prints — as rows to tint.
+ *
+ * `git_diff` is the one tool whose result is *already* a diff, and the
+ * window was printing it as grey monospace: the one place where two
+ * colours do more work than any amount of layout, rendered as though
+ * it were a log.
+ *
+ * Deliberately small. It reads the line numbers out of each `@@`
+ * header and counts from there, keeps the file headers as separators,
+ * and ignores everything else git can emit — `index` lines, modes,
+ * binary notices. A hunk it cannot read is a hunk that comes out as
+ * context, which is wrong in the direction of showing too much.
+ */
+export function unifiedDiff(text: string): DiffLine[] {
+  const out: DiffLine[] = [];
+  let line = 0;
+
+  for (const raw of text.split("\n")) {
+    // `+++ b/src/x.ts` — the name of the file the rows below belong
+    // to. Kept as a gap row so a multi-file diff does not read as one
+    // continuous file.
+    if (raw.startsWith("+++ ")) {
+      const path = raw.slice(4).replace(/^b\//, "");
+      if (out.length > 0) out.push({ no: null, sign: "…", text: "" });
+      out.push({ no: null, sign: " ", text: path });
+      continue;
+    }
+    if (raw.startsWith("--- ") || raw.startsWith("diff --git ") || raw.startsWith("index ")) {
+      continue;
+    }
+
+    // `@@ -12,7 +12,9 @@` — where the new side resumes.
+    const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(raw);
+    if (hunk) {
+      line = Number(hunk[1]);
+      out.push({ no: null, sign: "…", text: "" });
+      continue;
+    }
+
+    if (raw.startsWith("+")) {
+      out.push({ no: line, sign: "+", text: raw.slice(1) });
+      line += 1;
+    } else if (raw.startsWith("-")) {
+      // A removed line has no number on the new side.
+      out.push({ no: null, sign: "-", text: raw.slice(1) });
+    } else if (raw.startsWith(" ")) {
+      out.push({ no: line, sign: " ", text: raw.slice(1) });
+      line += 1;
+    }
+  }
+
+  return out;
+}
+
 export function addedLines(text: string, startLine = 1): DiffLine[] {
   return split(text).map((line, i) => ({ no: startLine + i, sign: "+" as const, text: line }));
 }

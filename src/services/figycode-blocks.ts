@@ -68,6 +68,90 @@ export function mentionAt(text: string, caret: number): { query: string; start: 
   return { query, start: at };
 }
 
+/**
+ * What a tool does to the world, as `agent/tools/mod.rs` spells it.
+ *
+ * Re-declared here rather than imported from `figycode-agent` because
+ * this file is the shape of what is drawn and that one is the shape of
+ * what crosses the wire; they agree, and a test says so.
+ */
+export type ToolClass = "read" | "write" | "exec" | "net";
+
+/* ─── What a result looks like when it is not just text ───────────────────── */
+
+/**
+ * The structured half of a tool's answer, as something to draw.
+ *
+ * `detail` has always carried this — every tool fills it, and it never
+ * enters the conversation, which is the whole reason it exists. The
+ * window read six keys of it and printed everything else as a
+ * monospace blob, so a grep's matches, a build's exit code and a
+ * commit list all arrived looking identical.
+ *
+ * Tagged by the tool rather than guessed at here, and **narrow on
+ * purpose**: a result whose `view` is missing or unknown falls back to
+ * the blob, which is what makes this shippable one tool at a time and
+ * safe against a backend that is newer than the window.
+ */
+export type ToolView =
+  /** `grep`, `references` — where something is, grouped by file. */
+  | { kind: "matches"; hits: Hit[]; more: number }
+  /** `diagnostics` — errors before warnings. */
+  | { kind: "problems"; items: Problem[] }
+  /** The `bash` family — a shell block with its exit code. */
+  | { kind: "terminal"; cmd: string; status: number | null; lines: string[]; more: number }
+  /** `git_status`, `git_show`, `git_commit`. */
+  | { kind: "files"; items: ChangedFile[] }
+  /** `git_log`. */
+  | { kind: "commits"; items: Commit[] }
+  /** `ls`. */
+  | { kind: "tree"; entries: Entry[] }
+  /** `search_web`. */
+  | { kind: "results"; items: WebResult[] };
+
+export interface Hit {
+  path: string;
+  line: number;
+  text: string;
+}
+
+export type Severity = "error" | "warning" | "note" | "hint";
+
+export interface Problem {
+  line: number;
+  severity: Severity;
+  message: string;
+}
+
+export interface ChangedFile {
+  path: string;
+  /** `git status --short`'s two letters, where there are any. */
+  status?: string;
+  added?: number;
+  removed?: number;
+}
+
+export interface Commit {
+  sha: string;
+  date: string;
+  author: string;
+  subject: string;
+  unpushed: boolean;
+}
+
+export interface Entry {
+  name: string;
+  dir: boolean;
+  size: string;
+}
+
+export interface WebResult {
+  title: string;
+  url: string;
+  snippet: string;
+  published: string;
+}
+
 /* ─── Permission modes ────────────────────────────────────────────────────── */
 
 /**
@@ -101,11 +185,28 @@ export interface DiffLine {
   text: string;
 }
 
-export type ToolKind = "read" | "search" | "edit" | "write" | "bash";
-
 export interface ToolRow {
-  kind: ToolKind;
-  /** `Read`, `Edit`, `Bash` — the verb, as the call was named. */
+  /**
+   * The registry name — `read`, `git_log`, `bash_wait`.
+   *
+   * Carried as well as the written name because it is what picks the
+   * row's icon, and because a written name is for reading rather than
+   * for switching on.
+   */
+  tool: string;
+  /**
+   * What the call does to the world, which is the row's one colour.
+   *
+   * This was `kind`, a five-value shape the window invented and
+   * defaulted to "changes something" — wrong for twelve of
+   * twenty-six tools. It is the backend's `Class` now: the thing the
+   * permission model already runs on, sent with the call.
+   *
+   * Undefined for a tool nothing recognises, which is a model
+   * inventing one.
+   */
+  cls?: ToolClass;
+  /** `Read`, `Edit`, `Bash` — the verb, as the row writes it. */
   name: string;
   /** The path, pattern or command it applies to. Empty while it streams. */
   target: string;
@@ -139,9 +240,28 @@ export interface ToolRow {
   live?: string[];
   /** The first line of the result, or the error. */
   meta?: string;
+  /**
+   * What is inside, in the tool's own units.
+   *
+   * `12 matches`, `3 problems`, `4 files`. The row used to count the
+   * lines it had been handed and say `18 lines`, which is a fact
+   * about the box rather than about the work — and the question
+   * somebody has before opening a row is how much work is in it.
+   *
+   * From `detail`, so only the tools that report a count have one.
+   */
+  scale?: string;
   added?: number;
   removed?: number;
   diff?: DiffLine[];
+  /**
+   * The result drawn as what it is, where the tool said what it is.
+   *
+   * Takes precedence over `output`, which stays as the fallback for
+   * every tool that has not been given a view and for a backend older
+   * than this field.
+   */
+  view?: ToolView;
   output?: string[];
   /** Still going: the row is drawn with a spinner rather than a glyph. */
   running?: boolean;
@@ -230,12 +350,37 @@ export interface Notice {
   actions?: NoticeAction[];
 }
 
+/**
+ * What saying yes to an option actually does, beyond this one call.
+ *
+ * - `once` — allow it, remember nothing. The default.
+ * - `remember` — allow it, and stop asking about this command or tool,
+ *   which is what `LivePrompt.rememberKey` names.
+ * - `acceptEdits` — allow it, and turn the session's mode to
+ *   accept-edits. Not a memory: a mode.
+ */
+export type OptionEffect = "once" | "remember" | "acceptEdits";
+
 export interface PromptOption {
   label: string;
   /** The quiet half of the line. */
   hint?: string;
   /** A chord that picks this option without arrowing to it. */
   chord?: string;
+  /**
+   * What this option means, declared rather than inferred.
+   *
+   * `answerOf` used to work it out by running `/allow all edits/i`
+   * over the label and by assuming option 1 was always the one that
+   * remembered. Both were true and both were one copy-edit from
+   * silently not being: rewording a button is the kind of change
+   * nobody tests, and the failure is quiet — a mode that does not
+   * change, or a permission remembered that should not have been.
+   *
+   * Absent on the options of a *question*, which are answers rather
+   * than permissions and never reach `answerOf`.
+   */
+  effect?: OptionEffect;
 }
 
 /**
@@ -253,6 +398,15 @@ export interface PromptOption {
  */
 export interface Prompt {
   variant: "edit" | "bash" | "question" | "plan";
+  /**
+   * The registry name of the call being approved, where there is one.
+   *
+   * Only so the card can wear that tool's icon — the same one the row
+   * will wear once it has run, so what you approved and what happened
+   * are visibly the same object. Absent on a question or a plan,
+   * which are not about a tool.
+   */
+  tool?: string;
   /** For `plan`: the steps being proposed, drawn above the decision. */
   steps?: string[];
   /** The proposal's heading: `Edit Dockerfile`, `Bash command`. */
@@ -412,6 +566,71 @@ export function formatElapsed(ms: number): string {
   const total = Math.max(0, Math.round(ms / 1000));
   if (total < 60) return `${total}s`;
   return `${Math.floor(total / 60)}m ${String(total % 60).padStart(2, "0")}s`;
+}
+
+/**
+ * What a diff weighs, in the row's one phrase.
+ *
+ * `7 changed` is right for an edit and wrong for `write`, whose diff
+ * is a whole new file: nothing was changed, seven lines were added,
+ * and a row saying "changed" about a file that did not exist a moment
+ * ago is the kind of small lie that costs trust in the rows that
+ * matter.
+ *
+ * So a diff that is all additions says so, one that is all removals
+ * says so, and a real mix keeps the count it always had.
+ */
+export function diffSize(diff: DiffLine[]): string {
+  const added = diff.filter((line) => line.sign === "+").length;
+  const removed = diff.filter((line) => line.sign === "-").length;
+  if (added > 0 && removed === 0) return `+${added}`;
+  if (removed > 0 && added === 0) return `-${removed}`;
+  return `${added + removed} changed`;
+}
+
+/**
+ * The number on the right of a row, or nothing when it would be the
+ * third copy of a number already on it.
+ *
+ * A screenshot of one `edit` row read:
+ *
+ * > `dummy-data.md — 1 replacement at line 1, +12…  · U…  +12  -12  14 changed`
+ *
+ * Three counts, two of which disagree — `+12 -12` comes from the
+ * tool's own `detail` and `14 changed` from counting the rendered
+ * diff rows — and a headline and a reason both cut to make room for
+ * them. A `read` row was quieter and no better: `dummy-data.md — 12
+ * lin…` on the left and `12 lines` on the right.
+ *
+ * So: if the row is already showing `+n −m`, the scale has nothing to
+ * add. If the headline already ends with the scale, neither does it.
+ * What is left is the case the scale was for — a count the headline
+ * does not carry, like `12 matches` beside `` `x` — 12 matches in 3
+ * files ``… which it also does carry, and so also goes.
+ */
+export function rowScale(tool: {
+  meta?: string;
+  added?: number;
+  removed?: number;
+  diff?: DiffLine[];
+  scale?: string;
+  output?: string[];
+}): string {
+  // `+12 -12` is the better form of the same fact: it says which way.
+  if (tool.added !== undefined || tool.removed !== undefined) return "";
+
+  const scale = tool.diff
+    ? diffSize(tool.diff)
+    : tool.scale
+      ? tool.scale
+      : tool.output
+        ? `${tool.output.length} lines`
+        : "";
+  if (!scale) return "";
+
+  // Said already, a few characters to the left.
+  if (tool.meta && tool.meta.includes(scale)) return "";
+  return scale;
 }
 
 /** `940`, `2.1k`, `31k`. One decimal only where it says something. */

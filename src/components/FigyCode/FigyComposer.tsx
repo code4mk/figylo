@@ -26,6 +26,7 @@ import {
 import { ArrowUp, AtSign, Slash, Square, Terminal, X } from "lucide-react";
 import { formatBytes, type Attachment } from "../../services/figycode-attach";
 import { formatDuration } from "../../services/figycode-background";
+import { nextVerb, VERB_MS } from "../../services/figycode-verbs";
 
 /* ─── The running line ────────────────────────────────────────────────────── */
 
@@ -34,14 +35,34 @@ export function RunningLine({
   elapsed,
   tokens,
 }: {
+  /**
+   * What the session has to say, or empty — which is almost always,
+   * and means a verb takes the line instead.
+   */
   label: string;
   elapsed: string;
   tokens: string;
 }) {
+  const verb = useWorkingVerb(!label);
+
   return (
     <div className="figy-running">
       <span className="figy-spinner" aria-hidden />
-      <span className="figy-running-label">{label}</span>
+      {/*
+        A word with nothing in it, which is the point.
+
+        This used to be the name of whichever tool started last —
+        `Grep…`, then `Read…`, then `Edit…` — a few pixels under the
+        row for that exact call, which says the same word beside a
+        spinner of its own. Six of them in four seconds reads as
+        flicker, not as information.
+
+        `aria-live` is deliberately absent: a label that changes
+        every three seconds is noise to a screen reader, and the
+        meaningful states — a retry, a compaction — arrive as `label`
+        and are what a reader needs.
+      */}
+      <span className="figy-running-label">{label || `${verb}…`}</span>
       <span className="figy-running-meta">
         {elapsed} · ↓ {tokens} tokens · esc to interrupt
       </span>
@@ -49,6 +70,30 @@ export function RunningLine({
       <div className="figy-running-spacer" />
     </div>
   );
+}
+
+/**
+ * A verb, changed every few seconds for as long as it is wanted.
+ *
+ * The interval is torn down when the session has something real to
+ * say, so a line reading "rate limited — trying again in 5s" is not
+ * also running a timer to swap a word nobody can see.
+ *
+ * Starts on a fresh verb each time it is wanted again, rather than
+ * resuming the last one: a new turn should not open on the word the
+ * previous one ended on, which reads as a line that never moved.
+ */
+function useWorkingVerb(wanted: boolean): string {
+  const [verb, setVerb] = useState(() => nextVerb());
+
+  useEffect(() => {
+    if (!wanted) return;
+    setVerb((current) => nextVerb(current));
+    const tick = window.setInterval(() => setVerb((current) => nextVerb(current)), VERB_MS);
+    return () => window.clearInterval(tick);
+  }, [wanted]);
+
+  return verb;
 }
 
 /**

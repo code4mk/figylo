@@ -39,6 +39,7 @@ pub mod bash;
 pub mod edit;
 pub mod fsops;
 pub mod git;
+pub mod glob;
 pub mod grep;
 pub mod ls;
 pub mod lsp;
@@ -293,36 +294,46 @@ impl ToolContext {
     }
 
     /// The shell, or the sentence a tool returns when there is none.
-    pub fn shell(&self) -> Result<&dyn crate::agent::shell::Shell, ToolError> {
+    ///
+    /// Each of these five takes the calling tool's name, for one
+    /// reason: an error is a tool result, and a turn with four calls
+    /// in it produces four of them. `no language server is available`
+    /// does not say which call stopped, and the model has to guess —
+    /// so every error in this module reads `<tool>: <what> — <what to
+    /// do instead>`, the shape `read` and `grep` already used.
+    pub fn shell(&self, tool: &str) -> Result<&dyn crate::agent::shell::Shell, ToolError> {
         self.shell
             .as_deref()
-            .ok_or_else(|| "Commands cannot be run from here.".to_string())
+            .ok_or_else(|| format!("{tool}: commands cannot be run from here"))
     }
 
     /// The language-server bridge, or the reason there is not one.
     ///
     /// Phrased as a fact about this session rather than as a failure: the
     /// model should fall back to `grep` and carry on, not retry.
-    pub fn lsp(&self) -> Result<&dyn crate::agent::code::Lsp, ToolError> {
+    pub fn lsp(&self, tool: &str) -> Result<&dyn crate::agent::code::Lsp, ToolError> {
         self.lsp.as_deref().ok_or_else(|| {
-            "no language server is available in this session — use grep instead".to_string()
+            format!("{tool}: no language server in this session — use grep instead")
         })
     }
 
     /// The search provider, or why there is not one.
-    pub fn web(&self) -> Result<&dyn crate::agent::web::Web, ToolError> {
+    pub fn web(&self, tool: &str) -> Result<&dyn crate::agent::web::Web, ToolError> {
         self.web
             .as_deref()
-            .ok_or_else(|| "no Exa key is set, so the web is unreachable from here".to_string())
+            .ok_or_else(|| format!("{tool}: no Exa key is set, so the web is unreachable"))
     }
 
     /// The sub-agent, or why there is not one.
     ///
     /// Absent inside a sub-agent, which is the point: a tree of them has
     /// no bottom and the bill has no ceiling.
-    pub fn delegate(&self) -> Result<&dyn crate::agent::delegate::Delegate, ToolError> {
+    pub fn delegate(
+        &self,
+        tool: &str,
+    ) -> Result<&dyn crate::agent::delegate::Delegate, ToolError> {
         self.delegate.as_deref().ok_or_else(|| {
-            "no sub-agent is available here — read the project yourself".to_string()
+            format!("{tool}: no sub-agent is available here — read the project yourself")
         })
     }
 
@@ -331,30 +342,64 @@ impl ToolContext {
     /// Phrased as what to do instead: a model told "ask in your answer"
     /// ends the turn with a question, which is the fallback this tool
     /// exists to improve on rather than replace.
-    pub fn asker(&self) -> Result<&dyn crate::agent::ask::Asker, ToolError> {
+    pub fn asker(&self, tool: &str) -> Result<&dyn crate::agent::ask::Asker, ToolError> {
         self.asker.as_deref().ok_or_else(|| {
-            "nobody can be asked from here — put the question in your answer instead"
-                .to_string()
+            format!("{tool}: nobody can be asked from here — put the question in your answer")
         })
     }
 }
 
 /// What a call produced.
 ///
-/// `text` is what the model is shown and pays for. `detail` is for the window
-/// — a diff to render, the matches to list — and never crosses into the
-/// conversation, which is the whole reason the two are separate fields.
+/// `text()` is what the model is shown and pays for. `detail` is for the
+/// window — a diff to render, the matches to list — and never crosses into
+/// the conversation, which is the whole reason the two are separate.
+///
+/// ## Why the headline is a field
+///
+/// A result's first line does two jobs: it is the sentence the model reads
+/// first, and it is the sentence the transcript puts on the row. For a
+/// while that was a convention — every tool was *supposed* to open with a
+/// summary — and the window implemented it by taking line 1 for the row
+/// and starting the body at line 2.
+///
+/// Five tools never got the memo. `git_log` opened with its newest commit,
+/// `git_diff` with `diff --git …`, `definition` with the location it had
+/// found. Those lines were content, so the row quoted them and the body
+/// dropped them: ten commits in, nine commits out.
+///
+/// A convention that half the registry can break silently is not a
+/// contract. This is: a tool states its headline and its body, the two are
+/// joined for the provider exactly as they were before, and the window is
+/// *told* which is which instead of inferring it. A tool that forgets no
+/// longer compiles.
 #[derive(Debug, Clone, Serialize)]
 pub struct ToolOutput {
-    pub text: String,
+    /// One line, naming what the call was about and what happened to it.
+    /// Never empty — see the type's own documentation.
+    pub headline: String,
+    /// Everything under it. Does not repeat the headline, and may be empty
+    /// when the headline is the whole answer.
+    pub body: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<Value>,
 }
 
 impl ToolOutput {
-    pub fn text(text: impl Into<String>) -> Self {
+    /// A result that is one line: the headline is the whole of it.
+    pub fn line(headline: impl Into<String>) -> Self {
         Self {
-            text: text.into(),
+            headline: headline.into(),
+            body: String::new(),
+            detail: None,
+        }
+    }
+
+    /// A headline and what sits under it.
+    pub fn new(headline: impl Into<String>, body: impl Into<String>) -> Self {
+        Self {
+            headline: headline.into(),
+            body: body.into(),
             detail: None,
         }
     }
@@ -363,6 +408,62 @@ impl ToolOutput {
         self.detail = Some(detail);
         self
     }
+
+    /// What goes to the model, and into the conversation it pays for on
+    /// every remaining turn.
+    ///
+    /// The join is exactly the one the tools used to write by hand, so
+    /// this refactor moved no bytes: a test asserts that per tool.
+    pub fn text(&self) -> String {
+        if self.body.is_empty() {
+            return self.headline.clone();
+        }
+        format!("{}\n{}", self.headline, self.body)
+    }
+}
+
+/// The grammar, checked.
+///
+/// Every tool's own tests call this on every result they produce. That
+/// is the whole enforcement mechanism, and it is deliberately not a
+/// runtime check: a headline that breaks the shape is a thing somebody
+/// wrote, not a thing that happens, so it should fail where it was
+/// written rather than in front of a user.
+///
+/// A convention with no test is a convention that lasts until the next
+/// tool. This file has the argument for the shape; this function is
+/// the part that survives it.
+#[cfg(test)]
+pub fn assert_headline(out: &ToolOutput) {
+    let line = &out.headline;
+    assert!(!line.is_empty(), "a result with no headline");
+    assert!(
+        !line.contains('\n'),
+        "a headline is one line, and this is not: {line:?}"
+    );
+    assert!(
+        line.chars().count() <= output::MAX_HEADLINE,
+        "a headline over {} characters: {line:?}",
+        output::MAX_HEADLINE
+    );
+    assert!(
+        !line.ends_with('.'),
+        "a headline is a label, not a sentence — drop the stop: {line:?}"
+    );
+    assert!(
+        line.contains(" — "),
+        "a headline is `<subject> — <outcome>[, <scale>]`, and this has no \
+         subject: {line:?}"
+    );
+    assert_eq!(line.trim(), line, "a headline with space around it: {line:?}");
+    assert!(
+        out.text().starts_with(line),
+        "a result whose text does not open with its headline: {line:?}"
+    );
+    assert!(
+        !out.body.starts_with(line),
+        "a result that says its headline twice: {line:?}"
+    );
 }
 
 /// A failure, phrased for the model.
@@ -425,7 +526,7 @@ pub const PANEL_TOOLS_WAS: &[&str] = &[
 /// rather than the project. They are also the cheap ones — the floor
 /// is about a third of the registry's tokens, not a third of its
 /// power.
-pub const FLOOR: &[&str] = &["read", "grep", "ls", "todo_write", "ask_user"];
+pub const FLOOR: &[&str] = &["read", "grep", "glob", "ls", "todo_write", "ask_user"];
 
 /// What a sub-agent may use.
 ///
@@ -437,6 +538,7 @@ pub const FLOOR: &[&str] = &["read", "grep", "ls", "todo_write", "ask_user"];
 pub const SUB_TOOLS: &[&str] = &[
     "read",
     "grep",
+    "glob",
     "ls",
     "definition",
     "references",
@@ -451,6 +553,10 @@ pub fn registry() -> Vec<Box<dyn Tool>> {
     vec![
         Box::new(read::Read),
         Box::new(grep::Grep),
+        // Beside `grep`, because the two are the same question asked
+        // of two different things: what a file is called, and what is
+        // written inside it.
+        Box::new(glob::Glob),
         Box::new(edit::Edit),
         Box::new(write::Write),
         Box::new(ls::Ls),
@@ -689,15 +795,26 @@ mod tests {
         assert!(first["function"]["parameters"]["type"] == "object");
     }
 
+    /// The registry, pinned.
+    ///
+    /// Two reasons, and the second one is newer. The order is part of the
+    /// cache prefix, so a sort would reorder it the day somebody renames a
+    /// tool — that is what this was for.
+    ///
+    /// It is now also the drift guard for the window. `TOOL_KIND` and
+    /// `TOOL_NAME` in `src/services/figycode-session.ts` have a row per
+    /// name in this list: one decides whether the row's glyph says *this
+    /// changed something*, the other decides what the row calls it. A tool
+    /// added here and not there comes out drawn as a write and named by a
+    /// regex. **If this test fails because you added a tool, add it to
+    /// both of those tables too.**
     #[test]
     fn the_order_is_the_declaration_order_and_not_sorted() {
-        // It is part of the cache prefix; a sort would reorder it the day
-        // somebody renames a tool.
         let names: Vec<&str> = specs().iter().map(|s| s.name).collect();
         assert_eq!(
             names,
             vec![
-                "read", "grep", "edit", "write", "ls", "move", "delete", "bash",
+                "read", "grep", "glob", "edit", "write", "ls", "move", "delete", "bash",
                 "bash_output", "bash_wait", "bash_kill", "definition", "references",
                 "diagnostics",
                 "search_web", "fetch_url", "git_status", "git_diff", "git_log",
@@ -705,6 +822,158 @@ mod tests {
                 "task"
             ]
         );
+    }
+
+    /// Words that appear in backticks in a description and are not tools.
+    ///
+    /// Parameters, files and flags. The list is short on purpose: a new
+    /// entry here is a decision that a bare lower-case word in backticks
+    /// is *not* a tool, and that is worth typing out once.
+    const NOT_TOOLS: &[&str] = &[
+        // Parameters.
+        "path", "paths", "old", "new", "all", "cmd", "id", "from", "to", "limit",
+        "pattern", "query", "url", "sha", "line", "col", "hidden", "staged",
+        "context", "message", "prompt", "steps", "question", "options", "why",
+        "seconds", "timeout", "background", "items", "content", "depth", "ref",
+        // Values a parameter takes.
+        "pending", "running", "done", "true", "false",
+        // Files and literals.
+        "figy.md", "readme.md",
+    ];
+
+    /// No description sends the model to a tool that is not there.
+    ///
+    /// `ls` told it to "use `glob`" for months. `glob` is in `TOOLS.md`
+    /// and was never built, so the advice was a dead end — and a dead end
+    /// in a description is the expensive kind, because every description
+    /// sits in the cached prefix of every request for the whole session.
+    ///
+    /// This looks at every backticked lower-case word in every
+    /// description and insists it is either a tool or a known
+    /// non-tool. A word that is neither fails here rather than in a
+    /// transcript three weeks later.
+    #[test]
+    fn no_description_names_a_tool_that_does_not_exist() {
+        let all = specs();
+        let names: Vec<&str> = all.iter().map(|s| s.name).collect();
+
+        for spec in &all {
+            for word in backticked(spec.description) {
+                // Not an identifier — a shell snippet, a path, a flag.
+                if !word.chars().all(|c| c.is_ascii_lowercase() || c == '_') {
+                    continue;
+                }
+                if names.contains(&word.as_str()) {
+                    continue;
+                }
+                assert!(
+                    NOT_TOOLS.contains(&word.as_str()),
+                    "`{}` says `{word}`, which is not a tool and is not in NOT_TOOLS. \
+                     Either it is advice pointing at nothing — the `glob` bug — or it \
+                     is a parameter that belongs in that list.",
+                    spec.name
+                );
+            }
+        }
+    }
+
+    /// Everything between pairs of backticks, lower-cased.
+    fn backticked(text: &str) -> Vec<String> {
+        let mut found = Vec::new();
+        let mut rest = text;
+        while let Some(open) = rest.find('`') {
+            rest = &rest[open + 1..];
+            let Some(close) = rest.find('`') else { break };
+            found.push(rest[..close].trim().to_lowercase());
+            rest = &rest[close + 1..];
+        }
+        found
+    }
+
+    /// The split is a split, not two strings that happen to be near
+    /// each other.
+    ///
+    /// Three things have to hold for the window to be able to trust
+    /// `headline` instead of slicing line 1 off `text`, and all three
+    /// are cheap to get wrong in a tool nobody is looking at:
+    ///
+    ///   1. The headline is one line. Two lines in it and the row
+    ///      shows the second one running off the end.
+    ///   2. `text()` starts with it, so the model reads the summary
+    ///      first and the conversation is what it always was.
+    ///   3. The body does not begin by repeating it, which is the
+    ///      shape the old hand-written `format!("{head}\n{head}…")`
+    ///      kept producing — `git_show` printed its subject twice.
+    #[test]
+    fn a_headline_is_one_line_and_the_text_begins_with_it() {
+        use std::fs;
+        let dir = std::env::temp_dir().join("figy-headline-shape");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(dir.join("src/main.rs"), "fn main() {}\nfn other() {}\n").unwrap();
+        // Canonicalised, or every path is rejected: on macOS the temp
+        // directory is `/var/…`, a symlink to `/private/var/…`, and
+        // `resolve` compares the real paths. Without this the loop
+        // below silently skipped every file tool and tested grep.
+        let ctx = ToolContext::new(fs::canonicalize(&dir).unwrap());
+
+        // One call per tool that runs without a shell, a language
+        // server, the network or somebody to ask.
+        let calls: Vec<(&str, Value)> = vec![
+            ("read", json!({ "path": "src/main.rs" })),
+            ("grep", json!({ "pattern": "fn" })),
+            ("grep", json!({ "pattern": "nothing-is-here" })),
+            ("ls", json!({})),
+            ("ls", json!({ "path": "src" })),
+            ("write", json!({ "path": "new.txt", "content": "a\nb\n" })),
+            ("edit", json!({ "path": "new.txt", "old": "a", "new": "c" })),
+            ("move", json!({ "from": "new.txt", "to": "moved.txt" })),
+            ("delete", json!({ "path": "moved.txt" })),
+            ("todo_write", json!({ "items": [{ "text": "do it", "status": "pending" }] })),
+        ];
+
+        let mut checked = 0;
+        for (name, args) in calls {
+            // No `continue` on an error. A loop that skips what it
+            // cannot run is a loop that passes when nothing runs —
+            // which is exactly what this did while the context was
+            // built on an un-canonicalised path.
+            let out = call(&ctx, name, &args)
+                .unwrap_or_else(|e| panic!("{name} could not run in the fixture: {e}"));
+            checked += 1;
+            assert!(!out.headline.is_empty(), "{name} returned no headline");
+            assert!(
+                !out.headline.contains('\n'),
+                "{name}'s headline is more than one line: {:?}",
+                out.headline
+            );
+            assert!(
+                out.text().starts_with(&out.headline),
+                "{name}'s text does not open with its headline"
+            );
+            assert!(
+                !out.body.starts_with(&out.headline),
+                "{name} says its headline twice"
+            );
+        }
+        assert_eq!(checked, 10, "every call in the fixture ran");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// An empty body is a result that is one line, not one with a
+    /// blank line stuck on the end.
+    #[test]
+    fn a_one_line_result_has_no_trailing_blank() {
+        let out = ToolOutput::line("src/x.ts — created, 2 lines");
+        assert_eq!(out.text(), "src/x.ts — created, 2 lines");
+        assert!(!out.text().ends_with('\n'));
+    }
+
+    #[test]
+    fn a_body_is_joined_to_its_headline_by_exactly_one_newline() {
+        let out = ToolOutput::new("12 matches", "src/a.ts\n  4: const x = 1\n");
+        assert_eq!(out.text(), "12 matches\nsrc/a.ts\n  4: const x = 1\n");
     }
 
     #[test]
@@ -746,6 +1015,83 @@ mod tests {
 #[cfg(test)]
 mod prefix_cost {
     use super::*;
+
+    /// What a turn's worth of results weighs.
+    ///
+    /// The ceiling that matters most in this file, and the newest. A
+    /// tool result is not paid once: the API is stateless, so
+    /// everything returned on turn 3 is re-sent on every turn until
+    /// the session ends. Three hundred bytes added to `read` is three
+    /// hundred bytes times the number of turns left.
+    ///
+    /// Which makes presentation dangerous in a way that nothing else
+    /// in `TOOL-PRESENTATION.md` is. A nicer row costs nothing — it is
+    /// CSS. A nicer *sentence* is on the bill for the rest of the
+    /// session, and the temptation while rewriting twenty-six
+    /// headlines into one grammar is to make each of them read a
+    /// little better and never add it up.
+    ///
+    /// So they were added up, and the grammar did not come free.
+    ///
+    /// This fixed set of nine calls weighed **362 bytes** before the
+    /// grammar and **384** after: +22, about 6%. `TOOL-PRESENTATION.md`
+    /// predicted the rewrite would be "the same length or shorter in
+    /// every row", and that was wrong — mostly because ` — ` is five
+    /// bytes where `: ` was two, and because three results gained a
+    /// subject they did not have (`the plan — 1 of 3 done`).
+    ///
+    /// Kept, on the view that under three bytes a call is a fair price
+    /// for a shape the window can rely on and a reader can scan. The
+    /// figure is written down so it is a decision somebody made rather
+    /// than a drift nobody noticed — and so the *next* change has to
+    /// make its own argument, in a diff.
+    ///
+    /// Two of those bytes were found rather than paid: `+3 -0` was
+    /// using U+2212 MINUS SIGN, three bytes to say what `-` says in
+    /// one, in a field the model may well echo back.
+    const RESULT_CEILING: usize = 384;
+
+    #[test]
+    fn a_turn_of_results_does_not_get_heavier() {
+        use std::fs;
+        let dir = std::env::temp_dir().join("figy-result-weight");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(dir.join("src/main.rs"), "fn main() {}\nfn other() {}\n").unwrap();
+        fs::write(dir.join("README.md"), "# A project\n").unwrap();
+        // Canonicalised — see the note in the shape test above.
+        let ctx = ToolContext::new(fs::canonicalize(&dir).unwrap());
+
+        // A plausible turn: look around, read something, search it,
+        // write a file, change it, and keep a list.
+        let calls: Vec<(&str, Value)> = vec![
+            ("ls", json!({})),
+            ("read", json!({ "path": "src/main.rs" })),
+            ("grep", json!({ "pattern": "fn" })),
+            ("grep", json!({ "pattern": "nothing-is-here" })),
+            ("write", json!({ "path": "new.txt", "content": "a\nb\n" })),
+            ("edit", json!({ "path": "new.txt", "old": "a", "new": "c" })),
+            ("todo_write", json!({ "items": [{ "text": "do it", "status": "running" }] })),
+            ("move", json!({ "from": "new.txt", "to": "moved.txt" })),
+            ("delete", json!({ "path": "moved.txt" })),
+        ];
+
+        let mut total = 0;
+        for (name, args) in &calls {
+            let out = call(&ctx, name, args)
+                .unwrap_or_else(|e| panic!("{name} could not run in the fixture: {e}"));
+            total += out.text().len();
+        }
+        let _ = fs::remove_dir_all(&dir);
+
+        assert!(
+            total <= RESULT_CEILING,
+            "a turn of results is {total} bytes, over the {RESULT_CEILING} this set \
+             weighed when the grammar landed. Every byte here is re-sent on every \
+             remaining turn of the session — if the extra is worth it, raise the \
+             constant in the same commit and say why."
+        );
+    }
 
     /// What the tool list costs before anybody has said anything.
     ///

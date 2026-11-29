@@ -71,7 +71,7 @@ import {
   type AgentSettings,
   type Totals,
 } from "../../services/figycode-agent";
-import { BlockView } from "./FigyBlocks";
+import { Transcript } from "./FigyBlocks";
 import { PromptCard } from "./FigyPrompt";
 import { BackgroundBar, Composer, CompletionPopup, RunningLine } from "./FigyComposer";
 import { ProjectDialog, ResumeDialog, UsageDialog, Welcome } from "./FigyScreens";
@@ -951,18 +951,12 @@ export function FigyCodeModal({
           />
         ) : (
           <div className="figy-transcript">
-            {session.blocks.map((block) => (
-              <BlockView
-                key={block.id}
-                block={block}
-                /*
-                  A notice's chip is a sentence the user is sending, so
-                  it goes through `send` like any other — "Carry on" is
-                  a message, not a special path through the loop.
-                */
-                onAction={send}
-              />
-            ))}
+            {/*
+              A notice's chip is a sentence the user is sending, so it
+              goes through `send` like any other — "Carry on" is a
+              message, not a special path through the loop.
+            */}
+            <Transcript blocks={session.blocks} onAction={send} />
           </div>
         )}
       </div>

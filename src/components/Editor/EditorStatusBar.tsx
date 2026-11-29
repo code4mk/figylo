@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, Check, GitBranch, WrapText } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowUp,
+  Check,
+  GitBranch,
+  SquareTerminal,
+  WrapText,
+} from "lucide-react";
 import { GitRepo } from "../../services/git";
 import { lsp, LspServerState } from "../../services/lsp/manager";
 import { installHint } from "../../services/lsp/servers";
@@ -70,6 +77,14 @@ interface EditorStatusBarProps {
   indent: Indent;
   onSetIndent: (indent: Indent) => void;
   onOpenSourceControl: () => void;
+  /**
+   * The terminal drawer, in the footer where an editor puts it.
+   *
+   * `null` with no folder open, which is when there is nowhere for a
+   * shell to start and the control should not be there to press.
+   */
+  terminalOpen?: boolean;
+  onToggleTerminal?: (() => void) | null;
   onToggleWrap: () => void;
   onSetLanguage: (languageId: string) => void;
   onSetLineEnding: (lineEnding: LineEnding) => void;
@@ -98,6 +113,8 @@ export function EditorStatusBar({
   indent,
   onSetIndent,
   onOpenSourceControl,
+  terminalOpen,
+  onToggleTerminal,
   onToggleWrap,
   onSetLanguage,
   onSetLineEnding,
@@ -247,6 +264,29 @@ export function EditorStatusBar({
       )}
 
       <div className="flex-1" />
+
+      {/*
+        The terminal, at the left end of the bar.
+
+        In the footer rather than the toolbar because that is where
+        an editor puts it and because of what it is: the toolbar acts
+        on the *file* — save, preview, find — and the footer reports
+        and toggles things about the *session*. A terminal is the
+        second kind.
+      */}
+      {onToggleTerminal && (
+        <button
+          className={`editor-status-item flex items-center gap-1 text-[10px] ${
+            terminalOpen ? "on" : ""
+          }`}
+          onClick={onToggleTerminal}
+          title={terminalOpen ? "Hide the terminal (Ctrl+`)" : "Terminal in this folder (Ctrl+`)"}
+          aria-pressed={terminalOpen}
+        >
+          <SquareTerminal size={10} />
+          <span>Terminal</span>
+        </button>
+      )}
 
       {/*
         The branch, where every editor and every shell prompt puts it. Clicking

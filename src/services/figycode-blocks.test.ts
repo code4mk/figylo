@@ -10,6 +10,8 @@
 
 import assert from "node:assert/strict";
 import {
+  diffSize,
+  rowScale,
   formatCost,
   formatTokens,
   mentionAt,
@@ -164,6 +166,66 @@ test("a todo list survives the round trip through the model's copy", () => {
     { text: "fix it", status: "running" },
   ]);
   assert.deepEqual(todosFromText("nothing here"), []);
+});
+
+/* ─── What a diff weighs ──────────────────────────────────────────────────── */
+
+/** A diff row, for the tests below. */
+const d = (sign: "+" | "-" | " ", text = "x") => ({ no: null, sign, text });
+
+test("a file that was created says what was added, not what changed", () => {
+  /*
+    `write`'s diff is a whole new file. "7 changed" about a file that
+    did not exist a moment ago is a small lie, and small lies in a row
+    are what stop the rows that matter being believed.
+  */
+  assert.equal(diffSize([d("+"), d("+"), d("+")]), "+3");
+});
+
+test("a file that was emptied says the same thing the other way", () => {
+  assert.equal(diffSize([d("-"), d("-")]), "-2");
+});
+
+test("a real edit keeps the count it always had", () => {
+  assert.equal(diffSize([d("+"), d("-"), d(" "), d("+")]), "3 changed");
+});
+
+test("context and gaps are not changes", () => {
+  // The `…` rows between hunks and the unchanged lines around them
+  // are there to be read, not counted.
+  assert.equal(diffSize([d(" "), d(" ")]), "0 changed");
+});
+
+/* ─── The number on the right of a row ────────────────────────────────────── */
+
+test("a row that already shows +n -m does not also count the change", () => {
+  /*
+    A screenshot read `… +12 -12 14 changed`: three counts, two of
+    them disagreeing, because `+12 -12` comes from the tool's own
+    detail and `14 changed` from counting the rendered rows.
+  */
+  assert.equal(
+    rowScale({ meta: "x.md — 1 replacement", added: 12, removed: 12, diff: [d("+"), d("-")] }),
+    ""
+  );
+});
+
+test("a row does not repeat what its headline already says", () => {
+  // `dummy-data.md — 12 lines` on the left, `12 lines` on the right.
+  assert.equal(rowScale({ meta: "dummy-data.md — 12 lines", scale: "12 lines" }), "");
+  assert.equal(rowScale({ meta: "`x` — 12 matches in 3 files", scale: "12 matches" }), "");
+});
+
+test("a count the headline does not carry is still worth showing", () => {
+  assert.equal(rowScale({ meta: "src/main.rs — lines 1–200 of 500", scale: "200 lines" }), "200 lines");
+});
+
+test("with no headline yet there is nothing to repeat", () => {
+  assert.equal(rowScale({ scale: "3 problems" }), "3 problems");
+});
+
+test("a result with nothing to measure says nothing", () => {
+  assert.equal(rowScale({ meta: "the plan — approved" }), "");
 });
 
 process.exit(failures ? 1 : 0);

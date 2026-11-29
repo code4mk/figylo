@@ -10,6 +10,7 @@
 
 import assert from "node:assert/strict";
 import type { TurnEvent } from "./figycode-agent";
+import type { Block, ToolRow } from "./figycode-blocks";
 import {
   modeAfterPlan,
   PLAN_GO_AHEAD,
@@ -19,12 +20,18 @@ import {
 import {
   answerOf,
   applyEvent,
+  ASKING_TOOLS,
+  groupRuns,
   emptySession,
   NONE_OF_THESE,
   promptFor,
   pushUser,
   resumeSession,
   subjectOf,
+  TOOL_CLASS,
+  TOOL_NAME,
+  viewOf,
+  type LivePrompt,
   type SessionState,
 } from "./figycode-session";
 
@@ -85,7 +92,9 @@ test("a tool row appears when the call starts, before its arguments exist", () =
   assert.equal(block.tool.running, true);
   assert.equal(block.tool.name, "Grep");
   assert.equal(block.tool.target, "");
-  assert.equal(state.status, "Grep…");
+  // No status: the row above says `Grep` with a spinner on it, and
+  // the running line shows a verb instead of repeating the word.
+  assert.equal(state.status, "");
 });
 
 test("the row is filled in when the call ends, not duplicated", () => {
@@ -822,6 +831,689 @@ test("what is about to leave the machine is named on the card", () => {
   // without the query or the address in it.
   assert.equal(subjectOf("search_web", { query: "tokio spawn_blocking" }), "tokio spawn_blocking");
   assert.equal(subjectOf("fetch_url", { url: "https://docs.rs/tokio" }), "https://docs.rs/tokio");
+});
+
+/* ─── The row's glyph, its name, and the line it used to eat ──────────────── */
+
+/**
+ * Every tool in the registry, and what it does to the world.
+ *
+ * The names are pinned on the other side too — `the_order_is_the
+ * _declaration_order_and_not_sorted` in `agent/tools/mod.rs` — and that
+ * test's comment says to update this file when a tool is added. The
+ * classes are `Class` in the same file.
+ */
+const REGISTRY: [name: string, cls: "read" | "write" | "exec" | "net"][] = [
+  ["read", "read"],
+  ["grep", "read"],
+  ["glob", "read"],
+  ["edit", "write"],
+  ["write", "write"],
+  ["ls", "read"],
+  ["move", "write"],
+  ["delete", "write"],
+  ["bash", "exec"],
+  ["bash_output", "read"],
+  ["bash_wait", "read"],
+  ["bash_kill", "exec"],
+  ["definition", "read"],
+  ["references", "read"],
+  ["diagnostics", "read"],
+  ["search_web", "net"],
+  ["fetch_url", "net"],
+  ["git_status", "read"],
+  ["git_diff", "read"],
+  ["git_log", "read"],
+  ["git_blame", "read"],
+  ["git_show", "read"],
+  ["git_commit", "write"],
+  ["todo_write", "read"],
+  ["ask_user", "read"],
+  ["plan", "read"],
+  ["task", "read"],
+];
+
+test("every tool in the registry has a class and a written name", () => {
+  // A tool added to the backend and not to these tables comes out
+  // uncoloured and named by a regex, which is how the window came to
+  // say "Fetch url".
+  for (const [name] of REGISTRY) {
+    assert.ok(TOOL_CLASS[name], `${name} has no class`);
+    assert.ok(TOOL_NAME[name], `${name} has no written name`);
+  }
+  assert.equal(Object.keys(TOOL_CLASS).length, REGISTRY.length, "TOOL_CLASS has a stranger");
+  assert.equal(Object.keys(TOOL_NAME).length, REGISTRY.length, "TOOL_NAME has a stranger");
+});
+
+test("the window's class table agrees with the backend's", () => {
+  /*
+    The row's one colour, and it used to be a five-value shape the
+    window invented: eleven tools named and the other fifteen
+    defaulted to the mark that means *this changed something* —
+    wrong for twelve of twenty-six.
+
+    It is the backend's `Class` now. A live turn is sent it with the
+    call; this table is the fallback for a resumed conversation, and
+    the two must say the same thing.
+  */
+  for (const [name, cls] of REGISTRY) {
+    assert.equal(TOOL_CLASS[name], cls, `${name} is classed wrong in the window`);
+  }
+});
+
+test("the row writes a tool's name rather than de-snake-casing it", () => {
+  const state = play(
+    { kind: "toolStarted", id: "c1", name: "fetch_url" },
+    { kind: "toolStarted", id: "c2", name: "todo_write" },
+    { kind: "toolStarted", id: "c3", name: "bash_wait" }
+  );
+  assert.deepEqual(
+    state.blocks.map((b) => (b.kind === "tool" ? b.tool.cls : "")),
+    ["net", "read", "read"],
+    "and classes them without being told, for a backend that does not send one"
+  );
+  const names = state.blocks.map((block) => (block.kind === "tool" ? block.tool.name : ""));
+  assert.deepEqual(names, ["Fetch", "To-dos", "Wait"]);
+});
+
+/* ─── The headline the tool declared ──────────────────────────────────────── */
+
+test("the row shows the headline the tool wrote, and the body is what is under it", () => {
+  /*
+    The bug this is here for: ask `git_log` for ten commits, open the
+    row, count nine. The window took line 1 for the row and started
+    the body at line 2, which is right only while every tool opens
+    with a summary.
+
+    It does not guess any more. The tool says where its headline ends
+    and the body is the remainder, so a result whose first line is
+    content keeps it.
+  */
+  const commits = Array.from({ length: 10 }, (_, i) => `a1b2c3${i} 2026-11-2${i} · Mostafa · c${i}`);
+  const headline = "10 commits, newest 2026-11-20";
+  const block = play(
+    { kind: "toolStarted", id: "c1", name: "git_log" },
+    {
+      kind: "toolFinished",
+      id: "c1",
+      name: "git_log",
+      headline,
+      text: `${headline}\n${commits.join("\n")}`,
+      detail: { commits: 10 },
+      tokens: 80,
+    }
+  ).blocks[0];
+  if (block.kind !== "tool") throw new Error("expected a tool row");
+  assert.equal(block.tool.meta, headline);
+  assert.equal(block.tool.output?.length, 10, "all ten commits are there to open");
+  assert.equal(block.tool.output?.[0], commits[0], "the newest one is not missing");
+});
+
+test("a headline is never repeated inside the body", () => {
+  const block = play(
+    { kind: "toolStarted", id: "c1", name: "grep" },
+    {
+      kind: "toolFinished",
+      id: "c1",
+      name: "grep",
+      headline: "12 matches for `x` in 2 files",
+      text: "12 matches for `x` in 2 files\nsrc/a.ts\n  4: const x = 1",
+      detail: { pattern: "x" },
+      tokens: 20,
+    }
+  ).blocks[0];
+  if (block.kind !== "tool") throw new Error("expected a tool row");
+  assert.equal(block.tool.meta, "12 matches for `x` in 2 files");
+  assert.deepEqual(block.tool.output, ["src/a.ts", "  4: const x = 1"]);
+});
+
+test("a result with no body does not draw an empty one", () => {
+  const block = play(
+    { kind: "toolStarted", id: "c1", name: "write" },
+    {
+      kind: "toolFinished",
+      id: "c1",
+      name: "write",
+      headline: "Created src/x.ts, 24 lines",
+      text: "Created src/x.ts, 24 lines",
+      detail: null,
+      tokens: 8,
+    }
+  ).blocks[0];
+  if (block.kind !== "tool") throw new Error("expected a tool row");
+  assert.equal(block.tool.meta, "Created src/x.ts, 24 lines");
+  assert.equal(block.tool.output, undefined, "there is nothing to open");
+});
+
+test("a result from a backend that does not send a headline still renders", () => {
+  /*
+    The field is new. A window talking to an older backend — or
+    replaying an event captured before it existed — gets no headline,
+    and the old guess is the right fallback: it is what every row did
+    until now, and it is better than a row with no summary at all.
+  */
+  const block = play(
+    { kind: "toolStarted", id: "c1", name: "read" },
+    {
+      kind: "toolFinished",
+      id: "c1",
+      name: "read",
+      text: "src/main.rs (3 lines)\nfn main() {}\n// and so on",
+      detail: null,
+      tokens: 12,
+    }
+  ).blocks[0];
+  if (block.kind !== "tool") throw new Error("expected a tool row");
+  assert.equal(block.tool.meta, "src/main.rs (3 lines)");
+  assert.deepEqual(block.tool.output, ["fn main() {}", "// and so on"]);
+});
+
+/** A stored conversation with one `git_log` in it. */
+function storedLog(commits: string[], headline?: string) {
+  return resumeSession(
+    [
+      { role: "user", content: "what has been happening?", calls: [], answers: null },
+      {
+        role: "assistant",
+        content: "",
+        calls: [{ id: "g", name: "git_log", arguments: { limit: 10 } }],
+        answers: null,
+      },
+      {
+        role: "tool",
+        content: headline ? `${headline}\n${commits.join("\n")}` : commits.join("\n"),
+        calls: [],
+        answers: "g",
+        headline,
+      },
+    ],
+    0
+  );
+}
+
+test("a resumed conversation draws its rows from the stored headline", () => {
+  /*
+    The headline is stored beside the result rather than derived from
+    it, and it does not go to the provider. Without it a resumed
+    transcript had to guess that line 1 was the summary — so the bug
+    came back on every conversation anybody picked up again.
+  */
+  const commits = Array.from({ length: 10 }, (_, i) => `a1b2c3${i} · c${i}`);
+  const block = storedLog(commits, "10 commits, newest 2026-11-20").blocks[1];
+  if (block.kind !== "tool") throw new Error("expected a tool row");
+  assert.equal(block.tool.name, "Git log");
+  assert.equal(block.tool.meta, "10 commits, newest 2026-11-20");
+  assert.equal(block.tool.output?.length, 10, "all ten survive the restart");
+  assert.equal(block.tool.output?.[0], commits[0]);
+});
+
+test("a conversation stored before headlines existed still resumes", () => {
+  /*
+    No headline in the row, so the first line is the best guess there
+    is — which is what the window did for everything until now. The
+    point is that it still renders rather than that it renders well.
+  */
+  const commits = Array.from({ length: 10 }, (_, i) => `a1b2c3${i} · c${i}`);
+  const block = storedLog(commits).blocks[1];
+  if (block.kind !== "tool") throw new Error("expected a tool row");
+  assert.equal(block.tool.meta, commits[0]);
+  assert.deepEqual(block.tool.output, commits.slice(1));
+});
+
+test("the class comes off the wire, not out of the window's table", () => {
+  // The table is the fallback. What the backend sends wins, because
+  // `ToolSpec` is where a class is declared and the table is a copy.
+  const block = play({
+    kind: "toolStarted",
+    id: "c1",
+    name: "read",
+    class: "exec",
+  }).blocks[0];
+  if (block.kind !== "tool") throw new Error("expected a tool row");
+  assert.equal(block.tool.cls, "exec");
+});
+
+test("a tool nobody has heard of is not given a colour", () => {
+  // A model inventing a tool. The row says so rather than guessing,
+  // which is what the old five-value default did — and it guessed
+  // "this changed something".
+  const block = play({ kind: "toolStarted", id: "c1", name: "summon" }).blocks[0];
+  if (block.kind !== "tool") throw new Error("expected a tool row");
+  assert.equal(block.tool.cls, undefined);
+  assert.equal(block.tool.name, "Summon", "it still gets a readable name");
+});
+
+test("the row's scale is the tool's own count, not a line count", () => {
+  /*
+    `18 lines` is a fact about the box. What decides whether to open a
+    row is how much work is in it, and every one of these tools has
+    been reporting that in `detail` all along.
+  */
+  const cases: [name: string, detail: unknown, scale: string][] = [
+    ["grep", { matches: 12, files: 3 }, "12 matches"],
+    ["grep", { matches: 1, files: 1 }, "1 match"],
+    ["diagnostics", { count: 3, errors: 1 }, "3 problems"],
+    ["references", { count: 7, files: 4 }, "7 references"],
+    ["git_log", { commits: 10 }, "10 commits"],
+    ["git_status", { changed: 4 }, "4 files"],
+    ["git_show", { files: 1 }, "1 file"],
+  ];
+  for (const [name, detail, scale] of cases) {
+    const block = play(
+      { kind: "toolStarted", id: "c1", name },
+      {
+        kind: "toolFinished",
+        id: "c1",
+        name,
+        headline: "a headline",
+        text: "a headline\nand a body",
+        detail,
+        tokens: 10,
+      }
+    ).blocks[0];
+    if (block.kind !== "tool") throw new Error("expected a tool row");
+    assert.equal(block.tool.scale, scale, `${name} scaled wrong`);
+  }
+});
+
+test("a tool that reports no count has no scale, and the row falls back", () => {
+  const block = play(
+    { kind: "toolStarted", id: "c1", name: "ask_user" },
+    {
+      kind: "toolFinished",
+      id: "c1",
+      name: "ask_user",
+      headline: "“go on?” — answered “yes”",
+      text: "“go on?” — answered “yes”\nAsked: go on?",
+      detail: { question: "go on?", answer: "yes" },
+      tokens: 10,
+    }
+  ).blocks[0];
+  if (block.kind !== "tool") throw new Error("expected a tool row");
+  assert.equal(block.tool.scale, undefined);
+});
+
+/* ─── The structured half of a result ─────────────────────────────────────── */
+
+test("a result with no view is drawn as text, exactly as before", () => {
+  // The whole reason the views can ship one tool at a time.
+  assert.equal(viewOf(null), null);
+  assert.equal(viewOf({ path: "src/x.ts", lines: 4 }), null);
+  assert.equal(viewOf({ view: "something-from-a-newer-backend" }), null);
+});
+
+test("grep's matches come back as matches", () => {
+  const view = viewOf({
+    view: "matches",
+    more: 3,
+    hits: [
+      { path: "src/a.ts", line: 4, text: "const x = 1" },
+      { path: "src/a.ts", line: 9, text: "return x" },
+      { path: "src/b.ts", line: 2, text: "import { x }" },
+    ],
+  });
+  assert.equal(view?.kind, "matches");
+  if (view?.kind !== "matches") throw new Error("expected matches");
+  assert.equal(view.hits.length, 3);
+  assert.equal(view.more, 3);
+  assert.deepEqual(view.hits[0], { path: "src/a.ts", line: 4, text: "const x = 1" });
+});
+
+test("diagnostics come back with a severity the window knows", () => {
+  const view = viewOf({
+    view: "problems",
+    items: [
+      { line: 12, severity: "error", message: "cannot find value" },
+      { line: 40, severity: "warning", message: "unused import" },
+      // A severity from a server nobody has seen: a hint, not a crash.
+      { line: 51, severity: "catastrophe", message: "who knows" },
+    ],
+  });
+  if (view?.kind !== "problems") throw new Error("expected problems");
+  assert.deepEqual(
+    view.items.map((one) => one.severity),
+    ["error", "warning", "hint"]
+  );
+});
+
+test("a command comes back with its exit code", () => {
+  const view = viewOf({
+    view: "terminal",
+    cmd: "npm test",
+    status: 1,
+    lines: ["ok 1", "not ok 2"],
+    more: 40,
+  });
+  if (view?.kind !== "terminal") throw new Error("expected terminal");
+  assert.equal(view.cmd, "npm test");
+  assert.equal(view.status, 1);
+  assert.equal(view.more, 40);
+});
+
+test("a command still running has no exit code rather than a zero", () => {
+  // `status: 0` and "not finished" must not be the same value: one is
+  // a build that worked and the other is a build that has not.
+  const view = viewOf({ view: "terminal", cmd: "bg_1", status: null, lines: [], more: 0 });
+  if (view?.kind !== "terminal") throw new Error("expected terminal");
+  assert.equal(view.status, null);
+});
+
+test("git_status comes back with its two-letter column", () => {
+  const view = viewOf({
+    view: "files",
+    items: [
+      { path: "src/a.ts", status: "M " },
+      // Two spaces is git's "nothing here", and a blank badge beats
+      // two blank cells.
+      { path: "src/b.ts", status: "  " },
+      { path: "src/c.ts", added: 12, removed: 3 },
+    ],
+  });
+  if (view?.kind !== "files") throw new Error("expected files");
+  assert.equal(view.items[0].status, "M");
+  assert.equal(view.items[1].status, undefined);
+  assert.equal(view.items[2].added, 12);
+});
+
+test("git_log comes back as commits, unpushed ones marked", () => {
+  const view = viewOf({
+    view: "commits",
+    items: [
+      { sha: "a1b2c3d", date: "2026-11-20", author: "Mostafa", subject: "Fix it", unpushed: true },
+      { sha: "e4f5a6b", date: "2026-11-19", author: "Mostafa", subject: "Add it" },
+    ],
+  });
+  if (view?.kind !== "commits") throw new Error("expected commits");
+  assert.equal(view.items[0].unpushed, true);
+  assert.equal(view.items[1].unpushed, false);
+});
+
+test("ls comes back as entries, folders knowing they are folders", () => {
+  const view = viewOf({
+    view: "tree",
+    entries: [
+      { name: "src", dir: true, size: "" },
+      { name: "Cargo.toml", dir: false, size: "2K" },
+    ],
+  });
+  if (view?.kind !== "tree") throw new Error("expected tree");
+  assert.equal(view.entries[0].dir, true);
+  assert.equal(view.entries[1].size, "2K");
+});
+
+test("a web search comes back as results", () => {
+  const view = viewOf({
+    view: "results",
+    items: [{ title: "Tokio", url: "https://docs.rs/tokio", snippet: "…", published: "2026-01-02" }],
+  });
+  if (view?.kind !== "results") throw new Error("expected results");
+  assert.equal(view.items[0].url, "https://docs.rs/tokio");
+});
+
+test("one malformed row loses that row, not the view", () => {
+  /*
+    `detail` crosses an IPC boundary from a backend that may be a
+    different version from this window. A field of the wrong type has
+    to mean "skip it" — a reducer that throws takes the whole
+    transcript with it, including the rows that were fine.
+  */
+  const view = viewOf({
+    view: "matches",
+    hits: [
+      { path: "src/a.ts", line: 4, text: "good" },
+      { path: "src/b.ts", line: "not a number", text: "bad" },
+      null,
+      "also not a row",
+      { path: "src/c.ts", line: 7, text: "good too" },
+    ],
+  });
+  if (view?.kind !== "matches") throw new Error("expected matches");
+  assert.equal(view.hits.length, 2, "the two readable ones survive");
+});
+
+test("a view with nothing in it is no view at all", () => {
+  // An empty list would draw an empty bordered box, which says less
+  // than the headline above it already did.
+  assert.equal(viewOf({ view: "matches", hits: [] }), null);
+  assert.equal(viewOf({ view: "commits", items: [] }), null);
+});
+
+test("a tool result carries its view onto the row", () => {
+  const block = play(
+    { kind: "toolStarted", id: "c1", name: "grep" },
+    {
+      kind: "toolFinished",
+      id: "c1",
+      name: "grep",
+      headline: "`x` — 1 match in 1 file",
+      text: "`x` — 1 match in 1 file\nsrc/a.ts\n  4: const x = 1",
+      detail: {
+        view: "matches",
+        matches: 1,
+        hits: [{ path: "src/a.ts", line: 4, text: "const x = 1" }],
+      },
+      tokens: 20,
+    }
+  ).blocks[0];
+  if (block.kind !== "tool") throw new Error("expected a tool row");
+  assert.equal(block.tool.view?.kind, "matches");
+  assert.equal(block.tool.output, undefined, "the blob is not drawn as well");
+  assert.equal(block.tool.scale, "1 match");
+});
+
+test("a unified diff is tinted rather than printed", () => {
+  const block = play(
+    { kind: "toolStarted", id: "c1", name: "git_diff" },
+    {
+      kind: "toolFinished",
+      id: "c1",
+      name: "git_diff",
+      headline: "1 file — +1 -1",
+      text: "1 file — +1 -1\n…",
+      detail: {
+        view: "diff",
+        diff: [
+          "diff --git a/src/x.ts b/src/x.ts",
+          "--- a/src/x.ts",
+          "+++ b/src/x.ts",
+          "@@ -4,3 +4,3 @@",
+          " const a = 1;",
+          "-const b = 2;",
+          "+const b = 3;",
+        ].join("\n"),
+        files: 1,
+      },
+      tokens: 30,
+    }
+  ).blocks[0];
+  if (block.kind !== "tool") throw new Error("expected a tool row");
+  const diff = block.tool.diff ?? [];
+  assert.ok(diff.some((line) => line.sign === "+" && line.text === "const b = 3;"));
+  assert.ok(diff.some((line) => line.sign === "-" && line.text === "const b = 2;"));
+  // The numbers come off the `@@` header and count the new side.
+  assert.equal(diff.find((line) => line.sign === "+")?.no, 5);
+});
+
+/* ─── Runs ────────────────────────────────────────────────────────────────── */
+
+/** A finished tool row, for the grouping tests. */
+function row(id: number, tool: string, extra: Partial<ToolRow> = {}): Block {
+  return {
+    id,
+    kind: "tool",
+    callId: `c${id}`,
+    tool: { tool, cls: "read", name: "Read", target: `src/${id}.ts`, ...extra },
+  };
+}
+
+test("four of the same call in a row become one", () => {
+  const grouped = groupRuns([row(1, "read"), row(2, "read"), row(3, "read"), row(4, "read")]);
+  assert.equal(grouped.length, 1);
+  assert.equal(grouped[0].kind, "run");
+  if (grouped[0].kind !== "run") return;
+  assert.equal(grouped[0].rows.length, 4);
+  assert.equal(grouped[0].tool, "read");
+});
+
+test("three are still three, because three is a list somebody can read", () => {
+  const grouped = groupRuns([row(1, "read"), row(2, "read"), row(3, "read")]);
+  assert.equal(grouped.length, 3);
+  assert.ok(grouped.every((one) => one.kind === "block"));
+});
+
+test("a different tool breaks the run", () => {
+  const grouped = groupRuns([
+    row(1, "read"),
+    row(2, "read"),
+    row(3, "read"),
+    row(4, "read"),
+    row(5, "grep"),
+  ]);
+  assert.deepEqual(
+    grouped.map((one) => one.kind),
+    ["run", "block"]
+  );
+});
+
+test("a failure is never folded into a run", () => {
+  /*
+    The whole risk of this feature. Burying the one red row in a run
+    of eight greys is worse than the eight greys: it is the row
+    somebody is looking for.
+  */
+  const grouped = groupRuns([
+    row(1, "read"),
+    row(2, "read"),
+    row(3, "read", { failed: true, meta: "read: no such file" }),
+    row(4, "read"),
+    row(5, "read"),
+  ]);
+  assert.deepEqual(
+    grouped.map((one) => one.kind),
+    ["block", "block", "block", "block", "block"],
+    "neither side reaches four on its own, and the failure stays visible"
+  );
+});
+
+test("a refusal and a call still running are not folded either", () => {
+  for (const state of [{ refused: true }, { running: true }]) {
+    const grouped = groupRuns([
+      row(1, "read"),
+      row(2, "read"),
+      row(3, "read"),
+      row(4, "read"),
+      row(5, "read", state),
+    ]);
+    assert.deepEqual(
+      grouped.map((one) => one.kind),
+      ["run", "block"],
+      `a ${Object.keys(state)[0]} row stays out of the run`
+    );
+  }
+});
+
+test("anything that is not a tool row breaks a run", () => {
+  const grouped = groupRuns([
+    row(1, "read"),
+    row(2, "read"),
+    { id: 3, kind: "assistant", text: "Found it." },
+    row(4, "read"),
+    row(5, "read"),
+  ]);
+  assert.deepEqual(
+    grouped.map((one) => one.kind),
+    ["block", "block", "block", "block", "block"]
+  );
+});
+
+test("a run that is too short gives its rows back in order", () => {
+  // The rows have to survive the round trip, not just the count.
+  const grouped = groupRuns([row(7, "read"), row(8, "read")]);
+  assert.deepEqual(
+    grouped.map((one) => (one.kind === "block" ? one.block.id : 0)),
+    [7, 8]
+  );
+});
+
+/* ─── The card ────────────────────────────────────────────────────────────── */
+
+test("every tool that can ask has a written question", () => {
+  /*
+    The fallback shows somebody a registry name — `Run git_commit on
+    …?` — which is a leak rather than a sentence. A tool that can
+    stop the run must not reach it.
+  */
+  for (const tool of ASKING_TOOLS) {
+    const live = promptFor("c1", tool, { path: "src/x.ts", cmd: "npm test", id: "bg-1" });
+    /*
+      Two things, and neither is "contains an underscore" — a job id
+      legitimately has one, and `edit` is an English word as well as a
+      registry name.
+
+      A snake_case registry name reaching the person is a leak, and
+      so is the fallback's shape: `Run X on Y?` means nobody wrote a
+      sentence for this tool.
+    */
+    for (const name of Object.keys(TOOL_CLASS).filter((one) => one.includes("_"))) {
+      assert.ok(
+        !live.prompt.question.includes(name),
+        `${tool} asks with a registry name: ${live.prompt.question}`
+      );
+    }
+    // The fallback's exact shape is `Run <written name>…`. "Run this
+    // command?" is `bash`'s own sentence and has to survive.
+    assert.ok(
+      !live.prompt.question.startsWith(`Run ${TOOL_NAME[tool]}`),
+      `${tool} fell through to the fallback: ${live.prompt.question}`
+    );
+    assert.ok(live.prompt.question.endsWith("?"), `${tool} does not ask a question`);
+  }
+});
+
+test("stopping a job is not asked about as though it were running one", () => {
+  // `bash_kill` wore `bash`'s card: a job id under "Bash command",
+  // and "Run this command?" about stopping something.
+  const live = promptFor("c1", "bash_kill", { id: "bg_1" });
+  assert.equal(live.prompt.question, "Stop bg_1?");
+  assert.ok(!/Run this command/.test(live.prompt.question));
+});
+
+test("an option says what it does rather than being read for it", () => {
+  const edit = promptFor("c1", "edit", { path: "src/x.ts", old: "a", new: "b" });
+  assert.equal(edit.prompt.options[1].effect, "acceptEdits");
+  assert.equal(answerOf(edit, 1).acceptEdits, true);
+
+  const bash = promptFor("c2", "bash", { cmd: "npm test" });
+  assert.equal(bash.prompt.options[1].effect, "remember");
+  assert.equal(answerOf(bash, 1).remember, "bash:npm test");
+  // And yes-once remembers nothing and changes no mode.
+  assert.deepEqual(answerOf(bash, 0), { allow: true, remember: undefined, acceptEdits: false });
+});
+
+test("rewording a button cannot silently change what it does", () => {
+  /*
+    The reason the effect is a field. `answerOf` used to run
+    `/allow all edits/i` over the label and assume index 1 was the
+    one that remembered — both true, and both one copy-edit from
+    quietly not being.
+  */
+  const live = promptFor("c1", "edit", { path: "src/x.ts" });
+  const reworded: LivePrompt = {
+    ...live,
+    prompt: {
+      ...live.prompt,
+      options: live.prompt.options.map((option, i) =>
+        i === 1 ? { ...option, label: "Stop asking me about edits" } : option
+      ),
+    },
+  };
+  assert.equal(answerOf(reworded, 1).acceptEdits, true);
+});
+
+test("the card wears the icon of the tool it is about", () => {
+  assert.equal(promptFor("c1", "edit", { path: "x" }).prompt.tool, "edit");
+  assert.equal(promptFor("c2", "bash", { cmd: "ls" }).prompt.tool, "bash");
+  assert.equal(promptFor("c3", "git_commit", {}).prompt.tool, "git_commit");
 });
 
 process.exit(failures ? 1 : 0);
