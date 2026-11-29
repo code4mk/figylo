@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Check, Cloud, GitBranch, Search } from "lucide-react";
 import {
   gitBranches,
@@ -77,21 +77,97 @@ export function BranchPicker({
     };
   }, [dir, onError]);
 
+  /**
+   * The branches to offer, in the order they are offered.
+   *
+   * Grouped the way GitHub Desktop groups them — the default branch,
+   * then the ones recently checked out, then everything else — and
+   * only while somebody is browsing. The moment a query is typed the
+   * sections go and it is one ranked list: headings over a filtered
+   * set of two branches are furniture, and the thing being looked for
+   * should be at the top rather than under whichever heading it
+   * happens to belong to.
+   *
+   * The current branch keeps its place in whichever section it
+   * belongs to rather than being pulled to the front. The tick says
+   * where you are; moving the row as well means the list reorders
+   * itself every time you switch, so the branch you want is never
+   * twice in the same place.
+   */
   const results = useMemo(() => {
     if (!branches) return [];
     const trimmed = query.trim();
-    if (!trimmed) return branches.map((item) => ({ item, matches: [] as number[] }));
-    return fuzzyFilter(branches, trimmed, (branch) => branch.name).map((hit) => ({
-      item: hit.item,
-      matches: hit.matches,
-    }));
+    if (trimmed) {
+      return fuzzyFilter(branches, trimmed, (branch) => branch.name).map((hit) => ({
+        item: hit.item,
+        matches: hit.matches,
+      }));
+    }
+
+    const plain = (item: Branch) => ({ item, matches: [] as number[] });
+    const fallback = branches.map(plain);
+    const theDefault = branches.find((one) => one.isDefault) ?? null;
+
+    /*
+      Five, which is what GitHub Desktop shows.
+
+      A "recent" list long enough to need scrolling is not recent, and
+      the sixth branch is in Other where it can be searched for.
+    */
+    const recents = branches
+      .filter((one) => one.recent !== null && !one.isDefault)
+      .sort((a, b) => (a.recent ?? 0) - (b.recent ?? 0))
+      .slice(0, 5);
+
+    const taken = new Set([theDefault, ...recents].filter(Boolean).map((one) => one!.name));
+    const others = branches.filter((one) => !taken.has(one.name));
+
+    // Nothing to group by: no `origin/HEAD`, no reflog. One list, as
+    // before, rather than a single heading saying "Other branches"
+    // over all of it.
+    if (!theDefault && recents.length === 0) return fallback;
+
+    return [
+      ...(theDefault ? [plain(theDefault)] : []),
+      ...recents.map(plain),
+      ...others.map(plain),
+    ];
   }, [branches, query]);
+
+  /**
+   * Where each heading goes, by the index of the row under it.
+   *
+   * Kept beside the list rather than woven into it so `cursor` stays
+   * an index into the *selectable* rows. A heading in the array would
+   * be a row the arrow keys have to learn to skip.
+   */
+  const headings = useMemo(() => {
+    if (query.trim() || !branches) return new Map<number, string>();
+    const out = new Map<number, string>();
+    let at = 0;
+    const theDefault = results.find((one) => one.item.isDefault);
+    if (theDefault) {
+      out.set(0, "Default branch");
+      at = 1;
+    }
+    const recent = results.filter((one) => one.item.recent !== null && !one.item.isDefault);
+    if (recent.length > 0) {
+      out.set(at, "Recent branches");
+      at += recent.length;
+    }
+    if (at < results.length) out.set(at, "Other branches");
+    return out;
+  }, [results, query, branches]);
 
   useEffect(() => setCursor(0), [query]);
 
   useEffect(() => {
     const list = listRef.current;
-    scrollIntoViewWithin(list, list?.children[cursor] as HTMLElement | undefined);
+    // By attribute rather than by position: the headings are children
+    // of this list too, so the nth child stopped being the nth branch
+    // the moment the list grew sections.
+    const row = list?.querySelector(`[data-row="${cursor}"]`);
+    scrollIntoViewWithin(list, (row as HTMLElement | null) ?? undefined);
   }, [cursor]);
 
   /** Does the switch, having decided what to do about the working tree. */
@@ -216,8 +292,14 @@ export function BranchPicker({
 
             <div ref={listRef} className="editor-palette-list max-h-[300px] overflow-y-auto py-1">
               {results.map((result, index) => (
+                <Fragment key={`${result.item.remote ? "r" : "l"}:${result.item.name}`}>
+                  {headings.has(index) && (
+                    <div className="editor-branch-heading px-3 pt-2 pb-1 text-[10px]">
+                      {headings.get(index)}
+                    </div>
+                  )}
                 <div
-                  key={`${result.item.remote ? "r" : "l"}:${result.item.name}`}
+                  data-row={index}
                   className={`editor-palette-row editor-branch-row flex items-center gap-2 px-3 py-1.5 ${
                     index === cursor ? "selected" : ""
                   } ${result.item.current ? "current" : ""}`}
@@ -245,6 +327,7 @@ export function BranchPicker({
                     {result.item.date ? relativeDate(result.item.date) : ""}
                   </span>
                 </div>
+                </Fragment>
               ))}
 
               {branches && results.length === 0 && (

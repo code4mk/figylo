@@ -309,6 +309,18 @@ export interface GitBranch {
   date: string;
   /** The tip's subject, so a name in the list means something. */
   subject: string;
+  /** The repository's default branch, from what `origin/HEAD` points at. */
+  isDefault: boolean;
+  /**
+   * Position in the checkout history, 0 being the most recent, or null
+   * for a branch that has never been checked out here.
+   *
+   * From the reflog rather than from the tip date, which is the
+   * difference between "recent" and "recently committed to": a branch
+   * somebody else pushed an hour ago has a newer tip than the one you
+   * were on this morning and is not the one you are looking for.
+   */
+  recent: number | null;
 }
 
 /** Local and remote-tracking branches, current first, then most recent. */

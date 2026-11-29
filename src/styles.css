@@ -3377,6 +3377,11 @@
   background: rgba(0, 0, 0, 0.1);
 }
 
+.light .editor-branch-heading {
+  background: #ffffff;
+  color: #6b7280;
+}
+
 .light .editor-toolbar {
   background: #ffffff;
   border-bottom: 1px solid #e2e5eb;
@@ -5471,6 +5476,29 @@
 /* Remote branches are offered, and marked: picking one makes a local branch. */
 .editor-branch-remote {
   color: #8b949e;
+}
+
+/*
+  A section heading in the branch list.
+
+  Quiet and small: it is a label on a group, not a row — and the rows
+  under it are what the eye is going down. Sticky, because the list
+  scrolls and a heading that scrolls away leaves you reading names
+  with no idea which group you are in.
+*/
+.editor-branch-heading {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--ft-surface, #11141a);
+  color: #6b7280;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.editor-branch-heading:first-child {
+  padding-top: 4px;
 }
 
 .editor-branch-when {
