@@ -375,18 +375,60 @@ pub struct ToolResult {
     pub approx_tokens: usize,
 }
 
+/// One tool, run directly, with no model and no permission prompt.
+///
+/// What this is actually for is `!` in the composer: somebody types
+/// `!npm test` and the window runs it as itself rather than asking
+/// the agent to. The row that appears is the window's own — see
+/// `patchLocal` in `useAgentSurface`.
+///
+/// **It gets the window's shell**, and for a long time it did not.
+/// The context was built with `ToolContext::new(root)` and nothing
+/// else, which has no shell in it, so every `!` command on either
+/// surface came back with `bash: commands cannot be run from here` —
+/// a sentence written for a tool set that deliberately has no shell,
+/// arriving in the one place somebody had just asked for one.
+///
+/// The same `Arc<SystemShell>` the turn loop uses, keyed by window,
+/// so a `!` command and an agent's `bash` share a working directory
+/// and a job list: `!npm run dev &` is then a background job the
+/// agent can wait on, which is the point of them being the same
+/// shell rather than two.
+///
+/// It still gets no language server, no asker, no sub-agent and no
+/// network. Those exist to serve a turn in progress — there is
+/// nobody to ask when nothing is asking, and a sub-agent with no
+/// parent has no conversation to report into.
 #[tauri::command(async)]
 pub fn agent_call_tool(
     window: Window,
+    state: State<AgentState>,
     workspace: State<Workspace>,
     surface: Surface,
     name: String,
     args: Value,
 ) -> Result<ToolResult, String> {
+    let session_key = key(window.label(), surface);
     let root = workspace
-        .root(&key(window.label(), surface))
+        .root(&session_key)
         .ok_or_else(|| "No folder is open in FigyCode".to_string())?;
-    let out = tools::call(&ToolContext::new(root), &name, &args)?;
+    let extra = workspace.extra(&session_key);
+
+    let system = {
+        let mut shells = state.shells.lock().map_err(|e| e.to_string())?;
+        Arc::clone(
+            shells
+                .entry(window.label().to_string())
+                .or_insert_with(|| Arc::new(SystemShell::new())),
+        )
+    };
+    let shell: Arc<dyn Shell> = system;
+
+    let ctx = ToolContext::new(root)
+        .with_extra(extra)
+        .with_surface(surface.as_str())
+        .with_shell(shell);
+    let out = tools::call(&ctx, &name, &args)?;
     let text = out.text();
     Ok(ToolResult {
         approx_tokens: tools::output::approx_tokens(&text),

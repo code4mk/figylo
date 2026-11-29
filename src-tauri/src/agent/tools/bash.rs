@@ -809,12 +809,38 @@ mod tests {
 
     #[test]
     fn a_context_with_no_shell_says_so_instead_of_panicking() {
-        // How the editor panel gets a narrower tool set: by construction.
+        // A context built with nothing attached. This is the right
+        // answer *here* and it was the wrong answer where it was
+        // actually being seen: `agent_call_tool` built one of these,
+        // so every `!` command somebody typed in either composer came
+        // back with this sentence. A tool set that deliberately has
+        // no shell and a caller that forgot to attach one produce the
+        // same error, which is why the fix was in the caller.
         let ctx = ToolContext::new(PathBuf::from("/tmp"));
         let err = Bash.call(&ctx, &json!({ "cmd": "ls" })).unwrap_err();
         // Every error names the tool that produced it, so a turn with
         // four calls in it can be read.
         assert_eq!(err, "bash: commands cannot be run from here");
+    }
+
+    /// A shell attached is a shell used.
+    ///
+    /// The companion to the test above, and the one that would have
+    /// caught the bug: it is not enough that `bash` refuses without a
+    /// shell, it has to run with one — through the same
+    /// `ToolContext` any caller builds.
+    #[test]
+    fn a_context_with_a_shell_runs_the_command() {
+        let shell = Arc::new(FakeShell::default());
+        *shell.finished.lock().unwrap() = Some(Finished {
+            output: vec!["hello".into()],
+            status: 0,
+            timed_out: false,
+            ms: 4,
+        });
+        let out = Bash.call(&ctx_with(shell), &json!({ "cmd": "echo hello" })).unwrap();
+        assert_headline(&out);
+        assert!(out.body.contains("hello"), "got: {}", out.body);
     }
 
     #[test]
