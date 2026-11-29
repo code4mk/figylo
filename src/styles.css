@@ -12996,6 +12996,22 @@ body > .cm-api-completions .cm-completionDetail {
   display: flex;
   flex-direction: column;
   /*
+    What a row is narrow *relative to*.
+
+    The same transcript is drawn in a 960px window and in a sidebar
+    the user can drag down to about 280px, and a row laid out for the
+    first is unreadable in the second — the reason this is a container
+    and not a media query is that nothing about the viewport changes
+    when somebody drags the panel's edge.
+
+    Everything below degrades by shrinking on its own, so a webview
+    with no container queries gets a tight transcript rather than a
+    broken one; the queries only make the choices a human would make
+    about what to drop first.
+  */
+  container-type: inline-size;
+  container-name: transcript;
+  /*
     A turn is a paragraph and then the work it set off, so the gap
     between blocks is smaller than the gap around a turn — see the
     `+ .figy-user` rule below, which is what gives the scroll its rhythm.
@@ -13280,7 +13296,10 @@ body > .cm-api-completions .cm-completionDetail {
 */
 .figy-tool-row {
   display: grid;
-  grid-template-columns: 16px minmax(8ch, auto) minmax(0, 1fr) auto;
+  /* The last column shrinks too. It was `auto`, which is max-content
+     and never gives — so in a narrow panel the subject was squeezed
+     to nothing while the numbers kept their full width. */
+  grid-template-columns: 16px minmax(8ch, auto) minmax(0, 1fr) minmax(0, auto);
   align-items: baseline;
   gap: 8px;
   width: 100%;
@@ -13469,7 +13488,16 @@ body > .cm-api-completions .cm-completionDetail {
    and a sentence cut in half is one nobody can finish. */
 .figy-tool-why {
   flex: 1 1 auto;
-  min-width: 3ch;
+  /*
+    Collapses to nothing rather than to `…`.
+
+    It was `3ch`, which in a narrow panel is three characters of a
+    sentence and an ellipsis — noise where the row needs the path.
+    At zero it simply stops being drawn when there is no room, which
+    is the right order of loss: the reason is the most expendable
+    thing on the row and the only prose on it.
+  */
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -13494,6 +13522,8 @@ body > .cm-api-completions .cm-completionDetail {
   align-items: baseline;
   justify-content: flex-end;
   gap: 7px;
+  min-width: 0;
+  overflow: hidden;
   color: var(--ft-text-muted);
   font-size: 10.5px;
   font-variant-numeric: tabular-nums;
@@ -13603,8 +13633,17 @@ body > .cm-api-completions .cm-completionDetail {
 }
 
 .figy-caret {
+  flex: none;
   color: var(--ft-text-muted);
   font-size: 9px;
+}
+
+/* The count gives way before the caret does. */
+.figy-tool-size {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* Capped and scrollable, with the lid taken off on request.
@@ -13671,6 +13710,89 @@ body > .cm-api-completions .cm-completionDetail {
 .figy-run-head:hover {
   background: rgba(255, 255, 255, 0.05);
   color: var(--ft-text-secondary);
+}
+
+/* ─── The same transcript, in a sidebar ──────────────────────────────────────
+
+  The editor panel opens at 420px and drags narrower. Everything above
+  already shrinks rather than overflowing, so this is not about
+  preventing damage — it is about choosing what goes first, which is a
+  judgement a layout algorithm cannot make.
+
+  The order of loss, and the reason for each:
+
+    1. The reason (`why`). Prose, and the only thing on a row that is
+       the model's opinion rather than a fact.
+    2. The author on a commit. Most repositories an agent touches have
+       one or two, and the date answers "is this recent" on its own.
+    3. The scale's count. The caret stays: it is the affordance, and a
+       row you cannot tell is openable is a row nobody opens.
+
+  The path, the verb and the icon never go. They are what the row is.
+*/
+@container transcript (max-width: 520px) {
+  .figy-tool-why {
+    display: none;
+  }
+
+  /* Tighter columns: eight characters of verb is a quarter of this
+     width, and `Diagnostics` can have the gutter. */
+  .figy-tool-row {
+    grid-template-columns: 14px minmax(0, auto) minmax(0, 1fr) minmax(0, auto);
+    gap: 6px;
+  }
+
+  .figy-view-commit {
+    grid-template-columns: 7ch minmax(0, 1fr) auto;
+  }
+
+  .figy-view-who span:not(.figy-view-date) {
+    display: none;
+  }
+
+  /*
+    The severity word goes, and this one is a trade rather than a
+    saving.
+
+    The view draws the word as well as the colour precisely so the
+    only distinction that matters is not carried by colour alone.
+    What makes dropping it defensible here is that the *shape* still
+    carries it — a circle for an error, a triangle for a warning, an
+    `i` for the rest — so the signal survives in a channel that does
+    not depend on seeing red against amber. If those icons ever
+    converge, this rule has to go before they do.
+  */
+  .figy-view-severity {
+    display: none;
+  }
+
+  /* Indents sized for a 960px window are a twentieth of this column. */
+  .figy-tool-live,
+  .figy-tool-failed {
+    margin-left: 10px;
+  }
+
+  .figy-view {
+    padding: 7px 8px;
+  }
+}
+
+/*
+  Narrower still — somebody has dragged the panel to a strip.
+
+  At this width a path and a count is all that fits, and the honest
+  thing is to drop the result's own summary rather than show four
+  characters of it.
+*/
+@container transcript (max-width: 340px) {
+  .figy-tool-scale .figy-tool-size {
+    display: none;
+  }
+
+  .figy-view-result-url,
+  .figy-view-snippet {
+    display: none;
+  }
 }
 
 /* ─── A result drawn as the thing it is ─────────────────────────────────────
@@ -13913,8 +14035,10 @@ body > .cm-api-completions .cm-completionDetail {
 .figy-view-who {
   display: inline-flex;
   gap: 8px;
+  min-width: 0;
   color: var(--ft-text-muted);
   white-space: nowrap;
+  overflow: hidden;
 }
 
 .figy-view-date {
