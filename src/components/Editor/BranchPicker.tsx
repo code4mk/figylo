@@ -93,20 +93,48 @@ export function BranchPicker({
    * where you are; moving the row as well means the list reorders
    * itself every time you switch, so the branch you want is never
    * twice in the same place.
+   *
+   * ## Where `origin/…` went
+   *
+   * Browsing shows local branches only. The list had every
+   * remote-tracking ref in it as well, so a repository with four
+   * branches read as eight — `main` and `origin/main` one above the
+   * other, naming the same work, with only one of them the thing
+   * anybody meant to switch to.
+   *
+   * They are not gone, because checking out a branch somebody else
+   * pushed is a real thing to want and this is the only place to do
+   * it. They are *searched for*: type a name and remote-only
+   * branches are offered with the locals. What a search never offers
+   * is a remote whose work you already have locally — `origin/main`
+   * when `main` is right there is a row that cannot be the one you
+   * want.
    */
   const results = useMemo(() => {
     if (!branches) return [];
     const trimmed = query.trim();
+
+    /** Local short names, for deciding which remotes are duplicates. */
+    const locals = new Set(
+      branches.filter((one) => !one.remote).map((one) => one.name)
+    );
+    /** `origin/feature` → `feature`, for the same comparison. */
+    const short = (name: string) => name.slice(name.indexOf("/") + 1);
+
     if (trimmed) {
-      return fuzzyFilter(branches, trimmed, (branch) => branch.name).map((hit) => ({
+      const searchable = branches.filter(
+        (one) => !one.remote || !locals.has(short(one.name))
+      );
+      return fuzzyFilter(searchable, trimmed, (branch) => branch.name).map((hit) => ({
         item: hit.item,
         matches: hit.matches,
       }));
     }
 
     const plain = (item: Branch) => ({ item, matches: [] as number[] });
-    const fallback = branches.map(plain);
-    const theDefault = branches.find((one) => one.isDefault) ?? null;
+    const mine = branches.filter((one) => !one.remote);
+    const fallback = mine.map(plain);
+    const theDefault = mine.find((one) => one.isDefault) ?? null;
 
     /*
       Five, which is what GitHub Desktop shows.
@@ -114,13 +142,13 @@ export function BranchPicker({
       A "recent" list long enough to need scrolling is not recent, and
       the sixth branch is in Other where it can be searched for.
     */
-    const recents = branches
+    const recents = mine
       .filter((one) => one.recent !== null && !one.isDefault)
       .sort((a, b) => (a.recent ?? 0) - (b.recent ?? 0))
       .slice(0, 5);
 
     const taken = new Set([theDefault, ...recents].filter(Boolean).map((one) => one!.name));
-    const others = branches.filter((one) => !taken.has(one.name));
+    const others = mine.filter((one) => !taken.has(one.name));
 
     // Nothing to group by: no `origin/HEAD`, no reflog. One list, as
     // before, rather than a single heading saying "Other branches"
@@ -284,7 +312,11 @@ export function BranchPicker({
                 onKeyDown={onKeyDown}
                 onKeyUp={(e) => e.stopPropagation()}
                 onPaste={(e) => e.stopPropagation()}
-                placeholder={branches ? "Find a branch…" : "Reading branches…"}
+                /* Says where the remote branches went. They are not in
+                   the list any more, so the only thing that can tell
+                   somebody they are still reachable is the box they
+                   would type into. */
+                placeholder={branches ? "Find a branch, or one on the remote…" : "Reading branches…"}
                 spellCheck={false}
                 className="editor-palette-input flex-1 min-w-0 bg-transparent outline-none text-[12px]"
               />
