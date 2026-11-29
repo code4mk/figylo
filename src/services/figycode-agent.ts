@@ -534,6 +534,14 @@ export interface PastMessage {
   calls: PastCall[];
   /** Tool results only: the id of the call this answers. */
   answers: string | null;
+  /**
+   * Tool results only: where the result's headline ends.
+   *
+   * Absent for a conversation stored before the field existed, and for
+   * the results that never had one — a refusal, an interruption, a
+   * failure. `resumeSession` falls back to the first line for those.
+   */
+  headline?: string | null;
 }
 
 export interface Resumed {

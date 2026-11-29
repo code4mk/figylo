@@ -998,15 +998,9 @@ test("a result from a backend that does not send a headline still renders", () =
   assert.deepEqual(block.tool.output, ["fn main() {}", "// and so on"]);
 });
 
-test("a resumed conversation falls back to the first line, and keeps the rest", () => {
-  /*
-    `headline` is not stored: what survives a restart is the
-    conversation, which is the whole result as one string. So the
-    restore path still guesses — and the guess must at least not
-    double the line it took.
-  */
-  const commits = Array.from({ length: 10 }, (_, i) => `a1b2c3${i} · c${i}`);
-  const state = resumeSession(
+/** A stored conversation with one `git_log` in it. */
+function storedLog(commits: string[], headline?: string) {
+  return resumeSession(
     [
       { role: "user", content: "what has been happening?", calls: [], answers: null },
       {
@@ -1017,19 +1011,43 @@ test("a resumed conversation falls back to the first line, and keeps the rest", 
       },
       {
         role: "tool",
-        content: `10 commits, newest 2026-11-20\n${commits.join("\n")}`,
+        content: headline ? `${headline}\n${commits.join("\n")}` : commits.join("\n"),
         calls: [],
         answers: "g",
+        headline,
       },
     ],
     0
   );
-  const block = state.blocks[1];
+}
+
+test("a resumed conversation draws its rows from the stored headline", () => {
+  /*
+    The headline is stored beside the result rather than derived from
+    it, and it does not go to the provider. Without it a resumed
+    transcript had to guess that line 1 was the summary — so the bug
+    came back on every conversation anybody picked up again.
+  */
+  const commits = Array.from({ length: 10 }, (_, i) => `a1b2c3${i} · c${i}`);
+  const block = storedLog(commits, "10 commits, newest 2026-11-20").blocks[1];
   if (block.kind !== "tool") throw new Error("expected a tool row");
   assert.equal(block.tool.name, "Git log");
   assert.equal(block.tool.meta, "10 commits, newest 2026-11-20");
-  assert.equal(block.tool.output?.length, 10);
+  assert.equal(block.tool.output?.length, 10, "all ten survive the restart");
   assert.equal(block.tool.output?.[0], commits[0]);
+});
+
+test("a conversation stored before headlines existed still resumes", () => {
+  /*
+    No headline in the row, so the first line is the best guess there
+    is — which is what the window did for everything until now. The
+    point is that it still renders rather than that it renders well.
+  */
+  const commits = Array.from({ length: 10 }, (_, i) => `a1b2c3${i} · c${i}`);
+  const block = storedLog(commits).blocks[1];
+  if (block.kind !== "tool") throw new Error("expected a tool row");
+  assert.equal(block.tool.meta, commits[0]);
+  assert.deepEqual(block.tool.output, commits.slice(1));
 });
 
 process.exit(failures ? 1 : 0);

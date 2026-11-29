@@ -94,6 +94,24 @@ pub struct Message {
     /// Tool results only: which call this answers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_call_id: Option<String>,
+    /// Tool results only: where this result's headline ends.
+    ///
+    /// **Not part of the conversation.** `as_openai` never writes it,
+    /// so the model is handed exactly the bytes it was before — this
+    /// exists so a *resumed* transcript can draw the row the same way
+    /// a live one does.
+    ///
+    /// Without it, picking a conversation back up means guessing that
+    /// the first line is the summary, which is the guess this whole
+    /// change was about removing: a resumed `git_log` of ten commits
+    /// opened to nine, because line 1 went on the row and the body
+    /// started at line 2.
+    ///
+    /// Skipped when absent, exactly as `images` is, so a snapshot
+    /// written before this field existed still loads and one with no
+    /// headline in it serialises to the bytes it always did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub headline: Option<String>,
 }
 
 impl Message {
@@ -113,6 +131,7 @@ impl Message {
             images,
             tool_calls: Vec::new(),
             tool_call_id: None,
+            headline: None,
         }
     }
 
@@ -128,6 +147,7 @@ impl Message {
             images: Vec::new(),
             tool_calls,
             tool_call_id: None,
+            headline: None,
         }
     }
 
@@ -139,7 +159,18 @@ impl Message {
             images: Vec::new(),
             tool_calls: Vec::new(),
             tool_call_id: Some(id.into()),
+            headline: None,
         }
+    }
+
+    /// The same, with the line the tool called its headline.
+    ///
+    /// Only the turn loop has that — an error, or a result rebuilt
+    /// from somewhere else, has no headline and keeps `None`, which
+    /// is the resumed window's cue to fall back to the first line.
+    pub fn with_headline(mut self, headline: impl Into<String>) -> Self {
+        self.headline = Some(headline.into());
+        self
     }
 
     fn plain(role: Role, content: impl Into<String>) -> Self {
@@ -149,6 +180,7 @@ impl Message {
             images: Vec::new(),
             tool_calls: Vec::new(),
             tool_call_id: None,
+            headline: None,
         }
     }
 
@@ -369,6 +401,34 @@ mod tests {
         assert_eq!(json["role"], "tool");
         assert_eq!(json["tool_call_id"], "call_1");
         assert!(json.get("tool_calls").is_none());
+    }
+
+    /// The headline is for the window, and it must not cost a token.
+    ///
+    /// It rides in the stored message so a resumed transcript can draw
+    /// its rows properly — but the conversation the model re-reads has
+    /// to be the same conversation it was, or every prefix cached
+    /// against it is thrown away the day this shipped.
+    #[test]
+    fn a_stored_headline_never_reaches_the_provider() {
+        let plain = Message::tool_result("call_1", "src/main.rs (2 lines)\nfn main() {}");
+        let with = plain.clone().with_headline("src/main.rs (2 lines)");
+
+        assert_eq!(with.as_openai(), plain.as_openai());
+        assert!(with.as_openai().get("headline").is_none());
+        // And the content is untouched: the headline is a marker into
+        // the text, not a piece taken out of it.
+        assert_eq!(with.as_openai()["content"], plain.content);
+    }
+
+    /// A snapshot written before the field existed still loads, and one
+    /// without a headline serialises to the bytes it always did.
+    #[test]
+    fn the_stored_shape_survives_the_field_arriving() {
+        let old = r#"{"role":"tool","content":"ok","tool_call_id":"c1"}"#;
+        let back: Message = serde_json::from_str(old).expect("an older snapshot still loads");
+        assert_eq!(back.headline, None);
+        assert_eq!(serde_json::to_string(&back).unwrap(), old);
     }
 
     #[test]

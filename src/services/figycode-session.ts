@@ -230,24 +230,33 @@ export function resumeSession(messages: PastMessage[], spentUsd: number): Sessio
     blocks[at as number] = {
       ...block,
       /*
-        A stored conversation has the text and nothing else.
+        A stored result says where its headline ends, the same as a
+        live one.
 
-        `headline` is not stored — the conversation is what survives,
-        and that is the whole result as one string — so this is the
-        one place the old guess still lives: line 1 for the row, the
-        rest for the body. It is wrong in exactly the way it always
-        was for the handful of tools whose first line is content, and
-        it is wrong about a transcript somebody is re-reading rather
-        than about every new turn.
+        It is stored beside the text rather than derived from it, and
+        it does not go to the provider — `as_openai` never writes it,
+        so the conversation the model re-reads is unchanged. Without
+        it a resumed transcript had to guess that line 1 was the
+        summary, which is the guess this whole change removed: a
+        `git_log` of ten commits opened to nine, again, on every
+        conversation anybody picked back up.
+
+        A conversation stored before the field existed has no headline
+        and falls back to the first line, which is what the window did
+        for everything until now.
       */
       tool: {
         ...block.tool,
-        meta: firstLine(message.content),
-        // The *whole* first line, not the shortened one the row
-        // shows: `body` strips the headline by matching it, and a
-        // summary cut at 120 characters would match nothing and leave
-        // the line in twice.
-        ...body(message.content, null, message.content.split("\n")[0] ?? ""),
+        meta: message.headline ?? firstLine(message.content),
+        // The *whole* first line as the fallback, not the shortened
+        // one the row shows: `body` strips the headline by matching
+        // it, and a summary cut at 120 characters would match nothing
+        // and leave the line in twice.
+        ...body(
+          message.content,
+          null,
+          message.headline ?? message.content.split("\n")[0] ?? ""
+        ),
       },
     };
   }

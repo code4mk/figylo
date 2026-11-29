@@ -141,6 +141,38 @@ fn subject_of(arguments: &Value) -> String {
     String::new()
 }
 
+/// What one tool call left behind.
+///
+/// Three things rather than two, because the headline has to reach the
+/// history as well as the window: a resumed conversation is rebuilt
+/// from stored messages, and without it the transcript falls back to
+/// guessing that line 1 is the summary — the guess that opened a
+/// ten-commit `git_log` to nine.
+///
+/// `headline` is `None` for everything that is not a tool's own answer:
+/// a refusal, an interruption, a tool that failed, a name that does not
+/// exist. Those are one line already, and the row has its own way of
+/// drawing each of them.
+struct Ran {
+    /// What goes into the history, which is what the model re-reads.
+    text: String,
+    headline: Option<String>,
+    /// Dollars the tool itself spent, if it spends any.
+    charged: f64,
+}
+
+impl Ran {
+    /// A result that is one sentence and cost nothing: an error, a
+    /// refusal, an interruption.
+    fn said(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            headline: None,
+            charged: 0.0,
+        }
+    }
+}
+
 /// Forwards a running tool's output to the window, as the call it
 /// belongs to.
 ///
@@ -1128,11 +1160,11 @@ impl Session {
                     continue;
                 }
 
-                let (text, charged) = tokio::select! {
+                let ran = tokio::select! {
                     biased;
                     _ = &mut cancel => {
                         interrupted = true;
-                        (INTERRUPTED.to_string(), 0.0)
+                        Ran::said(INTERRUPTED)
                     }
                     out = self.run(call, approver, ctx, &events) => out,
                 };
@@ -1145,9 +1177,23 @@ impl Session {
                         reason: "Interrupted by you".into(),
                     });
                 }
-                tool_cost += charged;
-                biggest = biggest.max(approx_tokens(&text) as u32);
-                self.history.push(Message::tool_result(&call.id, text));
+                tool_cost += ran.charged;
+                biggest = biggest.max(approx_tokens(&ran.text) as u32);
+                /*
+                  The headline rides along into the history.
+
+                  `as_openai` does not write it, so the request is the
+                  same request. It is here for the *next* time this
+                  conversation is opened: a resumed transcript draws
+                  its rows from stored messages, and this is the one
+                  thing it was missing to draw them the way a live
+                  turn does.
+                */
+                let result = Message::tool_result(&call.id, ran.text);
+                self.history.push(match ran.headline {
+                    Some(headline) => result.with_headline(headline),
+                    None => result,
+                });
             }
 
             if interrupted {
@@ -1193,7 +1239,7 @@ impl Session {
         approver: &impl Approver,
         ctx: &ToolContext,
         events: &UnboundedSender<TurnEvent>,
-    ) -> (String, f64) {
+    ) -> Ran {
         let arguments = match call.parsed() {
             Ok(value) => value,
             Err(error) => {
@@ -1202,7 +1248,7 @@ impl Session {
                     name: call.name.clone(),
                     error: error.clone(),
                 });
-                return (error, 0.0);
+                return Ran::said(error);
             }
         };
 
@@ -1213,7 +1259,7 @@ impl Session {
                 name: call.name.clone(),
                 error: error.clone(),
             });
-            return (error, 0.0);
+            return Ran::said(error);
         };
 
         let command = arguments.get("cmd").and_then(Value::as_str);
@@ -1226,7 +1272,7 @@ impl Session {
                     name: call.name.clone(),
                     reason: why.clone(),
                 });
-                return (why, 0.0);
+                return Ran::said(why);
             }
             Decision::Ask => {
                 let _ = events.send(TurnEvent::NeedsApproval {
@@ -1243,7 +1289,7 @@ impl Session {
                         name: call.name.clone(),
                         reason: refused.clone(),
                     });
-                    return (refused, 0.0);
+                    return Ran::said(refused);
                 }
             }
         }
@@ -1326,7 +1372,11 @@ impl Session {
                     .and_then(|d| d.get("costUsd"))
                     .and_then(Value::as_f64)
                     .unwrap_or(0.0);
-                (text, charged)
+                Ran {
+                    text,
+                    headline: Some(out.headline),
+                    charged,
+                }
             }
             Err(error) => {
                 let _ = events.send(TurnEvent::ToolFailed {
@@ -1334,7 +1384,7 @@ impl Session {
                     name: call.name.clone(),
                     error: error.clone(),
                 });
-                (error, 0.0)
+                Ran::said(error)
             }
         }
     }

@@ -1604,6 +1604,13 @@ pub struct PastMessage {
     pub calls: Vec<PastCall>,
     /// Tool results only: the call this answers.
     pub answers: Option<String>,
+    /// Tool results only: where the result's headline ends.
+    ///
+    /// Absent for anything stored before the field existed, and for
+    /// the results that never had one — a refusal, an interruption, a
+    /// failure. The window falls back to the first line for those,
+    /// which is what it did for everything until now.
+    pub headline: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1734,6 +1741,7 @@ fn past(message: &crate::agent::message::Message) -> PastMessage {
         }
         .into(),
         content: message.content.clone(),
+        headline: message.headline.clone(),
         calls: message
             .tool_calls
             .iter()

@@ -9,7 +9,7 @@ itself — sections 1–11 — and this file is the presentation layer over it, 
 separate because it is one piece of work with its own order and its own end.
 
 **Where it stands (2026-11-29): phases 1 and 2 are in.** `cargo test --lib` is
-552 passing and `npm test` 762. Phases 3–7 are open; phase 3 is the grammar,
+554 passing and `npm test` 763. Phases 3–7 are open; phase 3 is the grammar,
 and it is the one with the size guard on it.
 
 Each phase leaves the tree working and is shippable on its own. Phases 4 and 5
@@ -87,10 +87,21 @@ which line is the headline instead of slicing for it.
       nowhere. It uses the headline now
 - [x] A result with no headline still renders: an older backend, or a replayed
       event, falls back to line 1 — which is what the window always did. Tested
-- [x] A stored conversation keeps the fallback, because `headline` is not
-      stored: what survives a restart is the conversation, and that is the
-      whole result as one string. It is wrong there in exactly the way it was
-      wrong everywhere before, and only for a transcript being re-read
+- [x] **A stored conversation keeps its headline too.** This was going to be
+      the one place the old guess survived — the argument being that what
+      persists is the conversation, and that is the whole result as one
+      string. It was the wrong call: a resumed `git_log` of ten commits opened
+      to nine, which is the original bug, reappearing on every conversation
+      anybody picked back up. `Message.headline` is an `Option<String>` with
+      the same `serde(default, skip_serializing_if)` treatment `images` has,
+      so an older snapshot still loads and one without a headline serialises
+      to the bytes it always did
+- [x] It never reaches the provider. `as_openai` is written by hand and does
+      not mention it, and a test asserts the wire form is byte-identical with
+      and without one — otherwise shipping this would have thrown away every
+      cached prefix in every stored conversation
+- [x] A conversation stored before the field existed still resumes, on the
+      first-line fallback. Tested both ways
 - [x] Three invariants, tested across the tools that run without a shell: a
       headline is one line, `text()` opens with it, and the body does not
       repeat it
