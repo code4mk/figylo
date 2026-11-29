@@ -31,6 +31,7 @@ import {
   Redo2,
   Save,
   Scissors,
+  SquareTerminal,
   Settings2,
   Star,
   Search,
@@ -124,6 +125,7 @@ import { WorkspacePicker } from "./WorkspacePicker";
 import { MarkdownPreview, MarkdownPreviewHandle } from "./MarkdownPreview";
 import { QuickOpen } from "./QuickOpen";
 import { AgentPanel } from "./AgentPanel";
+import { EditorTerminals } from "./EditorTerminals";
 import type { EditorContext } from "../../services/figycode-panel";
 
 /**
@@ -647,6 +649,15 @@ export function EditorModal({
    * would be unchanged and the effect would not fire.
    */
   const [askMention, setAskMention] = useState<{ text: string; id: number } | null>(null);
+  /**
+   * The terminal drawer, and how tall it is.
+   *
+   * Height is state rather than a stored setting for now: the drawer
+   * closes with the editor, so there is nothing yet for a remembered
+   * number to be remembered *across*.
+   */
+  const [terminalOpen, setTerminalOpen] = useState(false);
+  const [terminalHeight, setTerminalHeight] = useState(240);
   /** The preview is one of the column's modes; the rest of this file
       asks the question that way round. */
   const previewOpen = rightPane === "preview";
@@ -2711,6 +2722,22 @@ export function EditorModal({
         return;
       }
 
+      /*
+        Ctrl+` on every platform, macOS included.
+
+        It is what every editor binds, and ⌘` is already taken by the
+        OS for "next window" — binding it here would break a system
+        shortcut to duplicate one that already works. Checked before
+        the `mod` gate below because that gate treats ctrl and cmd as
+        the same key, and this is the one chord where they differ.
+      */
+      if (e.ctrlKey && !e.metaKey && !e.altKey && e.key === "`" && root) {
+        e.preventDefault();
+        e.stopPropagation();
+        setTerminalOpen((was) => !was);
+        return;
+      }
+
       const mod = e.metaKey || e.ctrlKey;
 
       if (e.key === "Escape") {
@@ -2782,6 +2809,9 @@ export function EditorModal({
       openPanel,
       activeBufferId,
       requestCloseBuffer,
+      // Ctrl+` only opens a terminal when there is a folder to open
+      // one in.
+      root,
     ]
   );
 
@@ -3357,6 +3387,29 @@ export function EditorModal({
               </button>
             )}
 
+            {/*
+              Beside the agent, because they are the two things the
+              editor opens *under or beside itself* rather than
+              instead of itself — and because somebody reaching for
+              one often wants the other.
+            */}
+            {root && (
+              <button
+                className={`editor-btn-text flex items-center gap-1.5 px-2 py-1 rounded shrink-0 ${
+                  terminalOpen ? "on" : ""
+                }`}
+                onClick={() => setTerminalOpen((was) => !was)}
+                /* Ctrl+` on every platform, including macOS — it is
+                   what every editor binds and ⌘` is already the OS's
+                   "next window". */
+                title={terminalOpen ? "Hide the terminal (Ctrl+`)" : "Terminal here (Ctrl+`)"}
+                aria-pressed={terminalOpen}
+              >
+                <SquareTerminal size={12} />
+                <span className="text-[10px]">Terminal</span>
+              </button>
+            )}
+
             {/* Searches the workspace, so it needs one. */}
             {root && (
               <button
@@ -3599,6 +3652,25 @@ export function EditorModal({
 
             {panelShown && panelSide === "right" && sidePanelColumn}
           </div>
+
+          {/*
+            Under everything and above the status bar, which is where a
+            terminal belongs: it is about the project rather than about
+            one buffer, so it spans the explorer and the agent column
+            too rather than sitting inside the editor's own share.
+
+            Only with a folder open. A shell with nowhere to start is a
+            shell in whatever directory the app happened to launch in,
+            which is the one place nobody wants one.
+          */}
+          {terminalOpen && rootReady && root && (
+            <EditorTerminals
+              cwd={root}
+              height={terminalHeight}
+              onResize={setTerminalHeight}
+              onClose={() => setTerminalOpen(false)}
+            />
+          )}
 
           <EditorStatusBar
             buffer={activeBuffer}

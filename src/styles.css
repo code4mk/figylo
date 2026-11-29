@@ -2398,6 +2398,121 @@
   background: #6366f1;
 }
 
+/* ─── The terminal drawer ────────────────────────────────────────────────────
+
+   Under the whole editor rather than inside the buffer's share: a
+   terminal is about the project, not about one file, so it spans the
+   explorer and the agent column too.
+   ──────────────────────────────────────────────────────────────────────────── */
+
+/* The vertical divider's twin, grabbed from the top edge. */
+.editor-divider-h {
+  height: 4px;
+  cursor: row-resize;
+  background: #2a2f37;
+  transition: background 0.12s ease;
+}
+
+.editor-divider-h:hover {
+  background: #6366f1;
+}
+
+.editor-terminals {
+  background: #0d1017;
+  border-top: 1px solid #2a2f37;
+}
+
+.editor-terminals-bar {
+  background: rgba(255, 255, 255, 0.02);
+  border-bottom: 1px solid #2a2f37;
+  color: #8b949e;
+}
+
+/* Scrolls rather than wraps: a second row of tabs would take the
+   height the shell is there for. */
+.editor-terminals-bar > div::-webkit-scrollbar {
+  height: 0;
+}
+
+.editor-terminal-tab {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  max-width: 180px;
+  padding: 2px 5px 2px 7px;
+  border-radius: 5px;
+  color: #8b949e;
+  font-size: 10.5px;
+  transition: color 0.12s ease, background 0.12s ease;
+}
+
+.editor-terminal-tab:hover {
+  background: rgba(255, 255, 255, 0.05);
+  color: #e6edf3;
+}
+
+.editor-terminal-tab.on {
+  background: rgba(99, 102, 241, 0.14);
+  color: #a5b4fc;
+}
+
+/* A shell that has exited keeps its tab — the scrollback is the
+   record of what it did — and says so by going quiet. */
+.editor-terminal-tab.dead .editor-terminal-tab-name {
+  opacity: 0.5;
+  text-decoration: line-through;
+}
+
+.editor-terminal-tab-no {
+  opacity: 0.55;
+  font-variant-numeric: tabular-nums;
+}
+
+.editor-terminal-tab-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Present but quiet until the tab is hovered, so a row of tabs is not
+   a row of close buttons. */
+.editor-terminal-tab-x {
+  display: flex;
+  align-items: center;
+  border-radius: 3px;
+  opacity: 0;
+  transition: opacity 0.12s ease, background 0.12s ease;
+}
+
+.editor-terminal-tab:hover .editor-terminal-tab-x,
+.editor-terminal-tab.on .editor-terminal-tab-x {
+  opacity: 0.6;
+}
+
+.editor-terminal-tab-x:hover {
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.editor-terminals-body {
+  padding: 4px 2px 2px 8px;
+}
+
+/*
+  Every terminal is mounted; all but one is hidden.
+
+  Absolutely positioned so the hidden ones take no part in layout —
+  and `hidden` rather than `visibility`, because a visible-but-zero
+  box is exactly what makes `FitAddon` propose a one-column grid and
+  a TUI redraw itself into it.
+*/
+.editor-terminal-pane {
+  position: absolute;
+  inset: 0;
+  padding: 2px 0 0 6px;
+}
+
 /* ── The editor with no folder open ─────────────────────────────────────── */
 
 .editor-welcome {
@@ -3213,6 +3328,43 @@
 .light .editor-btn-text.on:hover {
   color: #3730a3;
   background: rgba(79, 70, 229, 0.18);
+}
+
+.light .editor-divider-h {
+  background: #e2e5eb;
+}
+
+.light .editor-divider-h:hover {
+  background: #6366f1;
+}
+
+.light .editor-terminals {
+  background: #ffffff;
+  border-top: 1px solid #e2e5eb;
+}
+
+.light .editor-terminals-bar {
+  background: #f7f8fa;
+  border-bottom: 1px solid #e2e5eb;
+  color: #4b5163;
+}
+
+.light .editor-terminal-tab {
+  color: #4b5163;
+}
+
+.light .editor-terminal-tab:hover {
+  background: rgba(0, 0, 0, 0.05);
+  color: #111827;
+}
+
+.light .editor-terminal-tab.on {
+  background: rgba(79, 70, 229, 0.12);
+  color: #4338ca;
+}
+
+.light .editor-terminal-tab-x:hover {
+  background: rgba(0, 0, 0, 0.1);
 }
 
 .light .editor-toolbar {
