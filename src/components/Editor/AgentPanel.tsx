@@ -418,7 +418,6 @@ export function AgentPanel({ root, look, onClose }: AgentPanelProps) {
 
   /* ─── Render ───────────────────────────────────────────────────────────── */
 
-  const model = status.models.find((m) => m.id === status.active);
   /* The same ladder the window uses, in fewer words — the box is a
      third of the width and a sentence would not fit in it. */
   const placeholder = shell
@@ -673,12 +672,32 @@ export function AgentPanel({ root, look, onClose }: AgentPanelProps) {
         />
       </div>
 
-      {/* The model, under the box rather than in a bar there is no room
-          for. Mono, because it is a name to check and not prose. */}
-      <div className="figy-panel-foot">
-        <span className="figy-panel-model">{model?.label ?? "No model"}</span>
-        {model && <span className="figy-panel-foot-dim">{model.model}</span>}
-      </div>
+      {/*
+        How full the window is — the one thing the window's status bar
+        shows that this column had no room for.
+
+        It used to be the model's name, directly under a composer with
+        a model picker in it showing the same name. Two rows apart,
+        the same string twice, and the one below was the one you could
+        not click. The picker is the place that both names it and
+        changes it, so this says the thing nothing else here says.
+
+        Absent until a turn has been costed: a context meter reading
+        nothing is worse than no meter.
+      */}
+      {session.usage?.contextPercent != null && (
+        <button
+          type="button"
+          className="figy-panel-foot"
+          onClick={() => show("context")}
+          title="What is filling the context window"
+        >
+          <span className="figy-panel-model">
+            ctx {Math.round(session.usage.contextPercent)}%
+          </span>
+          <span className="figy-panel-foot-dim">what is in it…</span>
+        </button>
+      )}
     </div>
   );
 }

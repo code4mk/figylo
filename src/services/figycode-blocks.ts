@@ -568,6 +568,26 @@ export function formatElapsed(ms: number): string {
   return `${Math.floor(total / 60)}m ${String(total % 60).padStart(2, "0")}s`;
 }
 
+/**
+ * What a diff weighs, in the row's one phrase.
+ *
+ * `7 changed` is right for an edit and wrong for `write`, whose diff
+ * is a whole new file: nothing was changed, seven lines were added,
+ * and a row saying "changed" about a file that did not exist a moment
+ * ago is the kind of small lie that costs trust in the rows that
+ * matter.
+ *
+ * So a diff that is all additions says so, one that is all removals
+ * says so, and a real mix keeps the count it always had.
+ */
+export function diffSize(diff: DiffLine[]): string {
+  const added = diff.filter((line) => line.sign === "+").length;
+  const removed = diff.filter((line) => line.sign === "-").length;
+  if (added > 0 && removed === 0) return `+${added}`;
+  if (removed > 0 && added === 0) return `-${removed}`;
+  return `${added + removed} changed`;
+}
+
 /** `940`, `2.1k`, `31k`. One decimal only where it says something. */
 export function formatTokens(n: number): string {
   if (n < 1000) return String(Math.round(n));

@@ -47,6 +47,7 @@ import { Markdown } from "../Updates/Markdown";
 import { ToolViewBody, viewAsText } from "./FigyToolViews";
 import { groupRuns, type Rendered } from "../../services/figycode-session";
 import {
+  diffSize,
   formatElapsed,
   type Block,
   type DiffLine,
@@ -287,13 +288,9 @@ export function ToolCall({ tool }: { tool: ToolRow }) {
    * are what decide whether to open a row; `18 lines` is a fact about
    * the box rather than about the work.
    */
-  const size = tool.diff
-    ? `${tool.diff.filter((line) => line.sign === "+" || line.sign === "-").length} changed`
-    : tool.scale
-      ? tool.scale
-      : tool.output
-        ? `${tool.output.length} lines`
-        : "";
+  const size = tool.diff ? diffSize(tool.diff) : tool.scale ? tool.scale : tool.output
+    ? `${tool.output.length} lines`
+    : "";
 
   /*
     Which of the five a row is in, said once.

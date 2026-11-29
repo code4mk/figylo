@@ -13487,7 +13487,13 @@ body > .cm-api-completions .cm-completionDetail {
    the one that keeps its room: a path is recognisable from its tail
    and a sentence cut in half is one nobody can finish. */
 .figy-tool-why {
-  flex: 1 1 auto;
+  /*
+    Takes the leftover room, and gives it back twenty times faster
+    than anything else on the row. It is the only prose here and the
+    only thing that is an opinion rather than a fact, so it is what
+    a tight row should lose.
+  */
+  flex: 1 20 auto;
   /*
     Collapses to nothing rather than to `…`.
 
@@ -13596,7 +13602,20 @@ body > .cm-api-completions .cm-completionDetail {
   opacity: 0.7;
 }
 
+/*
+  The result's own summary, and the thing on the row least willing to
+  give up room.
+
+  It had no flex properties at all, so it shrank at the same rate as
+  the reason beside it — and the reason has `flex-grow: 1`, so in a
+  narrow panel the row came out as `docs/new-dummy.md — created, 7
+  li…` next to a comfortable `· Add dummy markdown …`. The model's
+  prose was holding width the result needed. The order is: the caret,
+  then the count, then the headline, then the reason.
+*/
 .figy-tool-meta {
+  flex: 0 1 auto;
+  min-width: 0;
   color: var(--ft-text-muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -17860,13 +17879,24 @@ body > .cm-api-completions .cm-completionDetail {
 }
 
 /* Which model is answering, under the box. */
+/* A button now, because what it says leads somewhere. */
 .figy-panel-foot {
   display: flex;
   align-items: baseline;
   gap: 5px;
   flex-shrink: 0;
+  width: 100%;
   padding: 0 10px 7px;
+  border: none;
+  background: transparent;
   overflow: hidden;
+  text-align: left;
+  cursor: pointer;
+}
+
+.figy-panel-foot:hover .figy-panel-model,
+.figy-panel-foot:hover .figy-panel-foot-dim {
+  color: var(--ft-text);
 }
 
 .figy-panel-foot-dim {

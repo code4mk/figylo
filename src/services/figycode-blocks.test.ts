@@ -10,6 +10,7 @@
 
 import assert from "node:assert/strict";
 import {
+  diffSize,
   formatCost,
   formatTokens,
   mentionAt,
@@ -164,6 +165,34 @@ test("a todo list survives the round trip through the model's copy", () => {
     { text: "fix it", status: "running" },
   ]);
   assert.deepEqual(todosFromText("nothing here"), []);
+});
+
+/* ─── What a diff weighs ──────────────────────────────────────────────────── */
+
+/** A diff row, for the tests below. */
+const d = (sign: "+" | "-" | " ", text = "x") => ({ no: null, sign, text });
+
+test("a file that was created says what was added, not what changed", () => {
+  /*
+    `write`'s diff is a whole new file. "7 changed" about a file that
+    did not exist a moment ago is a small lie, and small lies in a row
+    are what stop the rows that matter being believed.
+  */
+  assert.equal(diffSize([d("+"), d("+"), d("+")]), "+3");
+});
+
+test("a file that was emptied says the same thing the other way", () => {
+  assert.equal(diffSize([d("-"), d("-")]), "-2");
+});
+
+test("a real edit keeps the count it always had", () => {
+  assert.equal(diffSize([d("+"), d("-"), d(" "), d("+")]), "3 changed");
+});
+
+test("context and gaps are not changes", () => {
+  // The `…` rows between hunks and the unchanged lines around them
+  // are there to be read, not counted.
+  assert.equal(diffSize([d(" "), d(" ")]), "0 changed");
 });
 
 process.exit(failures ? 1 : 0);
