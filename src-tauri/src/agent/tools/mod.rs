@@ -39,6 +39,7 @@ pub mod bash;
 pub mod edit;
 pub mod fsops;
 pub mod git;
+pub mod glob;
 pub mod grep;
 pub mod ls;
 pub mod lsp;
@@ -525,7 +526,7 @@ pub const PANEL_TOOLS_WAS: &[&str] = &[
 /// rather than the project. They are also the cheap ones — the floor
 /// is about a third of the registry's tokens, not a third of its
 /// power.
-pub const FLOOR: &[&str] = &["read", "grep", "ls", "todo_write", "ask_user"];
+pub const FLOOR: &[&str] = &["read", "grep", "glob", "ls", "todo_write", "ask_user"];
 
 /// What a sub-agent may use.
 ///
@@ -537,6 +538,7 @@ pub const FLOOR: &[&str] = &["read", "grep", "ls", "todo_write", "ask_user"];
 pub const SUB_TOOLS: &[&str] = &[
     "read",
     "grep",
+    "glob",
     "ls",
     "definition",
     "references",
@@ -551,6 +553,10 @@ pub fn registry() -> Vec<Box<dyn Tool>> {
     vec![
         Box::new(read::Read),
         Box::new(grep::Grep),
+        // Beside `grep`, because the two are the same question asked
+        // of two different things: what a file is called, and what is
+        // written inside it.
+        Box::new(glob::Glob),
         Box::new(edit::Edit),
         Box::new(write::Write),
         Box::new(ls::Ls),
@@ -808,7 +814,7 @@ mod tests {
         assert_eq!(
             names,
             vec![
-                "read", "grep", "edit", "write", "ls", "move", "delete", "bash",
+                "read", "grep", "glob", "edit", "write", "ls", "move", "delete", "bash",
                 "bash_output", "bash_wait", "bash_kill", "definition", "references",
                 "diagnostics",
                 "search_web", "fetch_url", "git_status", "git_diff", "git_log",
@@ -826,7 +832,7 @@ mod tests {
     const NOT_TOOLS: &[&str] = &[
         // Parameters.
         "path", "paths", "old", "new", "all", "cmd", "id", "from", "to", "limit",
-        "pattern", "glob", "query", "url", "sha", "line", "col", "hidden", "staged",
+        "pattern", "query", "url", "sha", "line", "col", "hidden", "staged",
         "context", "message", "prompt", "steps", "question", "options", "why",
         "seconds", "timeout", "background", "items", "content", "depth", "ref",
         // Values a parameter takes.

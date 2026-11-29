@@ -314,6 +314,7 @@ export function resumeSession(messages: PastMessage[], spentUsd: number): Sessio
 export const TOOL_CLASS: Record<string, ToolClass> = {
   read: "read",
   grep: "read",
+  glob: "read",
   ls: "read",
   // A sub-agent reads, reports, and changes nothing.
   task: "read",
@@ -373,6 +374,7 @@ function classOf(tool: string): ToolClass | undefined {
 export const TOOL_NAME: Record<string, string> = {
   read: "Read",
   grep: "Grep",
+  glob: "Glob",
   ls: "List",
   edit: "Edit",
   write: "Write",

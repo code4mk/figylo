@@ -23,6 +23,7 @@ import {
   Copy,
   Crosshair,
   FilePlus,
+  FileSearch,
   FileText,
   Folder,
   GitBranch,
@@ -195,6 +196,8 @@ const ICON: Record<string, LucideIcon> = {
   read: FileText,
   ls: Folder,
   grep: Search,
+  // Finding a file by its name rather than its contents.
+  glob: FileSearch,
   definition: Crosshair,
   references: Crosshair,
   diagnostics: AlertTriangle,

@@ -8,9 +8,14 @@ task with no test is not done. `TASKS.md` stays the record for the agent
 itself — sections 1–11 — and this file is the presentation layer over it, kept
 separate because it is one piece of work with its own order and its own end.
 
-**Where it stands (2026-11-29): phases 1–6 are in.** `cargo test --lib` is
-557 passing and `npm test` 800. Phase 7 — `glob` — is the only one open, and
-it is a decision as much as a task.
+**Where it stands (2026-11-29): every phase is in.** `cargo test --lib` is
+565 passing and `npm test` 800. Nothing here is open.
+
+What this document does not cover, and what the next person should read
+`TOOL-PRESENTATION.md` §C1 for: **nothing in a result is clickable yet.** A
+`path:line` that opened the editor there is the obvious next thing and it is a
+cross-surface request rather than a span with an `onClick` — `open_file` in
+`TOOLS.md` §G.
 
 
 Each phase leaves the tree working and is shippable on its own. Phases 4 and 5
@@ -303,13 +308,44 @@ about.
       were one copy-edit from quietly not being. A test rewords the button and
       asserts the effect survives
 
-## 7 · `glob`, if A3 is settled that way
+## 7 · `glob` — **done, 2026-11-29**
 
-- [ ] `tools/glob.rs` — `(pattern, limit?)` over `fs_list_files`.
-      `TOOLS.md` §A has it; it is the cheapest tool in the registry and it
-      closes the dead-end advice properly rather than by deleting a sentence
-      the model benefits from
-- [ ] `ls`'s description and truncation note say `glob` again, truthfully
+- [x] `tools/glob.rs` — `(pattern, limit?)` over `operations::list_files`,
+      reusing `grep`'s own `glob_matches` so the two agree about what `**`
+      means
+- [x] The walk's ceiling and the result's limit are **different numbers**, and
+      that is the only subtle part: `list_files` caps the walk, so a shared
+      number would have made `glob` an answer about the first hundred files in
+      the tree rather than about the pattern. It scans to 40,000 and returns
+      100
+- [x] Sorted before it is returned. The walk's order is the filesystem's,
+      which differs between machines and after a write, and an unstable result
+      rewrites the cache prefix for nothing
+- [x] The headline counts what *matched*, not what was shown — `` `*.txt` — 50
+      files `` over a capped list of ten. A count of ten over fifty matches is
+      the kind of answer that gets acted on wrongly
+- [x] It reuses the `files` view, because a list of paths is a list of paths
+      and two layouts for one shape are two things to keep in step
+- [x] Eight tests, `assert_headline` among them
+- [x] In `FLOOR` and `SUB_TOOLS`. A session narrowed to the floor could search
+      file *contents* and not file *names*, and finding things is most of what
+      a sub-agent is for
+- [x] `ls` says `glob` again, truthfully, and its test now asserts that every
+      tool it names is in the registry rather than that it avoids one word
+
+**What it cost.** The registry is 27 tools and 5,286 tokens of definitions,
+against the 6,000 the guard allows. Adding a tool also changes the tools array,
+which is the first thing in every request — so every cached prefix in every
+stored conversation is invalidated once, on the first turn after this ships.
+That is the price of any registry change and it is paid once; it is worth
+saying out loud because nothing in the code can show it.
+
+**Why it was worth building rather than deleting.** `grep` searches what is
+*inside* files. Asked where the tests are it can only look for the word "test"
+in file contents and hand back every comment that mentions testing. "Which
+files are named like this" had no answer in the registry at all, and it is one
+of the first questions an agent asks. The advice `ls` had been giving was good
+advice; what was missing was the tool.
 
 ---
 

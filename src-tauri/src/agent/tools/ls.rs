@@ -25,15 +25,16 @@ impl Tool for Ls {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "ls",
-            // Both this and the truncation note below used to send the
-            // model to `glob`, which `TOOLS.md` lists and nothing
-            // implements — advice with no tool behind it, sitting in the
-            // cached prefix of every request of the session. `grep` is
-            // the tool that is actually there.
+            // This said `glob` for months while no such tool existed,
+            // then said `grep` for one commit because a dead end in
+            // the cached prefix is worse than imprecise advice. The
+            // tool is built now, so the sentence can go back to being
+            // the right one: `grep` searches what is *inside* files
+            // and cannot answer "where are the tests".
             description: "List what is in a folder: sub-folders first, then files with their \
                 sizes. Hidden entries are included only when asked for. Use it to find \
-                your way around a project; use `grep` when you know some of the text \
-                you are looking for.",
+                your way around a project; use `glob` when you know the shape of the \
+                name you want, and `grep` when you know the text inside it.",
             parameters: json!({
                 "type": "object",
                 "properties": {
@@ -125,7 +126,7 @@ impl Tool for Ls {
             }
         }
 
-        let (kept, note) = cap_lines(lines, limit, "list a sub-folder, or grep for the name");
+        let (kept, note) = cap_lines(lines, limit, "list a sub-folder, or glob for the name");
 
         // An empty folder is a headline and nothing under it: the one
         // fact there is about it is the whole result.
@@ -236,26 +237,36 @@ mod tests {
         }
         let out = Ls.call(&ctx, &json!({ "limit": 10 })).unwrap();
         assert!(out.text().contains("more lines"));
-        // The advice has to name a tool that exists. It used to say
-        // `glob`, which is in `TOOLS.md` and not in the registry.
-        assert!(out.text().contains("grep"));
+        assert!(out.text().contains("glob"));
     }
 
     /// Nothing `ls` says may send the model to a tool that is not there.
     ///
-    /// Both halves — the schema the model reads before calling, and the
-    /// note it reads after a capped call — named `glob`. A dead end in
-    /// the description is the expensive kind: it is in the cached prefix
-    /// of every request for the whole session.
+    /// Both halves — the schema the model reads before calling, and
+    /// the note it reads after a capped call — named `glob` for
+    /// months while no such tool existed. They name it again now, and
+    /// what makes that fine rather than a regression is the second
+    /// assertion: the tool is in the registry.
+    ///
+    /// The general version of this guard, over every description in
+    /// the registry, is `no_description_names_a_tool_that_does_not
+    /// _exist` in `tools/mod.rs`.
     #[test]
-    fn nothing_it_says_names_a_tool_that_does_not_exist() {
+    fn the_tools_it_names_are_tools_that_exist() {
         let ctx = scratch("advice");
         for i in 0..50 {
             fs::write(ctx.root().join(format!("f{i:03}.txt")), "x").unwrap();
         }
         let out = Ls.call(&ctx, &json!({ "limit": 10 })).unwrap();
-        assert!(!out.text().contains("glob"));
-        assert!(!Ls.spec().description.contains("glob"));
+        let named: Vec<&str> = vec!["glob", "grep", "read"];
+        let registry: Vec<&str> = super::super::specs().iter().map(|s| s.name).collect();
+
+        for tool in named {
+            if out.text().contains(tool) || Ls.spec().description.contains(tool) {
+                assert!(registry.contains(&tool), "`ls` names `{tool}`, which does not exist");
+            }
+        }
+        assert!(out.text().contains("glob"), "the advice is the useful one again");
     }
 
     #[test]

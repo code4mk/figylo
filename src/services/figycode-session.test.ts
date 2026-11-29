@@ -846,6 +846,7 @@ test("what is about to leave the machine is named on the card", () => {
 const REGISTRY: [name: string, cls: "read" | "write" | "exec" | "net"][] = [
   ["read", "read"],
   ["grep", "read"],
+  ["glob", "read"],
   ["edit", "write"],
   ["write", "write"],
   ["ls", "read"],
