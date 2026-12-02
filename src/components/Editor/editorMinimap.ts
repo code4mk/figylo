@@ -3,6 +3,7 @@ import { Extension } from "@codemirror/state";
 import { EditorView, ViewPlugin, ViewUpdate } from "@codemirror/view";
 import { highlightTree } from "@lezer/highlight";
 import { syntaxHighlighter } from "./editorTheme";
+import { ChangeMarker, gitChangeField } from "./editorGitChanges";
 
 /**
  * The minimap — the whole file as a column of marks, with the scrollbar beyond
@@ -85,6 +86,81 @@ const MIN_THUMB_HEIGHT = 24;
 
 /** A tab moves this many columns in the drawing, matching the common default. */
 const TAB_COLUMNS = 2;
+
+/**
+ * The line of colour at the map's left edge marking a changed line.
+ *
+ * Two marks per change, not one. The rule is solid and always at least a
+ * couple of pixels tall, so a single changed line in a thousand is still
+ * visible and still clickable; the wash behind the text is faint and the full
+ * width of the map, so a hunk reads as a *region* of the file rather than as a
+ * tick in a margin. Either alone fails one of the two jobs.
+ *
+ * A hairline, because the map is seventy-odd pixels wide and the rule is an
+ * edge on it, not a gutter of its own: anything thicker starts to read as a
+ * second column beside the file rather than as a mark on it.
+ */
+const CHANGE_RAIL = 1;
+const CHANGE_WASH_ALPHA = 0.14;
+const MIN_CHANGE_HEIGHT = 2;
+
+/**
+ * The two kinds the map draws.
+ *
+ * Not deletions. The map is a picture of the lines this file has, and a
+ * deletion is lines it does not: the gutter can point at the seam the removed
+ * text used to be at because it is beside the line, but a band in the map
+ * would be colour over a line that did not change. The one thing a reader
+ * would do with it — click it to go and look — leads somewhere there is
+ * nothing to see.
+ */
+export type MapChangeKind = "added" | "modified";
+
+/** What each kind is painted in, if the theme has not said. */
+const CHANGE_FALLBACK: Record<MapChangeKind, string> = {
+  added: "#3fb950",
+  modified: "#d29922",
+};
+
+/** One changed line, as the map cares about it. */
+export interface ChangedLine {
+  line: number;
+  kind: MapChangeKind;
+}
+
+/** A run of changed lines of one kind, drawn as a single rectangle. */
+export interface ChangeBand {
+  /** First line, 1-based. */
+  from: number;
+  /** Last line, inclusive. */
+  to: number;
+  kind: MapChangeKind;
+}
+
+/**
+ * Adjacent lines of the same kind, merged.
+ *
+ * A twenty-line hunk is one rectangle rather than twenty, which matters twice:
+ * a file where everything is new is capped at twenty thousand marks and would
+ * otherwise be twenty thousand `fillRect`s, and at two pixels a line, abutting
+ * rectangles with a minimum height overlap into a band of uneven darkness.
+ *
+ * `lines` arrive in document order, which is the order a `RangeSet` iterates
+ * in — this does not sort, and a caller that hands them over shuffled gets
+ * bands that are merely wrong rather than an error.
+ */
+export function changeBands(lines: ChangedLine[]): ChangeBand[] {
+  const bands: ChangeBand[] = [];
+  for (const { line, kind } of lines) {
+    const last = bands[bands.length - 1];
+    if (last && last.kind === kind && line <= last.to + 1) {
+      last.to = Math.max(last.to, line);
+      continue;
+    }
+    bands.push({ from: line, to: line, kind });
+  }
+  return bands;
+}
 
 /**
  * How long the map waits after an edit before redrawing.
@@ -296,8 +372,22 @@ class MinimapView {
       theme change — it alters CSS, not geometry or content.
     */
     const reconfigured = update.transactions.some((tr) => tr.reconfigured);
+    /*
+      New change marks, which nothing else in the update signals: git answering
+      about a file alters neither the document nor the geometry.
+
+      Only asked when the document did not change, because the marks are
+      remapped through every edit and so are a new object on every keystroke —
+      the question would always be yes, and the debounce below would never get
+      the chance to do its job.
+    */
+    const marksChanged =
+      !update.docChanged &&
+      update.startState.field(gitChangeField, false) !==
+        update.state.field(gitChangeField, false);
+
     // A changed document can wait a moment; a changed shape or palette cannot.
-    if (reconfigured || update.geometryChanged) this.schedule(true);
+    if (reconfigured || update.geometryChanged || marksChanged) this.schedule(true);
     else if (update.docChanged) this.schedule();
     else if (update.viewportChanged) this.place();
   }
@@ -463,6 +553,14 @@ class MinimapView {
     const advance = ctx.measureText("0").width || fontSize * 0.6;
     const squeeze = COLUMN_WIDTH / advance;
 
+    /*
+      Before the squeeze and before the text: these are rectangles in the
+      map's own pixels, and the scale below is for glyphs only.
+    */
+    this.drawChanges(ctx, width, height);
+    ctx.fillStyle = style.color;
+    ctx.globalAlpha = MAX_ALPHA;
+
     ctx.save();
     ctx.scale(squeeze, 1);
     // Sat on the row's baseline rather than its top, which is where text sits.
@@ -513,6 +611,53 @@ class MinimapView {
     ctx.restore();
     ctx.globalAlpha = 1;
     this.place();
+  }
+
+  /**
+   * Git's answer about this file, painted over the whole of it.
+   *
+   * Drawn *before* the text, so the marks sit behind the shape of the file
+   * rather than over it — the map still has to read as the file, and a change
+   * you can see but cannot locate is half an answer.
+   *
+   * The colours come from CSS custom properties on the map's own element, set
+   * by the editor theme beside the gutter's. Read here rather than named,
+   * because this is a canvas and nothing else would follow a theme change —
+   * and the fallbacks exist for the one frame before the theme has mounted.
+   */
+  private drawChanges(ctx: CanvasRenderingContext2D, width: number, height: number) {
+    const marks = this.view.state.field(gitChangeField, false);
+    if (!marks || marks.size === 0) return;
+
+    const { doc } = this.view.state;
+    const lines = doc.lines;
+    const changed: ChangedLine[] = [];
+    for (let cursor = marks.iter(); cursor.value; cursor.next()) {
+      const marker = cursor.value;
+      if (!(marker instanceof ChangeMarker)) continue;
+      // See `MapChangeKind`: a deletion has no line here to point at.
+      if (marker.kind === "deleted") continue;
+      // Clamped: the marks are mapped through edits and the document may have
+      // shrunk since git last looked at it.
+      if (cursor.from > doc.length) continue;
+      changed.push({ line: doc.lineAt(cursor.from).number, kind: marker.kind });
+    }
+
+    const style = window.getComputedStyle(this.wrap);
+    const paint = (kind: MapChangeKind) =>
+      style.getPropertyValue(`--minimap-${kind}`).trim() || CHANGE_FALLBACK[kind];
+
+    for (const band of changeBands(changed)) {
+      const top = ((band.from - 1) / lines) * height;
+      const bottom = (band.to / lines) * height;
+      const tall = Math.max(MIN_CHANGE_HEIGHT, bottom - top);
+      ctx.fillStyle = paint(band.kind);
+
+      ctx.globalAlpha = CHANGE_WASH_ALPHA;
+      ctx.fillRect(0, top, width, tall);
+      ctx.globalAlpha = 1;
+      ctx.fillRect(0, top, CHANGE_RAIL, tall);
+    }
   }
 
   /**
