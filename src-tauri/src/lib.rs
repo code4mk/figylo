@@ -2,6 +2,7 @@ pub mod commands;
 pub mod filesystem;
 pub mod git;
 pub mod http;
+pub mod json;
 pub mod lsp;
 pub mod menu;
 pub mod secrets;
