@@ -24,13 +24,14 @@
 //! about the document, not about this particular parse of it, and the path is
 //! the only form of the answer that survives.
 
+pub mod graph;
 pub mod parse;
 
 use std::ops::Range;
 
 use serde::Serialize;
 
-use parse::{Kind, ParseError, Tree};
+use parse::{Kind, Node, ParseError, Tree};
 
 /// How much of a scalar a row shows before it is cut.
 ///
@@ -184,11 +185,30 @@ impl Document {
     /// consecutive windows.
     pub fn rows(&self, parent: u32, offset: u32, limit: u32) -> Vec<Row> {
         let limit = limit.min(MAX_ROWS) as usize;
+
+        /*
+          The parent's path is built once and the children's are grown from it.
+
+          `path_of` walks *up* from a node, and for an array element each step
+          asks the parent which position the child is at — which is a walk
+          along the sibling chain. Calling it per row made the cost of a window
+          quadratic in how far down the array it was: two hundred rows at
+          offset forty thousand is eight million steps, every time the list
+          scrolls. Here the position is already in hand from `enumerate`.
+        */
+        let base = self.path_of(parent);
         self.tree
             .children(parent)
+            .enumerate()
             .skip(offset as usize)
             .take(limit)
-            .map(|index| self.row(index))
+            .map(|(position, index)| {
+                let path = match self.key_of(index) {
+                    Some(key) => format!("{base}{}", key_step(key)),
+                    None => format!("{base}[{position}]"),
+                };
+                self.row_at(index, path)
+            })
             .collect()
     }
 
@@ -261,13 +281,46 @@ impl Document {
         self.raw(&self.tree.node(index).span)
     }
 
+    /* ─── What the two views read the document through ──────────────────── */
+
+    pub(crate) fn node_at(&self, index: u32) -> &Node {
+        self.tree.node(index)
+    }
+
+    pub(crate) fn child_indices(&self, index: u32) -> impl Iterator<Item = u32> + '_ {
+        self.tree.children(index)
+    }
+
+    /// The key as a person reads it, escapes resolved.
+    pub(crate) fn display_key(&self, index: u32) -> Option<String> {
+        self.key_of(index).map(unescape)
+    }
+
+    /// A scalar as written, with a string's quotes taken off.
+    ///
+    /// The quotes are the row's job to imply, not the value's to carry: a
+    /// column of `"a"`, `"b"`, `"c"` spends a fifth of its width on
+    /// punctuation that is the same on every line.
+    pub(crate) fn scalar_text(&self, index: u32) -> &str {
+        let node = self.tree.node(index);
+        if node.kind == Kind::String {
+            self.string_body(index)
+        } else {
+            self.raw(&node.span)
+        }
+    }
+
     fn row(&self, index: u32) -> Row {
+        self.row_at(index, self.path_of(index))
+    }
+
+    fn row_at(&self, index: u32, path: String) -> Row {
         let node = self.tree.node(index);
         let (preview, truncated) = self.preview(index);
         Row {
             id: index,
-            path: self.path_of(index),
-            key: self.key_of(index).map(unescape),
+            path,
+            key: self.display_key(index),
             kind: node.kind.as_str(),
             preview,
             line: node.line,
@@ -576,6 +629,32 @@ mod tests {
                 "{path} did not come back"
             );
         }
+    }
+
+    #[test]
+    fn a_windows_paths_are_the_ones_path_of_would_have_built() {
+        // `rows` grows them from the parent's instead of walking up per row,
+        // which is the difference between a window costing the same wherever
+        // it is in a long array and costing more the further down it goes.
+        let big = format!(
+            "[{}]",
+            (0..500).map(|i| format!(r#"{{"n": {i}}}"#)).collect::<Vec<_>>().join(",")
+        );
+        let document = doc(&big);
+        for offset in [0u32, 1, 199, 400] {
+            for row in document.rows(0, offset, 5) {
+                assert_eq!(row.path, document.path_of(row.id), "at offset {offset}");
+                assert_eq!(document.resolve(&row.path), Some(row.id));
+            }
+        }
+    }
+
+    #[test]
+    fn a_window_deep_in_an_object_still_names_its_keys_properly() {
+        let document = doc(SAMPLE);
+        let rows = document.rows(0, 5, 2);
+        assert_eq!(rows[0].path, r#"$["weird key"]"#);
+        assert_eq!(rows[1].path, r#"$["2fa"]"#);
     }
 
     #[test]

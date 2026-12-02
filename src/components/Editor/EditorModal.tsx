@@ -10,6 +10,7 @@ import {
   Bot,
   ChevronDown,
   ChevronRight,
+  Braces,
   CircleAlert,
   ClipboardPaste,
   Copy,
@@ -139,6 +140,7 @@ import { SegmentedTabs } from "../Shared/SegmentedTabs";
 import { GlobalSearch } from "./GlobalSearch";
 import { WorkspacePicker } from "./WorkspacePicker";
 import { MarkdownPreview, MarkdownPreviewHandle } from "./MarkdownPreview";
+import { JsonView } from "./JsonView";
 import { QuickOpen } from "./QuickOpen";
 import { AgentPanel } from "./AgentPanel";
 import { EditorTerminals } from "./EditorTerminals";
@@ -649,7 +651,7 @@ export function EditorModal({
    * any text is shown, on a layout that already has to narrow its panes
    * in picture-in-picture to leave the editor anything.
    */
-  const [rightPane, setRightPane] = useState<"none" | "preview" | "agent">("none");
+  const [rightPane, setRightPane] = useState<"none" | "preview" | "agent" | "json">("none");
   /**
    * The preview, with the buffer out of the way.
    *
@@ -687,6 +689,9 @@ export function EditorModal({
       asks the question that way round. */
   const previewOpen = rightPane === "preview";
   const agentOpen = rightPane === "agent";
+  /** The third mode. Like the preview, it is about the buffer rather than
+      the folder, so it is gated on what the active tab is. */
+  const jsonPane = rightPane === "json";
   /**
    * The Markdown the preview is rendering.
    *
@@ -810,6 +815,7 @@ export function EditorModal({
     [buffers, activeBufferId]
   );
   const isMarkdown = activeBuffer?.languageId === "markdown";
+  const isJson = activeBuffer?.languageId === "json";
 
   /**
    * The active tab when it is a picture.
@@ -1972,7 +1978,9 @@ export function EditorModal({
         // width out of the same total.
         max: paneLimit(
           MAX_EXPLORER,
-          (previewOpen && isMarkdown) || agentOpen ? previewWidth : 0
+          (previewOpen && isMarkdown) || agentOpen || (jsonPane && isJson)
+            ? previewWidth
+            : 0
         ),
         side: panelSide,
         onDrag: setDragWidth,
@@ -1986,6 +1994,8 @@ export function EditorModal({
       previewOpen,
       agentOpen,
       isMarkdown,
+      jsonPane,
+      isJson,
       previewWidth,
       panelSide,
     ]
@@ -2029,10 +2039,12 @@ export function EditorModal({
   */
   const panelShown = explorerVisible && !!root;
   const previewShown = previewOpen && isMarkdown;
+  const jsonShown = jsonPane && isJson;
   /** Whether the column opposite the explorer is taking any width. */
-  const rightShown = previewShown || agentOpen;
-  /* Only the preview expands, and only while it is the pane showing. */
-  const wide = previewShown && previewWide;
+  const rightShown = previewShown || agentOpen || jsonShown;
+  /* The two views of a document expand; the agent, which is a conversation
+     about the document, does not. */
+  const wide = (previewShown || jsonShown) && previewWide;
 
   /**
   /** Keeps a fullscreen modal the size of the window it's filling. */
@@ -2107,25 +2119,29 @@ export function EditorModal({
 
   /** Whether anything on screen is rendering the Markdown text. */
   const markdownShown = isMarkdown && previewOpen;
+  /** Whether anything on screen needs the buffer's text pulled out of
+      CodeMirror. Both views read `previewSource`. */
+  const sourceShown = markdownShown || jsonShown;
 
   // Switching tabs, or opening either view, needs a full read; typing is
   // handled by the debounce in `onEdited`.
   useEffect(() => {
-    if (!markdownShown) return;
+    if (!sourceShown) return;
     refreshPreview();
-  }, [markdownShown, activeBufferId, refreshPreview]);
+  }, [sourceShown, activeBufferId, refreshPreview]);
 
   // A preview left open is meaningless once the active tab is source code, so
   // it closes rather than showing a stale document. The agent is about
   // whatever file is in front of it, so it survives the same switch.
   useEffect(() => {
-    if (!activeBuffer || isMarkdown || !previewOpen) return;
-    setRightPane("none");
-  }, [activeBuffer, isMarkdown, previewOpen]);
+    if (!activeBuffer) return;
+    if (previewOpen && !isMarkdown) setRightPane("none");
+    if (jsonPane && !isJson) setRightPane("none");
+  }, [activeBuffer, isMarkdown, isJson, previewOpen, jsonPane]);
 
   const onEdited = useCallback(
     (bufferId: string) => {
-      if (markdownShown && bufferId === activeBufferId) {
+      if (sourceShown && bufferId === activeBufferId) {
         if (previewTimer.current) clearTimeout(previewTimer.current);
         previewTimer.current = setTimeout(refreshPreview, PREVIEW_MS);
       }
@@ -2141,7 +2157,7 @@ export function EditorModal({
         }, JOURNAL_MS)
       );
     },
-    [journalNow, markdownShown, activeBufferId, refreshPreview]
+    [journalNow, sourceShown, activeBufferId, refreshPreview]
   );
 
   const onCursorChange = useCallback((line: number, column: number) => {
@@ -2340,6 +2356,21 @@ export function EditorModal({
   );
 
   goToHeadingRef.current = goToHeading;
+
+  /**
+   * The editor's cursor, put on a line by the JSON view.
+   *
+   * Not `goToHeading`: that also moves the Markdown preview and the outline's
+   * marker, which are a different document's furniture. The shared half is
+   * `holdScroll`, which stops the sync that would bounce the pane back.
+   */
+  const goToJsonLine = useCallback(
+    (line: number) => {
+      holdScroll("editor");
+      surfaceRef.current?.goTo(line);
+    },
+    [holdScroll]
+  );
 
   /**
    * Picks what the side column shows, opening it if it was collapsed.
@@ -3431,6 +3462,28 @@ export function EditorModal({
                     <span className="text-[10px]">Preview</span>
                   </button>
                 )}
+
+                {/*
+                  The same idea for JSON, and the same gating: it is about the
+                  buffer, so it appears for a JSON tab and goes away with one.
+                  `.jsonc` and `.json5` map to this language too, which is why
+                  the parser behind it tolerates comments.
+                */}
+                {isJson && (
+                  <button
+                    className={`editor-btn-text flex items-center gap-1.5 px-2 py-1 rounded shrink-0 ${
+                      jsonPane ? "on" : ""
+                    }`}
+                    onClick={() =>
+                      setRightPane((pane) => (pane === "json" ? "none" : "json"))
+                    }
+                    title={jsonPane ? "Hide the JSON view" : "Show it as a tree or a graph"}
+                    aria-pressed={jsonPane}
+                  >
+                    <Braces size={12} />
+                    <span className="text-[10px]">JSON</span>
+                  </button>
+                )}
               </>
             )}
 
@@ -3709,14 +3762,30 @@ export function EditorModal({
                     onPointerDown={startPreviewResize}
                     role="separator"
                     aria-orientation="vertical"
-                    aria-label={agentOpen ? "Resize the agent panel" : "Resize the preview"}
+                    aria-label={
+                      agentOpen
+                        ? "Resize the agent panel"
+                        : jsonPane
+                          ? "Resize the JSON view"
+                          : "Resize the preview"
+                    }
                   />
                 )}
                 <div
                   className={wide ? "flex-1 min-w-0 min-h-0" : "shrink-0 min-h-0"}
                   style={wide ? undefined : { width: previewDragWidth ?? previewWidth }}
                 >
-                  {agentOpen ? (
+                  {jsonPane ? (
+                    <JsonView
+                      docId={activeBufferId ?? ""}
+                      source={previewSource}
+                      name={activeBuffer?.name ?? ""}
+                      wide={previewWide}
+                      onToggleWide={() => setPreviewWide((was) => !was)}
+                      onGoToLine={goToJsonLine}
+                      onClose={() => setRightPane("none")}
+                    />
+                  ) : agentOpen ? (
                     <AgentPanel
                       root={root}
                       look={lookAtEditor}
