@@ -201,23 +201,27 @@ pub fn json_search(state: State<JsonState>, id: String, query: String, limit: u3
         })
 }
 
-/// The subtree at `path`, laid out, with `collapsed` folded shut.
+/// The subtree at `path`, laid out, with `collapsed` folded and `hidden` gone.
 ///
-/// The folded set comes in on every call rather than being remembered here,
-/// which keeps this module free of view state: what is folded is something the
-/// person did to a pane, and panes are the frontend's. The cost is a list of
-/// paths on the wire, which is a few hundred bytes against a layout that is
-/// already being recomputed.
+/// Both sets come in on every call rather than being remembered here, which
+/// keeps this module free of view state: what somebody has folded or put away
+/// is something they did to a pane, and panes are the frontend's. The cost is
+/// a list of paths on the wire, which is a few hundred bytes against a layout
+/// that is already being recomputed.
 #[tauri::command(async)]
 pub fn json_graph(
     state: State<JsonState>,
     id: String,
     path: String,
     collapsed: Vec<String>,
+    hidden: Vec<String>,
 ) -> Option<Graph> {
     let folded: HashSet<String> = collapsed.into_iter().collect();
+    let away: HashSet<String> = hidden.into_iter().collect();
     state.with(&id, |document| {
-        document.resolve(&path).map(|index| document.graph(index, &folded))
+        document
+            .resolve(&path)
+            .map(|index| document.graph(index, &folded, &away))
     })?
 }
 

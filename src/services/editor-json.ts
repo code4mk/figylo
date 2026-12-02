@@ -90,13 +90,20 @@ export interface GraphBox {
   w: number;
   h: number;
   rows: GraphRow[];
+  /** Children the box had no room to draw as rows. */
   hidden: number;
+  /** Child boxes somebody put away by hand, and so the number to offer back. */
+  hiddenBoxes: number;
   line: number;
   /** Folded shut: its own rows are drawn, nothing under it is. */
   collapsed: boolean;
   /** Container children, which is what folding would hide. Zero means there
       is nothing to fold and no chevron to draw. */
   boxes: number;
+  /** Which column this is in; the root is 0. */
+  depth: number;
+  /** The box this one hangs off, by id. `null` for the root. */
+  parent: number | null;
 }
 
 export interface GraphEdge {
@@ -144,20 +151,21 @@ export function jsonSearch(id: string, query: string, limit: number): Promise<Js
 }
 
 /**
- * The subtree at `path`, laid out, with `collapsed` folded shut.
+ * The subtree at `path`, laid out, with `collapsed` folded and `hidden` gone.
  *
- * The folded set goes over on every call rather than being remembered in
- * Rust: what is folded is something somebody did to a pane, and the pane is
- * this side's. It has to be *known* over there, though, because a folded
- * subtree takes no room and the boxes beside it move up — folding in the
- * webview would leave the gaps where they used to be.
+ * Both sets go over on every call rather than being remembered in Rust: what
+ * somebody has folded or put away is something they did to a pane, and the
+ * pane is this side's. It has to be *known* over there, though, because a
+ * folded or hidden subtree takes no room and the boxes beside it move up —
+ * doing either in the webview would leave the gaps where they used to be.
  */
 export function jsonGraph(
   id: string,
   path: string,
-  collapsed: string[]
+  collapsed: string[],
+  hidden: string[]
 ): Promise<JsonGraph | null> {
-  return invoke<JsonGraph | null>("json_graph", { id, path, collapsed });
+  return invoke<JsonGraph | null>("json_graph", { id, path, collapsed, hidden });
 }
 
 /** The raw text of one value, for copying it out whole. */

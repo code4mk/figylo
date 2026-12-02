@@ -2363,11 +2363,17 @@ export function EditorModal({
    * Not `goToHeading`: that also moves the Markdown preview and the outline's
    * marker, which are a different document's furniture. The shared half is
    * `holdScroll`, which stops the sync that would bounce the pane back.
+   *
+   * Without focus, which is the whole difference between this and every other
+   * caller. The pane drives the cursor while somebody is working *in the
+   * pane* — typing a query, stepping through matches, clicking down the tree
+   * — and an editor that grabbed focus each time would swallow the rest of
+   * what they were typing into the document.
    */
   const goToJsonLine = useCallback(
     (line: number) => {
       holdScroll("editor");
-      surfaceRef.current?.goTo(line);
+      surfaceRef.current?.goTo(line, 1, { focus: false });
     },
     [holdScroll]
   );

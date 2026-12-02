@@ -9,6 +9,7 @@ import {
   Maximize2,
   Minimize2,
   Network,
+  Search,
   UnfoldVertical,
   X,
 } from "lucide-react";
@@ -35,6 +36,7 @@ import {
   VisibleRow,
 } from "../../services/editor-json";
 import { JsonGraph } from "./JsonGraph";
+import { snap, type Nudge } from "../../services/editor-graph";
 import { formatBytes } from "../../services/editor-fs";
 
 /**
@@ -106,6 +108,33 @@ export function JsonView({
    * the graph to see what collapsing it in the tree had done.
    */
   const [folded, setFolded] = useState<Set<string>>(() => new Set());
+  /**
+   * Where boxes have been dragged to, by path.
+   *
+   * Offsets from where `graph.rs` put them, not positions — so a box keeps
+   * the place somebody chose for it while the layout underneath goes on
+   * moving with every fold and every edit. Keyed by path for the same reason
+   * expansion is: it is a fact about the document, not about one parse.
+   */
+  const [nudges, setNudges] = useState<Map<string, Nudge>>(() => new Map());
+  /**
+   * Boxes put away one at a time, by path.
+   *
+   * The third thing somebody can do to the drawing, and not the same as
+   * folding: folding a box hides what is *under* it, hiding takes the box
+   * itself out of the picture. Which is what you want for the one branch
+   * that is in the way of reading the rest.
+   */
+  const [away, setAway] = useState<Set<string>>(() => new Set());
+  /**
+   * Whether the find bar is up.
+   *
+   * Shut by default. It is the editor's bargain, for the editor's reason: a
+   * field that is always there is a line of the pane spent on a thing nobody
+   * is doing most of the time, and in a pane this narrow that line is rows of
+   * the tree.
+   */
+  const [finding, setFinding] = useState(false);
   const [query, setQuery] = useState("");
   const [found, setFound] = useState<JsonFound | null>(null);
   /** Which hit is the current one — the `3` in `3 of 17`. */
@@ -121,6 +150,7 @@ export function JsonView({
    */
   const [wanted, setWanted] = useState<string | null>(null);
 
+  const field = useRef<HTMLInputElement>(null);
   const scroller = useRef<HTMLDivElement | null>(null);
   const [scrollTop, setScrollTop] = useState(0);
   const [viewport, setViewport] = useState(400);
@@ -279,6 +309,54 @@ export function JsonView({
     });
   }, []);
 
+  /** Folds or opens a group of boxes — a branch, a column, a whole drawing. */
+  const foldMany = useCallback((paths: string[], shut: boolean) => {
+    setFolded((current) => {
+      const next = new Set(current);
+      for (const path of paths) {
+        if (shut) next.add(path);
+        else next.delete(path);
+      }
+      return next;
+    });
+  }, []);
+
+  /* ─── Dragging ─────────────────────────────────────────────────────────── */
+
+  const move = useCallback((paths: string[], dx: number, dy: number) => {
+    if (dx === 0 && dy === 0) return;
+    setNudges((current) => {
+      const next = new Map(current);
+      for (const path of paths) {
+        const was = next.get(path) ?? { dx: 0, dy: 0 };
+        next.set(path, { dx: snap(was.dx + dx), dy: snap(was.dy + dy) });
+      }
+      return next;
+    });
+  }, []);
+
+  /* ─── Putting boxes away ───────────────────────────────────────────────── */
+
+  const hide = useCallback((paths: string[]) => {
+    setAway((current) => new Set([...current, ...paths]));
+  }, []);
+
+  const unhide = useCallback((paths: string[]) => {
+    setAway((current) => {
+      const next = new Set(current);
+      for (const path of paths) next.delete(path);
+      return next;
+    });
+  }, []);
+
+  const putBack = useCallback((paths: string[]) => {
+    setNudges((current) => {
+      const next = new Map(current);
+      for (const path of paths) next.delete(path);
+      return next;
+    });
+  }, []);
+
   /**
    * Folds every box that is drawn and has something under it.
    *
@@ -294,6 +372,19 @@ export function JsonView({
       new Set(graph.boxes.filter((box) => box.boxes > 0).map((box) => box.path))
     );
   }, [graph]);
+
+  /**
+   * Opens every box, which is not the same as forgetting what was folded.
+   *
+   * A box folded in a subtree nobody is looking at is still folded, and the
+   * toolbar's "open everything" means the drawing in front of you — so this
+   * clears the lot rather than only what is drawn. Folding is the other way
+   * round and cannot be: see `foldAll`.
+   */
+  const openAll = useCallback(() => {
+    setFolded(new Set());
+    setAway(new Set());
+  }, []);
 
   /* ─── Search ───────────────────────────────────────────────────────────── */
 
@@ -322,6 +413,15 @@ export function JsonView({
     () => new Set(found?.hits.map((hit) => hit.path) ?? []),
     [found]
   );
+
+  /**
+   * The one match the arrows are on — `5` of `5 of 10`.
+   *
+   * Drawn differently from the other nine, which is the difference between a
+   * list of matches and a search you are stepping through: without it, Enter
+   * moves something you cannot see move.
+   */
+  const current = finding ? found?.hits[at]?.path ?? null : null;
 
   /**
    * Shows the current match: expands what it is under, selects it, scrolls
@@ -377,6 +477,29 @@ export function JsonView({
     return { text: `${at + 1} of ${count(found.total)}`, title: "" };
   }, [query, found, at]);
 
+  /**
+   * Opens the find bar, or shuts it and forgets what was being searched.
+   *
+   * Clearing on the way out is the point of the close rather than a detail of
+   * it: the matches are marked in the tree itself, so a bar that shut while
+   * keeping its query would leave the rows lit up with nothing on screen
+   * saying why.
+   */
+  const toggleFind = useCallback(() => {
+    setFinding((open) => {
+      if (open) setQuery("");
+      return !open;
+    });
+  }, []);
+
+  // Focused on opening, and the text selected, so a second search is typed
+  // over the first rather than beside it.
+  useEffect(() => {
+    if (!finding) return;
+    field.current?.focus();
+    field.current?.select();
+  }, [finding]);
+
   /** Walks the matches, wrapping at either end as the editor's find does. */
   const step = useCallback(
     (delta: number) => {
@@ -392,13 +515,13 @@ export function JsonView({
   useEffect(() => {
     if (mode !== "graph" || broken) return;
     let cancelled = false;
-    void jsonGraph(docId, graphPath, [...folded]).then((result) => {
+    void jsonGraph(docId, graphPath, [...folded], [...away]).then((result) => {
       if (!cancelled) setGraph(result);
     });
     return () => {
       cancelled = true;
     };
-  }, [mode, graphPath, docId, opened, broken, folded]);
+  }, [mode, graphPath, docId, opened, broken, folded, away]);
 
   /* ─── The list ─────────────────────────────────────────────────────────── */
 
@@ -541,6 +664,16 @@ export function JsonView({
 
         <div className="flex-1" />
 
+        <button
+          className={`editor-json-icon${finding ? " on" : ""}`}
+          onClick={toggleFind}
+          title={finding ? "Close the find bar" : "Find a key or a value"}
+          aria-label="Find in this file"
+          aria-pressed={finding}
+        >
+          <Search size={12} />
+        </button>
+
         {mode === "tree" ? (
           <button
             className="editor-json-icon"
@@ -562,10 +695,10 @@ export function JsonView({
             </button>
             <button
               className="editor-json-icon"
-              onClick={() => setFolded(new Set())}
-              title="Open every node"
+              onClick={openAll}
+              title="Open every node and bring back anything hidden"
               aria-label="Open every node"
-              disabled={folded.size === 0}
+              disabled={folded.size === 0 && away.size === 0}
             >
               <UnfoldVertical size={12} />
             </button>
@@ -596,63 +729,65 @@ export function JsonView({
         — because somebody who has used ⌘F in the pane to the left already
         knows how this one works.
       */}
-      <div className="editor-json-find flex items-center gap-1 px-2 shrink-0">
-        <div className="editor-find-field">
-          <input
-            className="editor-find-input"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            onKeyDown={(event) => {
-              // Kept off the modal, whose own Escape closes the editor.
-              event.stopPropagation();
-              if (event.key === "Escape") {
-                event.preventDefault();
-                setQuery("");
-              } else if (event.key === "Enter") {
-                event.preventDefault();
-                step(event.shiftKey ? -1 : 1);
-              }
-            }}
-            onKeyUp={(event) => event.stopPropagation()}
-            placeholder="Find a key or a value"
-            spellCheck={false}
-            autoComplete="off"
-            aria-label="Find in this file"
-          />
+      {finding && (
+        <div className="editor-json-find flex items-center gap-1 px-2 shrink-0">
+          <div className="editor-find-field">
+            <input
+              ref={field}
+              className="editor-find-input"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              onKeyDown={(event) => {
+                // Kept off the modal, whose own Escape closes the editor.
+                event.stopPropagation();
+                if (event.key === "Escape") {
+                  event.preventDefault();
+                  toggleFind();
+                } else if (event.key === "Enter") {
+                  event.preventDefault();
+                  step(event.shiftKey ? -1 : 1);
+                }
+              }}
+              onKeyUp={(event) => event.stopPropagation()}
+              placeholder="Find a key or a value"
+              spellCheck={false}
+              autoComplete="off"
+              aria-label="Find in this file"
+            />
+          </div>
+
+          <span className="editor-find-count tabular-nums" aria-live="polite" title={label.title}>
+            {label.text}
+          </span>
+
+          <button
+            className="editor-find-btn"
+            onClick={() => step(-1)}
+            disabled={hits.length === 0}
+            title="Previous match (⇧↵)"
+            aria-label="Previous match"
+          >
+            <ArrowUp size={12} />
+          </button>
+          <button
+            className="editor-find-btn"
+            onClick={() => step(1)}
+            disabled={hits.length === 0}
+            title="Next match (↵)"
+            aria-label="Next match"
+          >
+            <ArrowDown size={12} />
+          </button>
+          <button
+            className="editor-find-btn"
+            onClick={toggleFind}
+            title="Close (Esc)"
+            aria-label="Close the find bar"
+          >
+            <X size={12} />
+          </button>
         </div>
-
-        <span className="editor-find-count tabular-nums" aria-live="polite" title={label.title}>
-          {label.text}
-        </span>
-
-        <button
-          className="editor-find-btn"
-          onClick={() => step(-1)}
-          disabled={hits.length === 0}
-          title="Previous match (⇧↵)"
-          aria-label="Previous match"
-        >
-          <ArrowUp size={12} />
-        </button>
-        <button
-          className="editor-find-btn"
-          onClick={() => step(1)}
-          disabled={hits.length === 0}
-          title="Next match (↵)"
-          aria-label="Next match"
-        >
-          <ArrowDown size={12} />
-        </button>
-        <button
-          className="editor-find-btn"
-          onClick={() => setQuery("")}
-          disabled={query === ""}
-          title="Clear (Esc)"
-          aria-label="Clear the search"
-        >
-          <X size={12} />
-        </button>
-      </div>
+      )}
 
       {broken && opened?.error && (
         <button
@@ -675,6 +810,14 @@ export function JsonView({
             onGoToLine={onGoToLine}
             onFocus={setGraphPath}
             onToggle={toggleFold}
+            onFold={foldMany}
+            hidden={away}
+            onHide={hide}
+            onShow={unhide}
+            moved={nudges}
+            onMove={move}
+            onPutBack={putBack}
+            onResetLayout={() => setNudges(new Map())}
           />
         ) : (
           <p className="editor-json-empty">
@@ -706,6 +849,7 @@ export function JsonView({
                     open={visible.open}
                     active={visible.row.path === active}
                     hit={marked.has(visible.row.path)}
+                    current={visible.row.path === current}
                     query={query}
                     onToggle={toggle}
                     onGoToLine={onGoToLine}
@@ -757,6 +901,7 @@ function Row({
   open,
   active,
   hit,
+  current,
   query,
   onToggle,
   onGoToLine,
@@ -769,6 +914,8 @@ function Row({
   active: boolean;
   /** Something in this row matched the search. */
   hit: boolean;
+  /** And it is the match the find bar is standing on. */
+  current: boolean;
   /** What matched, for painting it inside the key and the value. */
   query: string;
   onToggle: (row: JsonRow) => void;
@@ -780,7 +927,9 @@ function Row({
 
   return (
     <div
-      className={`editor-json-row${active ? " active" : ""}${hit ? " hit" : ""}`}
+      className={`editor-json-row${active ? " active" : ""}${hit ? " hit" : ""}${
+        current ? " current" : ""
+      }`}
       style={{ paddingLeft: 6 + depth * 13 }}
       onClick={() => {
         onSelect(row.path);

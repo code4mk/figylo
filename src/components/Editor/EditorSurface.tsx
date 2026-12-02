@@ -360,7 +360,16 @@ export interface EditorSurfaceHandle {
    */
   refresh: () => void;
   /** Moves the cursor and scrolls it into view. `line` is 1-based. */
-  goTo: (line: number, column?: number) => void;
+  /**
+   * Puts the cursor on a line and scrolls it into view.
+   *
+   * Focus comes with it by default, because somebody who used Go to Line
+   * means to start typing there. `focus: false` is for the panes that drive
+   * the cursor while the person is working in *them* — the JSON view steps
+   * through matches as the query is typed, and an editor that took focus on
+   * each step would collect the rest of the query.
+   */
+  goTo: (line: number, column?: number, options?: { focus?: boolean }) => void;
   command: (command: SurfaceCommand) => void;
   isWrapped: () => boolean;
   /**
@@ -1624,7 +1633,7 @@ export const EditorSurface = forwardRef<EditorSurfaceHandle, EditorSurfaceProps>
 
         topLine: () => (viewRef.current ? topVisibleLine(viewRef.current) : null),
 
-        goTo: (line, column = 1) => {
+        goTo: (line, column = 1, options) => {
           const view = viewRef.current;
           if (!view) return;
           // Outranks a queued scroll restore from a buffer that was just
@@ -1639,7 +1648,7 @@ export const EditorSurface = forwardRef<EditorSurfaceHandle, EditorSurfaceProps>
             selection: { anchor: position },
             effects: EditorView.scrollIntoView(position, { y: "center" }),
           });
-          view.focus();
+          if (options?.focus !== false) view.focus();
         },
 
         command: (command) => {

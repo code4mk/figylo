@@ -105,8 +105,29 @@ pub struct GraphBox {
     pub h: f32,
     pub rows: Vec<GraphRow>,
     /// Children not drawn as rows, because the box was full.
+    ///
+    /// The box's own doing, not anybody's: see `hidden_boxes` for the ones a
+    /// person put away.
     pub hidden: u32,
+    /// Child boxes somebody hid by hand, and so the number to offer back.
+    ///
+    /// Their rows stay — a hidden box is still a key of this object, and a
+    /// row that vanished would be a field missing from the drawing rather
+    /// than a box put away. What goes is the box and its subtree.
+    pub hidden_boxes: u32,
     pub line: u32,
+    /// Which column this is in: the root is 0.
+    ///
+    /// The layout knows it anyway, and the webview wants it for "fold
+    /// everything at this level" — a thing somebody asks for by pointing at
+    /// one box and meaning its whole row of them.
+    pub depth: u32,
+    /// The box this one hangs off, or `None` for the root.
+    ///
+    /// Also derivable from the edges, and worth sending so that it does not
+    /// have to be: the webview walks this to move a box with its subtree and
+    /// to fold a branch whole.
+    pub parent: Option<u32>,
     /// Whether somebody has folded this one shut.
     pub collapsed: bool,
     /// Container children that would be boxes of their own.
@@ -151,6 +172,7 @@ pub struct Graph {
 /// One box while it is being laid out, before it has a position.
 struct Pending {
     id: u32,
+    parent: Option<u32>,
     path: String,
     collapsed: bool,
     boxes: u32,
@@ -159,6 +181,7 @@ struct Pending {
     line: u32,
     rows: Vec<GraphRow>,
     hidden: u32,
+    hidden_boxes: u32,
     w: f32,
     h: f32,
     depth: usize,
@@ -180,10 +203,20 @@ impl Document {
     /// a folded subtree takes no room, so the boxes beside it move up. Hiding
     /// them in the webview would leave the gaps where they used to be.
     ///
+    /// `hidden` is the other half of that, one box at a time: a path in it is
+    /// not drawn at all, nor is anything under it, and its parent counts it so
+    /// the pane can offer it back. Folding a box puts away everything under
+    /// it; hiding is how somebody puts away the one branch that is in the way.
+    ///
     /// A scalar root has no shape to show, so it comes back as one box with
     /// one row — which is a true and unhelpful picture, and better than an
     /// empty pane that looks broken.
-    pub fn graph(&self, root: u32, collapsed: &HashSet<String>) -> Graph {
+    pub fn graph(
+        &self,
+        root: u32,
+        collapsed: &HashSet<String>,
+        hidden: &HashSet<String>,
+    ) -> Graph {
         let mut pending: Vec<Pending> = Vec::new();
         let mut omitted = 0u32;
 
@@ -203,18 +236,24 @@ impl Document {
             }
 
             let slot = pending.len();
+            let parent_id = if parent_slot == usize::MAX {
+                None
+            } else {
+                Some(pending[parent_slot].id)
+            };
             let node = self.node_at(index);
             let path = self.path_of(index);
             let folded = collapsed.contains(&path);
             let mut rows: Vec<GraphRow> = Vec::new();
             let mut widest: f32 = self.box_label(index).chars().count() as f32;
-            let mut hidden = 0u32;
+            let mut past_cap = 0u32;
             let mut boxes = 0u32;
+            let mut hidden_boxes = 0u32;
 
             for child in self.child_indices(index) {
                 let child_node = self.node_at(child);
                 if rows.len() >= MAX_ROWS {
-                    hidden += 1;
+                    past_cap += 1;
                     continue;
                 }
                 let key = self.display_key(child);
@@ -227,29 +266,49 @@ impl Document {
                     + preview.chars().count();
                 widest = widest.max(label_width as f32);
 
+                let mut drawn = None;
+                if child_node.kind.is_container() {
+                    boxes += 1;
+                    // Folded first, and then nothing else is asked about this
+                    // child: a folded box reports how many boxes are under it
+                    // and nothing about what state they are in. Counting the
+                    // hidden ones here too would offer to restore them from a
+                    // box where they are not visible either way.
+                    //
+                    // The path is only built when somebody has hidden
+                    // something, because building one is a walk to the root
+                    // and this runs for every container child of every box.
+                    if !folded {
+                        if !hidden.is_empty() && hidden.contains(&self.path_of(child)) {
+                            hidden_boxes += 1;
+                        } else {
+                            queue.push((child, depth + 1, slot));
+                            drawn = Some(child);
+                        }
+                    }
+                }
+
                 rows.push(GraphRow {
                     key,
                     kind: child_node.kind.as_str(),
                     preview,
                     y: HEADER_H + rows.len() as f32 * ROW_H,
-                    // Filled in below, once we know whether the child got a box.
-                    child: None,
+                    // Named here rather than paired up afterwards. Pairing the
+                    // nth container row with the nth drawn child looks right
+                    // and is wrong the moment one of them is not drawn — the
+                    // edge for a later child would leave from an earlier
+                    // child's key, which is the one thing this diagram is for.
+                    child: drawn,
                 });
-
-                if child_node.kind.is_container() {
-                    boxes += 1;
-                    if !folded {
-                        queue.push((child, depth + 1, slot));
-                    }
-                }
             }
 
             let w = (widest * CHAR_W + PAD_X).clamp(MIN_W, MAX_W);
             let shown = rows.len() as f32;
-            let h = HEADER_H + shown * ROW_H + if hidden > 0 { ROW_H } else { 0.0 } + 6.0;
+            let h = HEADER_H + shown * ROW_H + if past_cap > 0 { ROW_H } else { 0.0 } + 6.0;
 
             pending.push(Pending {
                 id: index,
+                parent: parent_id,
                 path,
                 collapsed: folded,
                 boxes,
@@ -257,7 +316,8 @@ impl Document {
                 kind: node.kind.as_str(),
                 line: node.line,
                 rows,
-                hidden,
+                hidden: past_cap,
+                hidden_boxes,
                 w,
                 h,
                 depth,
@@ -272,21 +332,15 @@ impl Document {
             }
         }
 
-        // Which row each child box hangs off, so an edge can leave from the key
-        // rather than from the middle of a box.
-        for slot in 0..pending.len() {
-            let children = pending[slot].children.clone();
-            for child_slot in children {
-                let child_id = pending[child_slot].id;
-                if let Some(row) = pending[slot]
-                    .rows
-                    .iter_mut()
-                    .find(|row| row.child.is_none() && row.kind_matches_container())
-                {
-                    // Only claim the row if it is actually this child's: rows
-                    // are in document order and so are the children, so the
-                    // first unclaimed container row is the right one.
-                    row.child = Some(child_id);
+        // A row may name a child the cap refused. Cleared rather than left
+        // dangling: the webview takes `child` as "this row has a box over
+        // there", and a link to a box that was never drawn is a lie it has no
+        // way to check.
+        let drawn: HashSet<u32> = pending.iter().map(|b| b.id).collect();
+        for item in pending.iter_mut() {
+            for row in item.rows.iter_mut() {
+                if row.child.is_some_and(|id| !drawn.contains(&id)) {
+                    row.child = None;
                 }
             }
         }
@@ -412,9 +466,12 @@ impl Document {
                     h: b.h,
                     rows: b.rows,
                     hidden: b.hidden,
+                    hidden_boxes: b.hidden_boxes,
                     line: b.line,
                     collapsed: b.collapsed,
                     boxes: b.boxes,
+                    depth: b.depth as u32,
+                    parent: b.parent,
                 })
                 .collect(),
             edges: edges
@@ -450,13 +507,6 @@ impl Document {
     }
 }
 
-impl GraphRow {
-    /// Whether this row's value is drawn as a box of its own.
-    fn kind_matches_container(&self) -> bool {
-        self.kind == "object" || self.kind == "array"
-    }
-}
-
 /// A scalar as one short line. Shared with the tree's row preview.
 impl Document {
     fn scalar_preview(&self, index: u32) -> String {
@@ -474,13 +524,18 @@ mod tests {
         Document::open(source.to_string()).expect("this should parse")
     }
 
+    /// Nothing hidden, which is every test but the ones about hiding.
+    fn none() -> HashSet<String> {
+        HashSet::new()
+    }
+
     fn folded(paths: &[&str]) -> HashSet<String> {
         paths.iter().map(|path| path.to_string()).collect()
     }
 
     #[test]
     fn a_scalar_child_is_a_row_and_a_container_child_is_a_box() {
-        let graph = doc(r#"{"name": "figylo", "scripts": {"dev": "vite"}}"#).graph(0, &HashSet::new());
+        let graph = doc(r#"{"name": "figylo", "scripts": {"dev": "vite"}}"#).graph(0, &HashSet::new(), &none());
         assert_eq!(graph.boxes.len(), 2, "the root and `scripts`");
         let root = &graph.boxes[0];
         assert_eq!(root.rows.len(), 2, "both children get a row");
@@ -489,15 +544,143 @@ mod tests {
     }
 
     #[test]
+    fn a_box_says_where_it_sits_in_the_family() {
+        // The webview folds a branch and drags a subtree with these two, and
+        // both are questions the layout has already answered for itself.
+        let graph = doc(r#"{"a": {"b": {"c": 1}}, "d": {"e": 2}}"#).graph(0, &HashSet::new(), &none());
+        let by_path = |path: &str| {
+            graph
+                .boxes
+                .iter()
+                .find(|b| b.path == path)
+                .unwrap_or_else(|| panic!("no box at {path}"))
+        };
+
+        assert_eq!(by_path("$").depth, 0);
+        assert_eq!(by_path("$").parent, None, "the root hangs off nothing");
+        assert_eq!(by_path("$.a").depth, 1);
+        assert_eq!(by_path("$.a.b").depth, 2);
+        assert_eq!(by_path("$.d").depth, 1, "a sibling is in the same column");
+
+        assert_eq!(by_path("$.a").parent, Some(by_path("$").id));
+        assert_eq!(by_path("$.a.b").parent, Some(by_path("$.a").id));
+    }
+
+    #[test]
+    fn every_box_but_the_root_is_reachable_from_its_parent() {
+        // What the webview's walk rests on: a box with no parent and no edge
+        // would be a branch that cannot be folded or dragged, and it would
+        // look like a bug in the gesture rather than in the layout.
+        let graph = doc(r#"{"a": {"b": {"c": [1, {"d": 2}]}}, "e": {}}"#).graph(0, &HashSet::new(), &none());
+        for item in graph.boxes.iter().skip(1) {
+            let parent = item.parent.unwrap_or_else(|| panic!("{} has none", item.path));
+            assert!(
+                graph.boxes.iter().any(|other| other.id == parent),
+                "{} hangs off a box that was not drawn",
+                item.path
+            );
+            assert!(
+                graph.edges.iter().any(|edge| edge.to == item.id && edge.from == parent),
+                "{} has no edge from its parent",
+                item.path
+            );
+        }
+    }
+
+    /* ─── Put away by hand ─────────────────────────────────────────────── */
+
+    #[test]
+    fn a_hidden_box_is_not_drawn_and_nor_is_anything_under_it() {
+        let source = r#"{"keep": {"k": 1}, "away": {"deep": {"x": 1}}}"#;
+        let graph = doc(source).graph(0, &HashSet::new(), &folded(&["$.away"]));
+
+        let paths: Vec<&str> = graph.boxes.iter().map(|b| b.path.as_str()).collect();
+        assert_eq!(paths, ["$", "$.keep"]);
+    }
+
+    #[test]
+    fn the_row_of_a_hidden_box_stays_where_it_was() {
+        // A hidden box is still a key of its parent. Taking the row away as
+        // well would be a field missing from the drawing rather than a box
+        // put away, and there would be nothing left to say it had happened.
+        let source = r#"{"away": {"x": 1}, "b": 2}"#;
+        let graph = doc(source).graph(0, &HashSet::new(), &folded(&["$.away"]));
+        let root = &graph.boxes[0];
+
+        assert_eq!(root.rows.len(), 2, "both keys are still rows");
+        assert_eq!(root.rows[0].child, None, "with nothing to point at");
+        assert_eq!(root.hidden_boxes, 1, "and the box says one is put away");
+        assert!(graph.edges.is_empty());
+    }
+
+    #[test]
+    fn hiding_one_child_does_not_move_another_childs_edge() {
+        /*
+            The bug this guards is subtle and ruins the diagram: pair the nth
+            container row with the nth drawn child and hiding the first makes
+            the second's edge leave from the first's key. Every edge then says
+            the wrong thing while still looking perfectly well drawn.
+        */
+        let source = r#"{"first": {"x": 1}, "second": {"y": 2}}"#;
+        let graph = doc(source).graph(0, &HashSet::new(), &folded(&["$.first"]));
+        let root = &graph.boxes[0];
+
+        assert_eq!(root.rows[0].key.as_deref(), Some("first"));
+        assert_eq!(root.rows[0].child, None, "it is the hidden one");
+        let second = graph.boxes.iter().find(|b| b.path == "$.second").unwrap();
+        assert_eq!(root.rows[1].child, Some(second.id), "`second` keeps its own row");
+
+        let edge = &graph.edges[0];
+        assert_eq!(edge.to, second.id);
+        assert!(
+            (edge.y1 - (root.y + root.rows[1].y + 10.0)).abs() < 0.01,
+            "the edge leaves from `second`, not from `first`"
+        );
+    }
+
+    #[test]
+    fn the_boxes_beside_a_hidden_one_take_its_room() {
+        // The same bargain as folding: hiding is known here so that the
+        // packing can close the gap. Hiding in the webview would leave it.
+        let source = r#"{"a": {"x": 1}, "b": {"y": 2}, "c": {"z": 3}}"#;
+        let whole = doc(source).graph(0, &HashSet::new(), &none());
+        let fewer = doc(source).graph(0, &HashSet::new(), &folded(&["$.b"]));
+        assert!(fewer.height < whole.height, "{} < {}", fewer.height, whole.height);
+    }
+
+    #[test]
+    fn hiding_something_that_is_not_there_changes_nothing() {
+        // Routine rather than exotic: an edit renames a key while the path
+        // that used to name it is still in the pane's hidden set.
+        let source = r#"{"a": {"x": 1}}"#;
+        let plain = doc(source).graph(0, &HashSet::new(), &none());
+        let odd = doc(source).graph(0, &HashSet::new(), &folded(&["$.nowhere"]));
+        assert_eq!(plain.boxes.len(), odd.boxes.len());
+        assert_eq!(odd.boxes[0].hidden_boxes, 0);
+    }
+
+    #[test]
+    fn a_hidden_box_inside_a_folded_one_is_counted_once_not_twice() {
+        // Folded wins, because its children are never reached. The count has
+        // to be of what this box put away, not of everything hidden anywhere
+        // beneath it, or the offer to restore would be of the wrong size.
+        let source = r#"{"a": {"b": {"x": 1}, "c": {"y": 2}}}"#;
+        let graph = doc(source).graph(0, &folded(&["$.a"]), &folded(&["$.a.b"]));
+        let a = graph.boxes.iter().find(|b| b.path == "$.a").unwrap();
+        assert_eq!(a.hidden_boxes, 0, "nothing under a folded box was reached");
+        assert!(a.collapsed);
+    }
+
+    #[test]
     fn a_child_box_is_one_column_to_the_right() {
-        let graph = doc(r#"{"a": {"b": {"c": 1}}}"#).graph(0, &HashSet::new());
+        let graph = doc(r#"{"a": {"b": {"c": 1}}}"#).graph(0, &HashSet::new(), &none());
         let xs: Vec<f32> = graph.boxes.iter().map(|b| b.x).collect();
         assert!(xs[0] < xs[1] && xs[1] < xs[2], "{xs:?} should step right");
     }
 
     #[test]
     fn boxes_in_a_column_do_not_overlap() {
-        let graph = doc(r#"{"a": {"x": 1}, "b": {"y": 2}, "c": {"z": 3}}"#).graph(0, &HashSet::new());
+        let graph = doc(r#"{"a": {"x": 1}, "b": {"y": 2}, "c": {"z": 3}}"#).graph(0, &HashSet::new(), &none());
         let mut column: Vec<&GraphBox> = graph.boxes.iter().filter(|b| b.x > 0.0).collect();
         column.sort_by(|a, b| a.y.partial_cmp(&b.y).unwrap());
         for pair in column.windows(2) {
@@ -512,7 +695,7 @@ mod tests {
 
     #[test]
     fn a_parent_sits_centred_against_its_children() {
-        let graph = doc(r#"{"a": {"x": 1}, "b": {"y": 2}}"#).graph(0, &HashSet::new());
+        let graph = doc(r#"{"a": {"x": 1}, "b": {"y": 2}}"#).graph(0, &HashSet::new(), &none());
         let root = &graph.boxes[0];
         let children: Vec<&GraphBox> = graph.boxes.iter().filter(|b| b.x > 0.0).collect();
         let top = children.iter().map(|b| b.y).fold(f32::MAX, f32::min);
@@ -531,7 +714,7 @@ mod tests {
     fn an_edge_leaves_from_the_row_that_owns_the_child() {
         // The detail that makes a wide object readable: twelve edges from
         // twelve keys rather than twelve from one point.
-        let graph = doc(r#"{"a": {"x": 1}, "b": {"y": 2}}"#).graph(0, &HashSet::new());
+        let graph = doc(r#"{"a": {"x": 1}, "b": {"y": 2}}"#).graph(0, &HashSet::new(), &none());
         assert_eq!(graph.edges.len(), 2);
         assert_ne!(
             graph.edges[0].y1, graph.edges[1].y1,
@@ -548,7 +731,7 @@ mod tests {
     fn the_drawing_starts_at_the_origin() {
         // Packing centres parents, which puts boxes above zero; the webview
         // treats the canvas as its own space and should not have to know.
-        let graph = doc(r#"{"a": {"x": {"deep": 1}}, "b": 2}"#).graph(0, &HashSet::new());
+        let graph = doc(r#"{"a": {"x": {"deep": 1}}, "b": 2}"#).graph(0, &HashSet::new(), &none());
         let top = graph.boxes.iter().map(|b| b.y).fold(f32::MAX, f32::min);
         assert!(top >= -0.01 && top < 1.0, "top was {top}");
         assert!(graph.width > 0.0 && graph.height > 0.0);
@@ -563,7 +746,7 @@ mod tests {
                 .collect::<Vec<_>>()
                 .join(",")
         );
-        let graph = doc(&many).graph(0, &HashSet::new());
+        let graph = doc(&many).graph(0, &HashSet::new(), &none());
         assert_eq!(graph.boxes[0].rows.len(), MAX_ROWS);
         assert_eq!(graph.boxes[0].hidden, 40 - MAX_ROWS as u32);
     }
@@ -579,7 +762,7 @@ mod tests {
                 .collect::<Vec<_>>()
                 .join(",")
         );
-        let graph = doc(&many).graph(0, &HashSet::new());
+        let graph = doc(&many).graph(0, &HashSet::new(), &none());
         assert_eq!(graph.boxes.len(), 1 + MAX_ROWS, "the root and its drawn rows");
         assert_eq!(graph.boxes[0].hidden, 20);
         assert_eq!(graph.edges.len(), MAX_ROWS, "one per drawn container row");
@@ -600,7 +783,7 @@ mod tests {
             format!("{{{}}}", inner.join(","))
         }
 
-        let graph = doc(&nest(4)).graph(0, &HashSet::new());
+        let graph = doc(&nest(4)).graph(0, &HashSet::new(), &none());
         assert_eq!(graph.boxes.len(), MAX_BOXES);
         assert!(graph.omitted > 0, "it should say it stopped");
         // Breadth first, so what survives is the shallow part — the readable
@@ -611,7 +794,7 @@ mod tests {
 
     #[test]
     fn a_scalar_document_is_one_box_rather_than_an_empty_pane() {
-        let graph = doc("42").graph(0, &HashSet::new());
+        let graph = doc("42").graph(0, &HashSet::new(), &none());
         assert_eq!(graph.boxes.len(), 1);
         assert!(graph.boxes[0].rows.is_empty());
         assert_eq!(graph.edges.len(), 0);
@@ -621,7 +804,7 @@ mod tests {
     fn a_subtree_can_be_drawn_on_its_own() {
         let document = doc(r#"{"big": {"a": {"x": 1}}, "other": 2}"#);
         let big = document.resolve("$.big").unwrap();
-        let graph = document.graph(big, &HashSet::new());
+        let graph = document.graph(big, &HashSet::new(), &none());
         assert_eq!(graph.boxes[0].path, "$.big");
         assert!(graph.boxes.iter().all(|b| b.path.starts_with("$.big")));
     }
@@ -631,8 +814,8 @@ mod tests {
     #[test]
     fn a_folded_box_draws_none_of_what_is_under_it() {
         let source = r#"{"a": {"deep": {"deeper": 1}}, "b": 2}"#;
-        let open = doc(source).graph(0, &HashSet::new());
-        let shut = doc(source).graph(0, &folded(&["$.a"]));
+        let open = doc(source).graph(0, &HashSet::new(), &none());
+        let shut = doc(source).graph(0, &folded(&["$.a"]), &none());
 
         assert_eq!(open.boxes.len(), 3, "the root, `a`, and `deep`");
         // `a` itself is still drawn — it is the root's child, and the root is
@@ -647,7 +830,7 @@ mod tests {
     fn a_folded_box_keeps_its_own_rows() {
         // It is still a box with fields. Folding hides the boxes under it,
         // which is a different thing from hiding what it says about itself.
-        let graph = doc(r#"{"a": 1, "b": {"c": 2}}"#).graph(0, &folded(&["$"]));
+        let graph = doc(r#"{"a": 1, "b": {"c": 2}}"#).graph(0, &folded(&["$"]), &none());
         assert_eq!(graph.boxes.len(), 1);
         assert_eq!(graph.boxes[0].rows.len(), 2);
         assert!(graph.boxes[0].collapsed);
@@ -658,8 +841,8 @@ mod tests {
         // The reason the fold is known over here at all: the boxes beside a
         // folded one move up. Hiding them in the webview would leave the gap.
         let source = r#"{"big": {"a": {"x": 1}, "b": {"y": 2}, "c": {"z": 3}}, "after": {"k": 1}}"#;
-        let open = doc(source).graph(0, &HashSet::new());
-        let shut = doc(source).graph(0, &folded(&["$.big"]));
+        let open = doc(source).graph(0, &HashSet::new(), &none());
+        let shut = doc(source).graph(0, &folded(&["$.big"]), &none());
         assert!(
             shut.height < open.height,
             "{} should be shorter than {}",
@@ -670,7 +853,7 @@ mod tests {
 
     #[test]
     fn a_box_says_how_many_boxes_it_is_hiding() {
-        let graph = doc(r#"{"a": {"x": 1}, "b": {"y": 2}, "s": "text"}"#).graph(0, &folded(&["$"]));
+        let graph = doc(r#"{"a": {"x": 1}, "b": {"y": 2}, "s": "text"}"#).graph(0, &folded(&["$"]), &none());
         assert_eq!(graph.boxes[0].boxes, 2, "two containers, the string is not one");
     }
 
@@ -678,21 +861,21 @@ mod tests {
     fn a_box_with_only_scalars_has_nothing_to_fold() {
         // What decides whether a chevron is drawn. A control that does
         // nothing is worse than no control.
-        let graph = doc(r#"{"a": 1, "b": "two"}"#).graph(0, &HashSet::new());
+        let graph = doc(r#"{"a": 1, "b": "two"}"#).graph(0, &HashSet::new(), &none());
         assert_eq!(graph.boxes[0].boxes, 0);
     }
 
     #[test]
     fn folding_a_path_that_is_not_drawn_changes_nothing() {
         let source = r#"{"a": {"x": 1}}"#;
-        let plain = doc(source).graph(0, &HashSet::new());
-        let odd = doc(source).graph(0, &folded(&["$.nowhere", "$.a.x.y"]));
+        let plain = doc(source).graph(0, &HashSet::new(), &none());
+        let odd = doc(source).graph(0, &folded(&["$.nowhere", "$.a.x.y"]), &none());
         assert_eq!(plain.boxes.len(), odd.boxes.len());
     }
 
     #[test]
     fn an_array_of_objects_labels_its_boxes_by_position() {
-        let graph = doc(r#"[{"a":1},{"b":2}]"#).graph(0, &HashSet::new());
+        let graph = doc(r#"[{"a":1},{"b":2}]"#).graph(0, &HashSet::new(), &none());
         let labels: Vec<&str> = graph.boxes.iter().map(|b| b.label.as_str()).collect();
         assert_eq!(labels, ["array", "[0]", "[1]"]);
     }
