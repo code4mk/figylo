@@ -42,6 +42,21 @@ export interface OpenedFile {
   large: boolean;
 }
 
+/**
+ * An image read for the preview.
+ *
+ * No dimensions: the backend would need a decoder to know them and the webview
+ * knows both the moment it has drawn the picture, so the viewer reads them off
+ * the `<img>` instead.
+ */
+export interface OpenedImage {
+  mime: string;
+  size: number;
+  mtime: number;
+  /** Base64, no `data:` prefix — `imageDataUrl` in `editor-image` builds it. */
+  data: string;
+}
+
 export interface WriteOutcome {
   status: "written" | "conflict";
   mtime: number;
@@ -126,6 +141,22 @@ export function readTextFile(path: string): Promise<OpenedFile> {
 
 export function listFiles(root: string, showHidden: boolean): Promise<FileList> {
   return invoke<FileList>("fs_list_files", { root, showHidden });
+}
+
+/**
+ * The bytes of an image, for the preview.
+ *
+ * Base64 over IPC rather than Tauri's asset protocol. The asset protocol would
+ * save the encoding and the copy, but it is a config and capability change with
+ * a scope of its own to keep in step with the workspace roots — two confinement
+ * rules for the same folders, which is one more than can stay correct. This
+ * goes through `resolve` in `commands/fs.rs` like every other read here.
+ *
+ * Rejects with a sentence for a file that isn't a drawable image or is past the
+ * backend's size cap; the caller shows the binary card instead.
+ */
+export function readImageFile(path: string): Promise<OpenedImage> {
+  return invoke<OpenedImage>("fs_read_image", { path });
 }
 
 // ─── Writing ────────────────────────────────────────────────────────────────

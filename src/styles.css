@@ -2385,6 +2385,88 @@
   color: #5d636e;
 }
 
+/* Image preview */
+
+.editor-image {
+  background: #12151a;
+}
+
+.editor-image-frame {
+  /* The checkerboard, so a transparent PNG reads as transparent rather than as
+     whatever colour the pane happens to be. Dark squares here: a white board
+     under a dark UI is a lightbox in the middle of the window. */
+  background-image:
+    linear-gradient(45deg, #1b1f26 25%, transparent 25%),
+    linear-gradient(-45deg, #1b1f26 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #1b1f26 75%),
+    linear-gradient(-45deg, transparent 75%, #1b1f26 75%);
+  background-size: 16px 16px;
+  background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+  background-color: #16191f;
+}
+
+.editor-image-canvas {
+  /* A hairline, so a white image on the checkerboard still has edges. */
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08);
+  /* The size is set in pixels from the natural size; nothing here may override
+     it, or "100%" stops meaning 100%. */
+  max-width: none;
+  max-height: none;
+}
+
+.editor-image-bar {
+  background: #161a20;
+  border-top: 1px solid #262b33;
+}
+
+.editor-image-name {
+  color: #c9d1d9;
+}
+
+.editor-image-meta {
+  color: #6b7280;
+}
+
+.editor-image-divider {
+  width: 1px;
+  height: 14px;
+  background: #2a2f37;
+}
+
+.light .editor-image {
+  background: #f7f8fa;
+}
+
+.light .editor-image-frame {
+  background-image:
+    linear-gradient(45deg, #e8eaef 25%, transparent 25%),
+    linear-gradient(-45deg, #e8eaef 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #e8eaef 75%),
+    linear-gradient(-45deg, transparent 75%, #e8eaef 75%);
+  background-color: #f2f3f6;
+}
+
+.light .editor-image-canvas {
+  box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.12);
+}
+
+.light .editor-image-bar {
+  background: #fbfbfd;
+  border-top: 1px solid #e2e5eb;
+}
+
+.light .editor-image-name {
+  color: #374151;
+}
+
+.light .editor-image-meta {
+  color: #9ca3af;
+}
+
+.light .editor-image-divider {
+  background: #e2e5eb;
+}
+
 /* Divider between the editor and the side panel */
 
 .editor-divider {

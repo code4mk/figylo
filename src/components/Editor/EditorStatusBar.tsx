@@ -16,7 +16,7 @@ import {
   interpreterLabel,
 } from "../../services/lsp/python";
 import { scrollIntoViewWithin } from "../../services/scroll";
-import { FileEncoding, LineEnding } from "../../services/editor-fs";
+import { FileEncoding, formatBytes, LineEnding } from "../../services/editor-fs";
 import { availableLanguages, labelFor } from "../../services/editor-lang";
 import { EditorBuffer } from "../../stores/editorStore";
 
@@ -137,7 +137,34 @@ export function EditorStatusBar({
       className="editor-chrome editor-statusbar flex items-center gap-2 px-2.5 h-[24px] shrink-0"
       onContextMenu={(e) => e.preventDefault()}
     >
-      {buffer ? (
+      {buffer?.image ? (
+        /*
+          A picture gets a line of its own rather than the text controls.
+          Language, line ending, encoding, indent, wrap and a cursor position
+          are all answers to questions a PNG does not raise, and a bar that
+          offers to change the line endings of a screenshot is a bar nobody
+          trusts about the file they are actually editing. The dimensions and
+          the zoom live in the viewer's own bar, which is next to the picture.
+        */
+        <>
+          <span className="editor-status-text text-[10px]">Image</span>
+          <span className="editor-status-text text-[10px] tabular-nums">
+            {formatBytes(buffer.image.bytes)}
+          </span>
+          {buffer.disk !== "ok" && (
+            <span
+              className="editor-status-tag warn text-[10px]"
+              title={
+                buffer.disk === "missing"
+                  ? "This file was not found on disk"
+                  : "Changed on disk since it was opened"
+              }
+            >
+              {buffer.disk === "missing" ? "not on disk" : "changed on disk"}
+            </span>
+          )}
+        </>
+      ) : buffer ? (
         <>
           <button
             className="editor-status-item text-[10px] tabular-nums"

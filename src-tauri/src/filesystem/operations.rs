@@ -6,6 +6,8 @@
 //! module reaches for `AppHandle` or emits events, so it stays testable and the
 //! IPC surface stays thin.
 
+use base64::engine::general_purpose::STANDARD as BASE64;
+use base64::Engine;
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
 use std::io::{Read, Write};
@@ -378,6 +380,93 @@ pub fn read_text_file(path: &Path) -> Result<OpenedFile, String> {
     };
 
     Ok(file)
+}
+
+// ─── Reading images ─────────────────────────────────────────────────────────
+
+/// Above this an image is not previewed, only described.
+///
+/// Lower than `MAX_FILE_BYTES` on purpose: a picture crosses the IPC boundary
+/// base64'd, which is a third bigger again, and then lives in the webview as a
+/// string *and* as a decoded bitmap. 16 MB covers every screenshot, icon and
+/// photograph that turns up in a repository; past it the binary card is the
+/// honest answer.
+pub const MAX_IMAGE_BYTES: u64 = 16 * 1024 * 1024;
+
+/// The extension-to-MIME table the preview works from.
+///
+/// Extension rather than magic bytes because the answer is for an `<img>` tag,
+/// and the tag sniffs the real format itself — a `.png` that is secretly a JPEG
+/// still draws. What the extension decides is only *whether to try*.
+///
+/// Deliberately only formats every webview this ships on can draw. TIFF and
+/// `.icns` render in WKWebView and nowhere else, so previewing them would mean
+/// a picture on macOS and a broken-image glyph on Linux; they stay binaries.
+pub fn image_mime(path: &Path) -> Option<&'static str> {
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    Some(match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "avif" => "image/avif",
+        "bmp" => "image/bmp",
+        "ico" => "image/x-icon",
+        _ => return None,
+    })
+}
+
+/// A picture read for the preview, base64 so it can be a `src`.
+///
+/// No width or height: working them out here means a header parser per format
+/// or an image decoder in the dependency tree, and the webview already knows
+/// both the moment it has drawn the thing.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenedImage {
+    pub mime: String,
+    pub size: u64,
+    pub mtime: u64,
+    /// Base64 with no `data:` prefix; the frontend builds the URL.
+    pub data: String,
+}
+
+/// Reads an image for the preview, or says why it can't be shown.
+///
+/// The size check is done on the metadata, before the read: the point of a cap
+/// is not having the bytes in memory, so loading a 2 GB file and *then*
+/// measuring it would defeat the whole exercise.
+pub fn read_image_file(path: &Path) -> Result<OpenedImage, String> {
+    let Some(mime) = image_mime(path) else {
+        return Err(format!("{} is not an image", path.display()));
+    };
+
+    let meta = fs::metadata(path).map_err(|e| format!("Could not open {}: {e}", path.display()))?;
+    if meta.is_dir() {
+        return Err(format!("{} is a directory", path.display()));
+    }
+
+    let size = meta.len();
+    if size > MAX_IMAGE_BYTES {
+        return Err(format!(
+            "{} is too large to preview ({} MB, limit {} MB)",
+            path.display(),
+            size / 1_048_576,
+            MAX_IMAGE_BYTES / 1_048_576
+        ));
+    }
+
+    let mut bytes = Vec::with_capacity(size as usize);
+    File::open(path)
+        .and_then(|mut f| f.read_to_end(&mut bytes))
+        .map_err(|e| format!("Could not read {}: {e}", path.display()))?;
+
+    Ok(OpenedImage {
+        mime: mime.to_string(),
+        size,
+        mtime: mtime_millis(&meta),
+        data: BASE64.encode(&bytes),
+    })
 }
 
 // ─── Writing files ──────────────────────────────────────────────────────────
