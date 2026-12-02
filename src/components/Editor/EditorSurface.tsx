@@ -1078,17 +1078,65 @@ export const EditorSurface = forwardRef<EditorSurfaceHandle, EditorSurfaceProps>
       [currentRecord]
     );
 
-    /** Builds a buffer's state, loading its grammar first. */
+    /**
+     * Loads a buffer's grammar and puts it in when it arrives.
+     *
+     * Separate from building the state, and after it, because a grammar is a
+     * dynamic `import()` — the first Python file opened in a session fetches
+     * one. Highlighting is worth waiting for; *the file* is not.
+     */
+    const attachGrammar = useCallback(
+      (id: string, language: string, record: BufferRecord) => {
+        void loadLanguage(language).then((extension) => {
+          if (!extension) return;
+          // Not the record we built this for: it was replaced by a reload, or
+          // the buffer was closed while the import was in the air.
+          if (records.current.get(id) !== record) return;
+          // And not a language the buffer has since stopped being: the picker
+          // can change it while this is in flight, and that choice is newer
+          // than this one.
+          if (record.languageId !== language) return;
+
+          const view = viewRef.current;
+          if (currentRef.current === id && view) {
+            view.dispatch({ effects: languageComp.reconfigure(extension) });
+            record.state = view.state;
+          } else {
+            record.state = record.state.update({
+              effects: languageComp.reconfigure(extension),
+            }).state;
+          }
+        });
+      },
+      []
+    );
+
+    /**
+     * Builds a buffer's state. Synchronously, and that is the whole point.
+     *
+     * This used to wait for the grammar before building anything, which made
+     * every part of opening a file wait on it — including the swap. The tab
+     * bar changed at once and the text did not, so for as long as the import
+     * took, the new tab sat there showing the *previous* file's contents.
+     * Intermittent by nature: fast when the grammar was already in memory,
+     * visible on the first file of a language, and worst on the one that is
+     * slowest to fetch.
+     *
+     * So the state is built now, with no language in it, and the grammar is
+     * reconfigured in when it lands. `languageComp` exists for exactly that.
+     * What somebody sees is their file immediately and the colour a moment
+     * later, which is the right way round: nobody opens a file to look at the
+     * syntax highlighting.
+     */
     const createRecord = useCallback(
-      async (
+      (
         id: string,
         content: string,
         language: string,
         readonly: boolean,
         withHighlight: boolean,
         filePath: string | null
-      ): Promise<BufferRecord> => {
-        const languageExtension = withHighlight ? await loadLanguage(language) : null;
+      ): BufferRecord => {
         const doc = Text.of(content.split("\n"));
         // The file's own indentation wins; the setting is what answers for a
         // file that has none.
@@ -1125,7 +1173,8 @@ export const EditorSurface = forwardRef<EditorSurfaceHandle, EditorSurfaceProps>
           doc,
           extensions: [
             ...baseExtensions(id),
-            languageComp.of(languageExtension ?? []),
+            // Filled in by `attachGrammar`, below, if there is one.
+            languageComp.of([]),
             readOnlyComp.of(EditorState.readOnly.of(readonly)),
             themeComp.of(editorTheme(theme)),
             wrapComp.of(wrappedRef.current ? EditorView.lineWrapping : []),
@@ -1170,9 +1219,10 @@ export const EditorSurface = forwardRef<EditorSurfaceHandle, EditorSurfaceProps>
           indent,
         };
         holder.record = record;
+        if (withHighlight) attachGrammar(id, language, record);
         return record;
       },
-      [baseExtensions]
+      [attachGrammar, baseExtensions]
     );
 
     // --- The view ------------------------------------------------------------
@@ -1259,10 +1309,18 @@ export const EditorSurface = forwardRef<EditorSurfaceHandle, EditorSurfaceProps>
 
       let cancelled = false;
 
-      const activate = async () => {
+      /*
+        Everything here runs in this tick.
+
+        It is the one property that matters: the view swaps to the new buffer
+        in the same frame the tab bar does. Anything slow that a buffer needs
+        — its grammar, its language server — arrives afterwards and is applied
+        to a record that is already on screen.
+      */
+      const activate = () => {
         let record = records.current.get(bufferId);
         if (!record) {
-          record = await createRecord(
+          record = createRecord(
             bufferId,
             initialContent,
             languageId,
@@ -1270,13 +1328,6 @@ export const EditorSurface = forwardRef<EditorSurfaceHandle, EditorSurfaceProps>
             highlight,
             props.path
           );
-          if (cancelled) {
-            // The buffer was switched away from while its grammar loaded, and
-            // this record will never be used — so its server session has to go
-            // or it holds a document open that nothing is showing.
-            record.sessions.forEach((session) => session.close());
-            return;
-          }
           records.current.set(bufferId, record);
         }
 
@@ -1344,7 +1395,7 @@ export const EditorSurface = forwardRef<EditorSurfaceHandle, EditorSurfaceProps>
       };
 
       /*
-        Caught rather than left to become an unhandled rejection.
+        Caught rather than allowed to escape.
 
         Everything that builds a buffer's state happens in here, and a throw
         anywhere in it used to leave the view holding whatever it had before —
@@ -1354,9 +1405,10 @@ export const EditorSurface = forwardRef<EditorSurfaceHandle, EditorSurfaceProps>
         config (see `completionComp` in `createRecord`). The feature that broke
         it should not be able to take the editor with it.
       */
-      void activate().catch((error) => {
+      try {
+        activate();
+      } catch (error) {
         console.error("editor: could not open the buffer", error);
-        if (cancelled || viewRef.current !== view) return;
         // A read-only view of the text, with no extensions to go wrong, is a
         // far better failure than an empty pane.
         currentRef.current = null;
@@ -1370,7 +1422,7 @@ export const EditorSurface = forwardRef<EditorSurfaceHandle, EditorSurfaceProps>
             ],
           })
         );
-      });
+      }
 
       return () => {
         cancelled = true;

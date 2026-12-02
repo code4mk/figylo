@@ -2797,6 +2797,23 @@ export function EditorModal({
     setAskMention({ text: `@${path}${where} `, id: Date.now() });
   }, [lookAtEditor]);
 
+  /**
+   * The same, for a file picked in the tree rather than a selection.
+   *
+   * The mention is relative to the workspace, which is what the agent's own
+   * tools take — an absolute path is refused by the fence the moment it tries
+   * to `read` it. Nothing is sent: what to ask about the file is the user's
+   * to write, and a question we composed would be a guess.
+   */
+  const askAgentAboutFile = useCallback(
+    (path: string) => {
+      const within = root && path.startsWith(`${root}/`) ? path.slice(root.length + 1) : path;
+      setRightPane("agent");
+      setAskMention({ text: `@${within} `, id: Date.now() });
+    },
+    [root]
+  );
+
   const runSurfaceCommand = useCallback((command: SurfaceCommand) => {
     setSurfaceMenu(null);
     surfaceRef.current?.command(command);
@@ -3176,6 +3193,7 @@ export function EditorModal({
             onCollapseAll={collapseAll}
             onOpenFile={(path) => void openPath(path)}
             onOpenTerminal={openTerminalAt}
+            onAskAgent={askAgentAboutFile}
             onMoved={followMove}
             onForgetExpanded={collapse}
             onError={setError}

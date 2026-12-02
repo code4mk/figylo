@@ -604,7 +604,8 @@ pub fn rename(from: &Path, to: &Path) -> Result<(), String> {
 /// than falling through to an unrecoverable delete the user didn't agree to.
 pub fn delete(path: &Path, to_trash: bool) -> Result<(), String> {
     if to_trash {
-        return trash::delete(path)
+        return trash_context()
+            .delete(path)
             .map_err(|e| format!("Could not move {} to the trash: {e}", path.display()));
     }
     if path.is_dir() {
@@ -613,6 +614,44 @@ pub fn delete(path: &Path, to_trash: bool) -> Result<(), String> {
     } else {
         fs::remove_file(path).map_err(|e| format!("Could not delete {}: {e}", path.display()))
     }
+}
+
+/// How a file gets to the trash.
+///
+/// On macOS this is not the `trash` crate's default, and the difference is
+/// visible and audible. Its default asks *Finder* to do the delete, through
+/// `osascript`, which has three consequences nobody asked for: the trash sound
+/// plays on every delete; Finder touches the folder it was told about and
+/// leaves a `.DS_Store` behind in a repository that did not have one; and
+/// driving another app needs Automation permission, so the first delete can
+/// raise a system prompt and a refused one fails outright.
+///
+/// `NSFileManager.trashItemAtURL` is the same operation without Finder in it —
+/// silent, no permission, no `.DS_Store`. It is what every editor that does
+/// not make these noises uses, VS Code included (Electron's `shell.trashItem`
+/// is this call).
+///
+/// What it costs is Finder's "Put Back", which restores a file to the folder
+/// it came from. That metadata is Finder's own and a macOS bug keeps it from
+/// being written by this path. The file is still in the Trash and can still be
+/// dragged out of it, which is the part that matters: the delete is still
+/// recoverable, which is the whole reason the explorer trashes instead of
+/// unlinking.
+#[cfg(target_os = "macos")]
+fn trash_context() -> trash::TrashContext {
+    use trash::macos::{DeleteMethod, TrashContextExtMacos};
+
+    let mut context = trash::TrashContext::default();
+    context.set_delete_method(DeleteMethod::NsFileManager);
+    context
+}
+
+/// Everywhere else the default is the right one: a Linux desktop's trash
+/// specification and the Windows recycle bin are the system call, with no
+/// other application in the way.
+#[cfg(not(target_os = "macos"))]
+fn trash_context() -> trash::TrashContext {
+    trash::TrashContext::default()
 }
 
 // ─── Searching ──────────────────────────────────────────────────────────────
@@ -791,5 +830,28 @@ fn dirs_next() -> Option<String> {
     #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
     {
         std::env::var("HOME").ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The one thing about the trash here that is a decision, not a default.
+    ///
+    /// Worth a test precisely because it is invisible: both methods put the
+    /// file in the Trash, so a refactor back to `trash::delete` would pass
+    /// every functional check and be noticed only by somebody deleting a file
+    /// with the sound on, or by a `.DS_Store` turning up in a diff.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_trash_does_not_go_through_finder() {
+        use trash::macos::{DeleteMethod, TrashContextExtMacos};
+
+        assert!(
+            matches!(trash_context().delete_method(), DeleteMethod::NsFileManager),
+            "the crate's default is Finder: it plays the trash sound, leaves a \
+             .DS_Store in the folder and needs Automation permission"
+        );
     }
 }

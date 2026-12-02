@@ -30,7 +30,6 @@ import {
   renamePath,
   revealPath,
 } from "../../services/editor-fs";
-import { emitToSelf } from "../../services/windows";
 import {
   canMoveInto,
   cleanName,
@@ -106,6 +105,8 @@ interface FileExplorerProps {
   onCollapseAll: () => void;
   onOpenFile: (path: string) => void;
   onOpenTerminal: (dir: string) => void;
+  /** Opens the agent panel with this path already mentioned. */
+  onAskAgent: (path: string) => void;
   /**
    * Reports a rename or a move that has landed on disk, so the tabs can follow.
    *
@@ -174,6 +175,7 @@ export function FileExplorer({
   onCollapseAll,
   onOpenFile,
   onOpenTerminal,
+  onAskAgent,
   onMoved,
   onForgetExpanded,
   onError,
@@ -797,7 +799,7 @@ export function FileExplorer({
                   `context-target` marks the row the open menu applies to. In a
                   deep tree the menu can sit over rows it has nothing to do
                   with, and without the mark there is nothing saying which entry
-                  "Rename" or "Move to Trash" would act on.
+                  "Rename" or "Delete" would act on.
                 */
                 className={`editor-row flex items-center gap-1.5 pr-2 ${
                   activePath === row.entry.path ? "active" : ""
@@ -966,19 +968,18 @@ export function FileExplorer({
             />
           )}
           {/*
-            Hands the path to the Claude window as an `@` mention, which is how
-            the CLI takes a file reference. It types into the conversation
-            rather than sending anything: what to ask about the file is the
-            user's to write, and a prompt we composed would be a guess.
+            Hands the path to the editor's own agent as an `@` mention, which
+            is how its composer takes a file reference. It types into the
+            conversation rather than sending anything: what to ask about the
+            file is the user's to write, and a prompt we composed would be a
+            guess.
           */}
           {menu.entry && (
             <ContextMenuItem
               icon={<MessageSquare size={12} />}
-              label="Ask Claude about this"
+              label="Ask Figy agent about this"
               onClick={() => {
-                // This window's Claude, not every window's: the listener opens
-                // the window, so a broadcast opened one in each of them.
-                void emitToSelf("claude://mention", { path: menu.entry!.path });
+                onAskAgent(menu.entry!.path);
                 setMenu(null);
               }}
             />
@@ -1033,7 +1034,7 @@ export function FileExplorer({
               <ContextMenuSeparator />
               <ContextMenuItem
                 icon={<Trash2 size={12} />}
-                label="Move to Trash"
+                label="Delete"
                 danger
                 onClick={() => {
                   setPendingDelete(menu.entry);
@@ -1060,11 +1061,11 @@ export function FileExplorer({
 
       {pendingDelete && (
         <EditorDialog
-          title={pendingDelete.isDir ? "Move folder to trash?" : "Move file to trash?"}
+          title={pendingDelete.isDir ? "Delete this folder?" : "Delete this file?"}
           message={
             pendingDelete.isDir
-              ? `“${pendingDelete.name}” and everything inside it will be moved to the trash.`
-              : `“${pendingDelete.name}” will be moved to the trash.`
+              ? `“${pendingDelete.name}” and everything inside it goes to the trash, and can be restored from there.`
+              : `“${pendingDelete.name}” goes to the trash, and can be restored from there.`
           }
           detail={pendingDelete.path}
           onCancel={() => setPendingDelete(null)}
