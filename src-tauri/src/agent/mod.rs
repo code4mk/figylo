@@ -49,7 +49,7 @@
 //!
 //! What is not written: the dirty-buffer handshake before an edit, the
 //! agent's own rules file, and the rest of the tool surface.
-//! `docs/figy-code-plan/TASKS.md` is the order they arrive in.
+//! `docs/figy-harness-plan/TASKS.md` is the order they arrive in.
 
 pub mod ask;
 pub mod code;

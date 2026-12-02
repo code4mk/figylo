@@ -1,9 +1,14 @@
-# Figy Code — the plan
+# The Figy harness — the plan
 
 Working notes for the agent [`../CODE-AGENT.md`](../CODE-AGENT.md) argues for.
 That document is the argument: why build one at all, why the two surfaces are
 separate sessions, and why the whole thing is governed by what a turn costs.
 This folder is the detail underneath it, one subject per file.
+
+It is named for the harness rather than for the agent because the agent is the
+smaller half. A turn loop is a week; what makes it usable — the tools, how
+their results read, the ledger, the permission model, and what is allowed into
+the context window — is the rest of the year.
 
 | File | What it settles |
 |---|---|
@@ -11,6 +16,8 @@ This folder is the detail underneath it, one subject per file.
 | [`TOOL-PRESENTATION.md`](./TOOL-PRESENTATION.md) | How a result *reads* and how it *looks* — one headline grammar across all 26 tools, and the rows that draw them |
 | [`TOOL-TASKS.md`](./TOOL-TASKS.md) | That work in order, as things to tick off. Separate from `TASKS.md`, which stays the record for the agent itself |
 | [`TASKS.md`](./TASKS.md) | The order it is built in, and what is actually done. Sections 1–8 are the agent; 9–11 are what makes it a harness |
+| [`COST.md`](./COST.md) | What a turn costs and how to make the harness cost less — fewer round trips, a lighter conversation, cheaper tokens, and the six numbers that are invisible today. **Proposed, not started** |
+| [`COST-TASKS.md`](./COST-TASKS.md) | That programme in order, as things to tick off, with the gates that can close three of its phases before they are built |
 
 **Status (2026-11-25): the agent works, and the panel does not exist.**
 Sections 1–6 and 8–11 of `TASKS.md` are in: a turn loop in

@@ -351,7 +351,7 @@ tokens instead of 800.
 
 The short version. The full catalogue — every tool, what backs it, its
 permission class, and the ones deliberately left out — is in
-[`figy-code-plan/TOOLS.md`](./figy-code-plan/TOOLS.md).
+[`figy-harness-plan/TOOLS.md`](./figy-harness-plan/TOOLS.md).
 
 | Tool | Backed by | Window | Panel |
 |---|---|---|---|
