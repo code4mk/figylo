@@ -581,6 +581,20 @@ pub struct Session {
     /// Built once. Nothing in this file writes to it again — see the module
     /// docs on the frozen prefix.
     system: String,
+    /// Facts that are true right now and will not be true for long: the
+    /// branch, how fresh the index is, what the project looks like today.
+    ///
+    /// Attached to the **first** user message and then dropped, which is the
+    /// whole point of it existing as a field rather than being concatenated
+    /// into `system` by the caller. Past the breakpoint it costs one message;
+    /// in the prefix it would cost every byte of every request for the rest
+    /// of the session, and the cost would be invisible.
+    ///
+    /// Dropped after one use rather than repeated per turn: history is
+    /// append-only, so a line re-sent on every message would leave turn
+    /// thirty carrying thirty freshness lines, most of them contradicting
+    /// each other.
+    seed: Option<String>,
     history: Vec<Message>,
     turn: u32,
 }
@@ -593,6 +607,7 @@ impl Session {
             mode: ModeCell::new(config.mode),
             config,
             system: system.into(),
+            seed: None,
             history: Vec::new(),
             offered: BTreeSet::new(),
             tools: None,
@@ -601,6 +616,18 @@ impl Session {
             context_used: 0,
             turn: 0,
         }
+    }
+
+    /// Volatile facts for the first user message. See the field.
+    ///
+    /// Deliberately not a parameter of [`Self::new`]: the two are opposites —
+    /// one is the thing that must never move, the other is the thing that
+    /// always does — and a constructor taking both invites somebody to pass
+    /// the moving one to the frozen one.
+    pub fn with_seed(mut self, seed: impl Into<String>) -> Self {
+        let seed = seed.into();
+        self.seed = (!seed.trim().is_empty()).then_some(seed);
+        self
     }
 
     /// The conversation as something that can be written to disk.
@@ -644,6 +671,11 @@ impl Session {
             tools: None,
             last_pick: None,
             system: snapshot.system,
+            // A resumed conversation already had its first user message, so
+            // there is nothing for a seed to attach to. Re-seeding on resume
+            // would also put today's branch in the middle of a conversation
+            // held yesterday, dated as if it had been there all along.
+            seed: None,
             history: snapshot.history,
             spent: snapshot.spent,
             context_used: snapshot.context_used,
@@ -1014,7 +1046,25 @@ impl Session {
         mut cancel: oneshot::Receiver<()>,
     ) -> Result<(), String> {
         let Turn { provider, picker, approver, ctx, ledger } = turn;
-        self.history.push(Message::user_seeing(prompt, images));
+
+        /*
+          The seed goes on the front of the first user message, once.
+
+          Above the person's own words rather than below them, so the last
+          thing the model reads is what was actually asked. `take()` is what
+          makes it once: the second message has no seed, and a resumed
+          conversation never had one.
+
+          The *picker* is given the unseeded prompt. It routes on what the
+          person asked for, and "atlas: 1,204 files · indexed 4 min ago" is
+          not something anybody asked for — a router that saw it would be
+          picking tools for the wrong question.
+        */
+        let seeded = match self.seed.take() {
+            Some(seed) => format!("{seed}\n\n{prompt}"),
+            None => prompt.to_string(),
+        };
+        self.history.push(Message::user_seeing(seeded, images));
         let pick = picker.tools_for(prompt).await;
         let mut picker_cost = pick.cost_usd;
         self.last_pick = pick.note;
@@ -1956,6 +2006,143 @@ mod tests {
         for request in seen.iter() {
             assert_eq!(request[0], first, "the system message moved");
         }
+    }
+
+    #[tokio::test]
+    async fn the_seed_rides_on_the_first_user_message_and_not_in_the_prefix() {
+        /*
+          The map seed's cache-prefix guard, and the one most likely to catch
+          a mistake that is otherwise invisible.
+
+          "indexed 4 min ago" is a different string every minute. In the
+          system prompt it would invalidate the whole cached prefix on every
+          turn, and nothing on screen would ever say so — the only symptom is
+          a bill. So it goes past the breakpoint, in the first user message,
+          and this asserts both halves of that.
+        */
+        let ctx = scratch("seed");
+        let provider = answers(vec![
+            tool_turn(vec![call("read", json!({ "path": "src/main.rs" }))]),
+            text_turn("done"),
+        ]);
+        let mut session = session(Mode::Ask).with_seed("atlas: 1,204 files · indexed 4 min ago");
+        run(&mut session, &provider, &Yes, &ctx, None).await.0.unwrap();
+
+        let seen = provider.seen.lock().unwrap();
+        for request in seen.iter() {
+            assert!(
+                !request[0].content.contains("indexed"),
+                "a volatile fact reached the frozen prefix: {:?}",
+                request[0].content
+            );
+        }
+        // And it did arrive, above the person's own words.
+        let user = &seen[0][1];
+        assert_eq!(user.role, Role::User);
+        assert!(user.content.starts_with("atlas: 1,204 files"), "{:?}", user.content);
+        assert!(user.content.ends_with("do the thing"), "{:?}", user.content);
+    }
+
+    #[tokio::test]
+    async fn ten_turns_with_a_card_and_a_seed_still_cache_on_every_one() {
+        /*
+          The measurable form of "the hit rate is unchanged".
+
+          A cache hit is a byte-for-byte prefix match, so what has to hold
+          across ten turns is that the system message never moves and that
+          nothing volatile gets into it. The card is in the prefix because it
+          is structural; the seed is not, because it is not. This asserts
+          both over a session long enough that a per-turn mistake would have
+          shown up nine times.
+        */
+        let card = "## This project\n\nfigy-term — 496 files.\nLanguages   rust 198 · typescript 142\n";
+        let ctx = scratch("ten-turns");
+        let mut answers_script = Vec::new();
+        for _ in 0..9 {
+            answers_script.push(tool_turn(vec![call(
+                "read",
+                json!({ "path": "src/main.rs" }),
+            )]));
+        }
+        answers_script.push(text_turn("done"));
+
+        let provider = answers(answers_script);
+        let mut session = Session::new(
+            SessionConfig {
+                session_id: "s1".into(),
+                surface: Surface::Window,
+                model: "test".into(),
+                price: Price { input: 3.0, cached_input: 0.3, output: 15.0 },
+                mode: Mode::Ask,
+                context_window: Some(200_000),
+                budget_usd: None,
+                max_steps: Some(12),
+            },
+            format!("You are a coding agent.\n\n---\n\n{card}"),
+        )
+        .with_seed("git: on main\natlas: 496 files · 5,242 symbols · indexed 4 min ago");
+
+        run(&mut session, &provider, &Yes, &ctx, None).await.0.unwrap();
+
+        let seen = provider.seen.lock().unwrap();
+        assert_eq!(seen.len(), 10, "the script did not run ten turns");
+
+        let prefix = seen[0][0].clone();
+        for (turn, request) in seen.iter().enumerate() {
+            assert_eq!(request[0], prefix, "the prefix moved on turn {turn}");
+            assert!(
+                request[0].content.contains("figy-term — 496 files"),
+                "the card fell out of the prefix on turn {turn}"
+            );
+            assert!(
+                !request[0].content.contains("ago") && !request[0].content.contains("on main"),
+                "a volatile fact reached the prefix on turn {turn}"
+            );
+        }
+
+        // Exactly one message in the whole conversation carries the seed.
+        let carrying = seen
+            .last()
+            .unwrap()
+            .iter()
+            .filter(|message| message.content.contains("indexed 4 min ago"))
+            .count();
+        assert_eq!(carrying, 1, "{carrying} messages carry the seed");
+    }
+
+    #[tokio::test]
+    async fn the_seed_is_attached_once_and_not_to_every_message() {
+        // History is append-only, so a seed re-sent per turn would leave a
+        // long conversation carrying a dozen freshness lines, most of them
+        // contradicting each other.
+        let ctx = scratch("seed-once");
+        let provider = answers(vec![text_turn("one"), text_turn("two")]);
+        let mut session = session(Mode::Ask).with_seed("atlas: indexed 4 min ago");
+
+        run(&mut session, &provider, &Yes, &ctx, None).await.0.unwrap();
+        run(&mut session, &provider, &Yes, &ctx, None).await.0.unwrap();
+
+        let seen = provider.seen.lock().unwrap();
+        let seeds = seen
+            .last()
+            .unwrap()
+            .iter()
+            .filter(|message| message.content.contains("atlas:"))
+            .count();
+        assert_eq!(seeds, 1, "the seed was attached {seeds} times");
+    }
+
+    #[tokio::test]
+    async fn an_empty_seed_adds_nothing_at_all() {
+        // A project with no index must not produce a user message that opens
+        // with a blank line.
+        let ctx = scratch("seed-empty");
+        let provider = answers(vec![text_turn("ok")]);
+        let mut session = session(Mode::Ask).with_seed("   ");
+        run(&mut session, &provider, &Yes, &ctx, None).await.0.unwrap();
+
+        let seen = provider.seen.lock().unwrap();
+        assert_eq!(seen[0][1].content, "do the thing");
     }
 
     #[tokio::test]

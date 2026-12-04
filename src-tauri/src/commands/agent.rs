@@ -1041,6 +1041,16 @@ pub async fn agent_send(
         .filter_map(|dir| dir.file_name().map(|n| n.to_string_lossy().to_string()))
         .collect();
 
+    /*
+      The index, opened here rather than further down beside the tool
+      context, because the card it produces is part of the frozen prefix and
+      the prefix is built in the closure below.
+
+      Opening it also starts the first scan, so a session that is about to
+      ask its first question has one running behind it.
+    */
+    let indexer = atlas(&app, &state, &root);
+
     let mut session = state
         .sessions
         .lock()
@@ -1062,6 +1072,23 @@ pub async fn agent_send(
                 None => system.clone(),
             };
             let system = rules::attach(&system, rules::read(&root).as_ref());
+            /*
+              And the project card, beside the rules and for the same reason:
+              it is structural, it is generated from what the repository
+              declares, and it does not move.
+
+              What it replaces is two or three turns of `ls`, `ls` again and
+              `read package.json` at the start of every conversation — which
+              cost more than this does and saw less, because each was a round
+              trip and none of them saw the shape whole. Capped at 600 tokens
+              in `atlas/map.rs`, by construction rather than by discipline.
+            */
+            let card = indexer.as_ref().map(|atlas| atlas.card()).unwrap_or_default();
+            let system = if card.trim().is_empty() {
+                system
+            } else {
+                format!("{}\n\n---\n\n{card}", system.trim_end())
+            };
             Session::new(
                 SessionConfig {
                     session_id: format!("{session_key}:{}", now_ms()),
@@ -1075,6 +1102,19 @@ pub async fn agent_send(
                 },
                 system,
             )
+            /*
+              And the facts that will not stay true, on the other side of the
+              breakpoint.
+
+              The branch and the index's freshness both belong here rather
+              than in the prefix above: "indexed 4 min ago" is a different
+              string every minute, and a branch changes under a conversation
+              whenever somebody checks one out. In the first user message
+              each costs one message once. In the system prompt either would
+              cost the whole prefix on every turn of the session, and nothing
+              on screen would ever say so.
+            */
+            .with_seed(seed(&root, indexer.as_deref()))
         });
 
     // Per message, not per session. Both of these live in the window:
@@ -1903,6 +1943,34 @@ fn atlas(app: &AppHandle, state: &AgentState, root: &std::path::Path) -> Option<
     indexer.start();
     guard.insert(root.to_path_buf(), Arc::clone(&indexer));
     Some(indexer)
+}
+
+/// The facts that are true now and will not be true for long.
+///
+/// This is the other half of the map — see `atlas/map.rs` for why the two
+/// are separate. Everything here changes under a conversation: a branch when
+/// somebody checks one out, an index's freshness every minute. Attached to
+/// the first user message, past the cache breakpoint, where a change costs
+/// one message instead of every byte of every request for the session.
+///
+/// Both lines are best-effort. A project that is not a git repository has no
+/// branch and says nothing about it, rather than saying "no branch" — a fact
+/// about the absence of a fact is not worth the tokens.
+fn seed(root: &std::path::Path, indexer: Option<&Indexer>) -> String {
+    let mut lines: Vec<String> = Vec::new();
+
+    if let Ok(repo) = crate::git::operations::status(root) {
+        match (&repo.branch, repo.detached) {
+            (Some(branch), false) => lines.push(format!("git: on {branch}")),
+            (Some(at), true) => lines.push(format!("git: detached at {at}")),
+            (None, _) => {}
+        }
+    }
+    if let Some(indexer) = indexer {
+        lines.push(indexer.status());
+    }
+
+    lines.join("\n")
 }
 
 fn now_ms() -> u128 {

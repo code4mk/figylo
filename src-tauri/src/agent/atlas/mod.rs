@@ -51,6 +51,7 @@
 
 pub mod chunk;
 pub mod db;
+pub mod map;
 pub mod merkle;
 pub mod parse;
 pub mod service;
@@ -953,6 +954,22 @@ mod tests {
             );
             println!("  ask    {question:<20} → {}", names.join(", "));
         }
+
+        // And the card this repository produces, which is what every session
+        // on it will carry in its prefix.
+        let indexer = service::Indexer::in_memory(root.clone()).unwrap();
+        indexer.finish(indexer.scan_now());
+        let card = indexer.card();
+        let tokens = crate::agent::tools::output::approx_tokens(&card);
+
+        println!("\n  card   {tokens} tokens of a {} budget\n", map::MAX_TOKENS);
+        for line in card.lines() {
+            println!("  │ {line}");
+        }
+        println!("  │\n  │ {}", indexer.status());
+
+        assert!(tokens <= map::MAX_TOKENS, "the card is {tokens} tokens");
+        assert!(card.contains("rust"), "{card}");
     }
 
     #[test]

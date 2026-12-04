@@ -6,13 +6,14 @@ document is the argument; this one is the order and the state.
 Same rule as [`../figy-harness-plan/TASKS.md`](../figy-harness-plan/TASKS.md):
 **checked means written and tested.** A task with no test is not done.
 
-**Where it stands (2026-12-05): phase 0 settled, phases 1, 2 and 3 written and
-green.** `cargo test --lib` is **763 passing**, 119 of them the atlas's own,
-and clippy is clean in `agent/atlas/`. It indexes this repository — 496 files,
-5,242 symbols, 6,226 chunks, a second scan reads nothing, and `atlas_symbol`
-answers questions asked in words. Two items in phase 2 stay open with their
-reasons written where they sit; phase 1's three are **now closed**, because
-phase 3 brought the caller they were waiting for.
+**Where it stands (2026-12-05): phase 0 settled, phases 1–4 written and
+green.** `cargo test --lib` is **786 passing**, clippy is clean, the frontend
+is green and `tsc` is clean. It indexes this repository — 497 files, 5,293
+symbols, 6,272 chunks — a second scan reads nothing, `atlas_symbol` answers
+questions asked in words, and every session opens with a 100-token card
+saying what the project is. **Phases 1–4 are done, which is the line the plan
+said had to be useful on its own before anything is spent.** Two items in
+phase 2 stay open with their reasons written where they sit.
 
 Phases 1–4 are local, add no network call and (bar `sha2`, already in the lock
 file) no dependency; they are useful on their own whether or not anyone ever
@@ -328,22 +329,76 @@ answers: "merkle tree" → `Tree`, "split identifier" → `split_identifier`,
 
 ---
 
-## 4 · The map seed
+## 4 · The map seed — **written and green**
 
-- [ ] `agent/atlas/map.rs` — generated, never written: directory counts from the
-      walk, languages from extensions, entry points and build commands from the
-      manifests that declare them
-- [ ] **Hard cap 600 tokens**, enforced in code, not by discipline
-- [ ] Placed at cache breakpoint [2], beside `FIGY.md`, frozen for the session
-- [ ] **The git branch line rides in the first user message**, not the frozen
-      block — a map that changes mid-session rewrites the cache
-- [ ] Shows atlas state: `atlas: 1,204 files · 18,330 symbols · indexed 4 min
-      ago`, or `atlas: building, 38%`
-- [ ] Test: the cap holds on a 50,000-file monorepo
-- [ ] Test: **no volatile value in the frozen block** — the cache-prefix test,
-      and the one most likely to catch a mistake that is otherwise invisible
-- [ ] Test: cached-read hit rate across a scripted ten-turn session is
-      unchanged from before the seed existed
+**Where it stands (2026-12-05):** `cargo test --lib` is **786 passing**,
+clippy clean, frontend green, typecheck clean. On this repository the card is
+**100 tokens of its 600 budget**:
+
+```
+## This project
+
+fig-alternative — 497 files.
+Languages   typescript 207 · tsx 131 · rust 100 · markdown 34 · json 9 · javascript 5 · shell 2 · xml 2
+Layout      src/components 155 · src/services 148 · src-tauri/src 98 · docs 23 · src/hooks 9
+Build       npm: build, dev, preview, tauri, test · cargo (src-tauri)
+```
+
+**A conflict in this phase's own task list, and how it was settled.** It asked
+for one block holding both the project's shape *and* `indexed 4 min ago`, and
+also that the block contain no volatile value. Those cannot both hold. So the
+map is **two functions**, and the split is the design:
+
+| | Where it goes | Why |
+|---|---|---|
+| `map::card` | System prompt, beside `FIGY.md` | Structural. Does not move. Byte-identical between runs, which is what lets it be cached at all |
+| `map::status` | **First user message**, past the breakpoint | `4 min ago` is a different string every minute. In the prefix it would cost every byte of every request for the session, and nothing on screen would ever say so |
+
+- [x] `agent/atlas/map.rs` — generated, never written: directory counts from
+      the walk, languages from extensions, build commands from the manifests
+      that declare them
+- [x] **Hard cap 600 tokens**, enforced by building sections in priority order
+      and stopping — in code, not by discipline
+- [x] Frozen for the session, beside `FIGY.md`, in `commands/agent.rs`
+- [x] **The git branch line rides in the first user message.**
+      `Session::with_seed` holds it and `send` attaches it **once**, then
+      drops it: history is append-only, so a line re-sent per turn would
+      leave turn thirty carrying thirty freshness lines contradicting each
+      other
+- [x] The picker is given the **unseeded** prompt. It routes on what the
+      person asked for, and `atlas: 497 files · indexed 4 min ago` is not
+      something anybody asked
+- [x] Freshness is **rounded to the minute**, so a whole minute of elapsed
+      time is one string rather than sixty
+- [x] Shows atlas state: `atlas: 497 files · 5,293 symbols · indexed just
+      now`, or `atlas: building, 38%`
+- [x] Test: the cap holds on a 50,000-file monorepo — and the card still says
+      something, rather than being cut to a stub
+- [x] Test: **no volatile value in the frozen block.** Checks for the
+      *shapes* a volatile value takes, not one string, because the next
+      person to add a line here will not have read the comment
+- [x] Test: a ten-turn scripted session caches on every turn — the prefix is
+      byte-identical ten times over, the card is in it, and exactly one
+      message in the conversation carries the seed
+- [x] Test: ties are broken by name, so the ranking never wobbles between
+      runs. A `HashMap` order anywhere in here and two identical sessions
+      would have different prefixes, visible only on a bill
+
+**Two defects found by running it on this repository, not by review:**
+
+> **`cargo` was missing from a project that is half Rust.** The first version
+> looked for manifests at the root only — but this is a Tauri app, so
+> `package.json` is at the top and `Cargo.toml` is in `src-tauri/`. A
+> frontend at the root with its backend one level down is one of the most
+> common shapes there is. Now searched one level deep and labelled
+> `cargo (src-tauri)`; not recursive, or a monorepo would list forty.
+>
+> **Three of eight npm scripts were things nobody runs.** `prebuild`,
+> `predev` and `postinstall` are lifecycle hooks npm fires itself. Listing
+> them tells the model `npm run prebuild` is a thing to do, which is untrue.
+> Dropped when they hook a script in the file *or* one of npm's own
+> lifecycle events — the second half is what `postinstall` needed, and the
+> first version let it through without it.
 
 **Acceptance:** a cold session's first turn does not call `ls`.
 

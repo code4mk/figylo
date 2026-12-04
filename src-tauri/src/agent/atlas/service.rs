@@ -230,6 +230,44 @@ impl Indexer {
         self.cancel.store(true, Ordering::Release);
     }
 
+    /// The project card for the frozen prefix. See [`super::map`].
+    ///
+    /// Built from the database when there is one, and from a bare walk when
+    /// there is not — which is the case that matters, because this is wanted
+    /// at session start and the first scan of a project has usually not
+    /// finished by then. The walk only `stat`s; it opens nothing, so the
+    /// fallback costs milliseconds and not the seconds a scan costs.
+    pub fn card(&self) -> String {
+        let stored = self.atlas.db().files(&self.workspace).unwrap_or_default();
+
+        let mut entries: Vec<super::map::Entry> = if stored.is_empty() {
+            super::walk::walk(&self.root)
+                .into_iter()
+                .map(|candidate| super::map::Entry::of(&candidate.path))
+                .collect()
+        } else {
+            stored
+                .into_values()
+                .map(|row| super::map::Entry {
+                    path: row.path,
+                    lang: row.lang,
+                })
+                .collect()
+        };
+
+        // The database hands them back from a `HashMap`, so they arrive in
+        // whatever order it felt like. Sorting here is what makes the card
+        // byte-identical between two sessions on the same project — which is
+        // the entire reason it may sit in a cache prefix.
+        entries.sort_by(|left, right| left.path.cmp(&right.path));
+        super::map::card(&self.root, &entries)
+    }
+
+    /// The volatile line for the first user message. See [`super::map`].
+    pub fn status(&self) -> String {
+        super::map::status(&self.state())
+    }
+
     /// Declarations matching a question in words. Empty while indexing —
     /// callers check [`Self::state`] to say why, rather than guessing from
     /// an empty list.
@@ -354,6 +392,48 @@ mod tests {
         // happen is `Indexing` for ever.
         let state = settled(&indexer);
         assert!(state.is_ready() || matches!(state, State::Failed(_)), "{state:?}");
+    }
+
+    #[test]
+    fn a_card_is_available_before_the_first_scan_has_run() {
+        // The case that decides whether this is useful at all: a session
+        // opening on a project the atlas has never seen still gets a card,
+        // because the walk does not need the scan.
+        let indexer = Indexer::in_memory(project("cold-card")).unwrap();
+        assert_eq!(indexer.state(), State::Cold);
+
+        let card = indexer.card();
+        assert!(card.contains("rust"), "{card}");
+        assert!(card.contains("1 files"), "{card}");
+    }
+
+    #[test]
+    fn the_card_is_the_same_before_and_after_a_scan() {
+        // Two sessions on one project must produce the same frozen prefix,
+        // whether or not the first one had finished indexing. If the card
+        // changed when the scan landed, every session that opened cold
+        // would pay a full prefix on its second conversation.
+        let indexer = Arc::new(Indexer::in_memory(project("same-card")).unwrap());
+        let cold = indexer.card();
+
+        indexer.start();
+        settled(&indexer);
+        let warm = indexer.card();
+
+        assert_eq!(cold, warm, "the card moved when the scan finished");
+    }
+
+    #[test]
+    fn the_status_line_follows_the_index_and_the_card_does_not() {
+        let indexer = Arc::new(Indexer::in_memory(project("status")).unwrap());
+        assert!(indexer.status().contains("not indexed"));
+
+        let card_before = indexer.card();
+        indexer.start();
+        settled(&indexer);
+
+        assert!(indexer.status().contains("symbols"), "{}", indexer.status());
+        assert_eq!(card_before, indexer.card());
     }
 
     #[test]
