@@ -589,6 +589,31 @@ pub const SUB_TOOLS: &[&str] = &[
     "atlas_symbol",
 ];
 
+/// The atlas tools that are offered unconditionally, because they cost
+/// nothing to run.
+///
+/// This list exists to settle a conflict between two phases of the atlas
+/// plan. Phase 5 asks that "the three tools are not in `registry()` at all"
+/// when the atlas feature is off; phase 3 had already shipped `atlas_symbol`
+/// in [`FLOOR`], and the plan says in as many words that **phases 1–4 are
+/// useful on their own whether or not anyone ever switches the rest on.**
+///
+/// Both are right about different tools. The distinction the gate should
+/// draw is not "is it an atlas tool" but **does it reach the network**:
+///
+/// - `atlas_symbol` reads a local SQLite file. So will `atlas_impact`. They
+///   cost nothing, send nothing, and work with the feature off. Gating them
+///   behind a Milvus URI would mean a user who never wants to spend a penny
+///   loses the free half of the feature too.
+/// - `atlas_search` needs an embedding of the query and a Milvus round trip.
+///   It is the one that must not exist when the feature is off, and it
+///   arrives in phase 7.
+///
+/// So: anything named `atlas_*` and not in this list is network-dependent
+/// and must be added to the registry conditionally. The test below enforces
+/// that, and it is the reason phase 7 cannot quietly get this wrong.
+pub const LOCAL_ATLAS_TOOLS: &[&str] = &["atlas_symbol"];
+
 /// Every tool, in a fixed order.
 ///
 /// The order is part of the cache prefix, so it is the declaration order here
@@ -834,6 +859,52 @@ mod tests {
         names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), before);
+    }
+
+    #[test]
+    fn with_the_atlas_switched_off_the_tool_list_is_unchanged() {
+        /*
+          Phase 5's promise, and the guard that makes phase 7 keep it.
+
+          The atlas feature is off by default and must stay a feature nobody
+          pays for until they ask. The half of it that costs nothing —
+          reading a local index — is not part of that bargain and stays
+          offered either way; see `LOCAL_ATLAS_TOOLS` for the argument.
+
+          What this asserts is that every `atlas_*` tool currently in the
+          registry is one of the free ones. The day somebody adds
+          `atlas_search` — which embeds a query and calls Milvus — this test
+          fails, and the only way to pass it is to gate it on the setting.
+        */
+        let atlas: Vec<&str> = specs()
+            .iter()
+            .map(|spec| spec.name)
+            .filter(|name| name.starts_with("atlas_"))
+            .collect();
+
+        assert_eq!(
+            atlas, LOCAL_ATLAS_TOOLS,
+            "an atlas tool is offered unconditionally that is not in LOCAL_ATLAS_TOOLS. \
+             If it reaches the network, it must be gated on the atlas setting rather \
+             than added to that list"
+        );
+    }
+
+    #[test]
+    fn no_unconditional_atlas_tool_is_classed_as_touching_the_network() {
+        // The second half of the same promise, from the other direction.
+        // `Class::Net` is what makes the window ask before a call leaves the
+        // machine; a tool that needs that asking is a tool that needs gating.
+        for spec in specs() {
+            if spec.name.starts_with("atlas_") {
+                assert_eq!(
+                    spec.class,
+                    Class::Read,
+                    "{} is offered unconditionally but is not a plain read",
+                    spec.name
+                );
+            }
+        }
     }
 
     #[test]

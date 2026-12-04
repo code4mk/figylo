@@ -520,6 +520,117 @@ export function agentContext(surface: Surface): Promise<ContextBreakdown | null>
   return invoke<ContextBreakdown | null>("agent_context", { surface });
 }
 
+/* ─── Figy Atlas ──────────────────────────────────────────────────────────── */
+
+/**
+ * The atlas settings, minus the two credentials.
+ *
+ * `hasMilvusToken` and `hasEmbeddingKey` are the only thing the window is
+ * told about the keys, and that is deliberate: a key that crosses into the
+ * webview is a key in a renderer process, in a devtools inspector, and in
+ * whatever gets attached to a crash report. The form needs one bit — is
+ * there one saved — and one bit is what it gets.
+ */
+export interface AtlasSettings {
+  /** Off until somebody says otherwise. Nothing leaves the machine until it is on. */
+  enabled: boolean;
+  milvusUri: string;
+  milvusCollection: string;
+  embedBaseUrl: string;
+  embedModel: string;
+  /**
+   * Discovered by asking the provider, never typed. `null` until a test has
+   * succeeded — which is also how the form knows it has not been reached.
+   */
+  embedDimensions: number | null;
+  /** Dollars per million tokens. Declared, because no API reports its price. */
+  embedPricePerMillion: number | null;
+}
+
+export interface AtlasView extends AtlasSettings {
+  hasMilvusToken: boolean;
+  hasEmbeddingKey: boolean;
+  /** Why the keychain could not be read — not the same as "no key saved". */
+  keychainError: string | null;
+}
+
+/** What one connection test came to, as a sentence rather than a code. */
+export interface AtlasCheck {
+  ok: boolean;
+  message: string;
+  /** The vector width the provider answered with. `null` for Milvus. */
+  dimensions: number | null;
+}
+
+/**
+ * What indexing this project would cost, measured rather than projected.
+ *
+ * The walk and the chunker are local and free and have already run, so the
+ * counts are real. The only estimate is bytes to tokens.
+ */
+export interface AtlasEstimate {
+  files: number;
+  chunks: number;
+  tokens: number;
+  /** `null` when no price is set — a thing to say, not a zero to show. */
+  dollars: number | null;
+  milvus: string;
+  embedder: string;
+  model: string;
+}
+
+export function atlasSettings(): Promise<AtlasView> {
+  return invoke<AtlasView>("atlas_settings");
+}
+
+/**
+ * Saves the settings, and the credentials separately.
+ *
+ * The two keys are three-state: leave them out to keep what is stored, pass
+ * an empty string to delete, pass a value to replace. That is what lets the
+ * form never hold a key it did not just collect.
+ */
+export function atlasSave(
+  settings: AtlasSettings,
+  milvusToken?: string,
+  embeddingKey?: string,
+): Promise<AtlasView> {
+  return invoke<AtlasView>("atlas_save", { settings, milvusToken, embeddingKey });
+}
+
+export function atlasTestMilvus(): Promise<AtlasCheck> {
+  return invoke<AtlasCheck>("atlas_test_milvus");
+}
+
+/** Embeds one word. Keeps the dimension count it answers with. */
+export function atlasTestEmbedder(): Promise<AtlasCheck> {
+  return invoke<AtlasCheck>("atlas_test_embedder");
+}
+
+/** `null` when no folder is open. */
+export function atlasEstimate(surface: Surface): Promise<AtlasEstimate | null> {
+  return invoke<AtlasEstimate | null>("atlas_estimate", { surface });
+}
+
+/**
+ * Index, and re-index, which on a Merkle index is one operation.
+ *
+ * Answers with the status line rather than nothing, so the button that
+ * started it can say what it started. Empty string: no folder is open.
+ */
+export function atlasIndex(surface: Surface): Promise<string> {
+  return invoke<string>("atlas_index", { surface });
+}
+
+/** Where a running scan has got to, for a window watching one. */
+export function atlasStatus(surface: Surface): Promise<string> {
+  return invoke<string>("atlas_status", { surface });
+}
+
+export function atlasForget(surface: Surface): Promise<void> {
+  return invoke<void>("atlas_forget", { surface });
+}
+
 /* ─── Conversations, between runs ─────────────────────────────────────────── */
 
 /** One line in the resume list. */

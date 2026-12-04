@@ -34,6 +34,16 @@ pub enum Credential {
     /// The refresh token from a sign-in, which is what keeps a sync running
     /// past the hour the access token lasts.
     Refresh,
+    /// Figy Atlas's Milvus token.
+    ///
+    /// Here rather than in the settings file, which is where the chat
+    /// models' keys still live. That is not an inconsistency to copy: it is
+    /// the older arrangement, and `FIGY-ATLAS.md` is explicit that the atlas
+    /// does not repeat it. A Milvus token is write access to an index of
+    /// somebody's whole source tree.
+    MilvusToken,
+    /// Figy Atlas's embedding-provider key.
+    EmbeddingKey,
 }
 
 impl Credential {
@@ -41,9 +51,19 @@ impl Credential {
         match self {
             Credential::Key => format!("{account}:key"),
             Credential::Refresh => format!("{account}:refresh"),
+            Credential::MilvusToken => format!("{account}:milvus"),
+            Credential::EmbeddingKey => format!("{account}:embedding"),
         }
     }
 }
+
+/// The account the atlas's two credentials are stored under.
+///
+/// One per machine rather than one per project. A person has an embedding
+/// provider and a vector store, not one of each per repository, and storing
+/// the same token under forty project names would mean rotating it forty
+/// times.
+pub const ATLAS_ACCOUNT: &str = "figy-atlas";
 
 fn entry(credential: Credential, account: &str) -> Result<Entry, String> {
     Entry::new(SERVICE, &credential.name(account)).map_err(|error| {

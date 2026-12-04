@@ -1206,6 +1206,7 @@ export function FigyCodeModal({
              screen the last time it was opened. */
           key={`${status.models.length}|${status.active ?? ""}|${status.model}`}
           status={status}
+          surface={SURFACE}
           mode={mode}
           earlier={past.length}
           rules={rules?.name ?? null}

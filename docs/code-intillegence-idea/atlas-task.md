@@ -6,14 +6,17 @@ document is the argument; this one is the order and the state.
 Same rule as [`../figy-harness-plan/TASKS.md`](../figy-harness-plan/TASKS.md):
 **checked means written and tested.** A task with no test is not done.
 
-**Where it stands (2026-12-05): phase 0 settled, phases 1–4 written and
-green.** `cargo test --lib` is **786 passing**, clippy is clean, the frontend
-is green and `tsc` is clean. It indexes this repository — 497 files, 5,293
+**Where it stands (2026-12-05): phase 0 settled, phases 1–5 written and
+green.** `cargo test --lib` is **815 passing**, `npm test` **881**, clippy is
+clean and `tsc` is clean. It indexes this repository — 497 files, 5,293
 symbols, 6,272 chunks — a second scan reads nothing, `atlas_symbol` answers
 questions asked in words, and every session opens with a 100-token card
 saying what the project is. **Phases 1–4 are done, which is the line the plan
-said had to be useful on its own before anything is spent.** Two items in
-phase 2 stay open with their reasons written where they sit.
+said had to be useful on its own before anything is spent**, and phase 5 now
+lets somebody configure the paid half, test both ends of it, and see what it
+would cost before deciding. Two items in phase 2 stay open, and two in phase
+5 are `[!]` on the Milvus SDK that phase 6 brings; the reasons are written
+where they sit.
 
 Phases 1–4 are local, add no network call and (bar `sha2`, already in the lock
 file) no dependency; they are useful on their own whether or not anyone ever
@@ -404,34 +407,92 @@ map is **two functions**, and the split is the design:
 
 ---
 
-## 5 · Settings, keychain, connection test, cost estimate
+## 5 · Settings, keychain, connection test, cost estimate — **written and green**
 
 Before anything can send code anywhere. Phases 1–4 must be in; nothing here
 depends on 6 or 7, and **6 and 7 cannot start without it**.
 
-- [ ] Settings → **Atlas** pane: feature toggle, **default off**
-- [ ] Milvus URI, token, collection name
-- [ ] **Embeddings: provider base URL, model name, dimensions, key — all
+**Where it stands (2026-12-05):** `cargo test --lib` **815 passing**, `npm
+test` **881 passing**, typecheck clean, clippy clean in every touched file.
+The pane is there, both Test buttons make real calls, and nothing in it has a
+key in it.
+
+- [x] Settings → **Atlas** pane: feature toggle, **default off**
+- [x] Milvus URI, token, collection name
+- [x] **Embeddings: provider base URL, model name, dimensions, key — all
       user-settable.** Model is a text field, not a fixed list: a new model
       should work the day it ships, and an OpenAI-compatible endpoint of
       somebody's own should work without a release from us. Dimension count
-      and price come from the first successful call, not a table we maintain
-- [ ] **Keys in the `secrets` keychain module** — never a config file, never
-      the ledger, never a log
-- [ ] **Test connection** for Milvus, including the server-version check,
-      reporting a sentence a person can act on
-- [ ] OpenAI key validated with one cheap call before it is accepted
-- [ ] Per-project row: chunk count, indexed-at, **Index** / **Re-index** /
+      ~~and price~~ come from the first successful call, not a table we maintain
+- [x] **Keys in the `secrets` keychain module** — never a config file, never
+      the ledger, never a log. `Credential::MilvusToken` and
+      `Credential::EmbeddingKey`, under account `figy-atlas`
+- [x] **Test connection** for Milvus, reporting a sentence a person can act on
+- [!] …**including the server-version check** — waits on phase 6. Milvus
+      publishes **no REST version endpoint**; the version is reachable only
+      over gRPC, which arrives with `milvus-sdk-rust` in the next phase.
+      `probe::milvus` lists collections instead, which proves reach and
+      credentials but not the version
+- [x] OpenAI key validated with one cheap call before it is accepted — one
+      word embedded, and the vector's own length is the dimension count
+- [x] Per-project row: chunk count, indexed-at, **Index** / **Re-index** /
       **Forget**
-- [ ] **The pre-index confirmation** — files, chunks, estimated tokens,
+- [x] **The pre-index confirmation** — files, chunks, estimated tokens,
       estimated dollars, and the two destinations by name. Nothing is estimated
       after the fact: the walk and the chunker have already run
-- [ ] **Forget this project** deletes the Milvus partition and the SQLite rows
-- [ ] **Feature off ⇒ the three tools are not in `registry()` at all** —
-      decided once at session start and frozen
-- [ ] Test: feature off ⇒ zero network calls, and a tool list byte-identical to
-      today's
-- [ ] Test: no key material reaches the ledger, a log line, or an error message
+- [x] **Forget this project** deletes the SQLite rows
+- [!] …**and the Milvus partition** — waits on phase 6, which is what first
+      puts anything in one
+- [x] **Feature off ⇒ the tools that would spend money are not in
+      `registry()` at all** — decided once at session start and frozen.
+      See the conflict below for why that is not every `atlas_` tool
+- [x] Test: feature off ⇒ zero network calls, and a tool list byte-identical
+      to today's plus `atlas_symbol`
+- [x] Test: no key material reaches the ledger, a log line, or an error
+      message. Three of them: the settings struct **cannot hold** a secret,
+      the JSON written to disk has none, and no failure sentence quotes the
+      credential it failed with
+
+**A second conflict in this file, and how it was settled.** The line above
+read *feature off ⇒ **the three** atlas tools are not in `registry()`*. But
+phase 3 shipped `atlas_symbol` in `FLOOR`, and this plan's own promise is
+that **phases 1–4 are useful on their own** — a local index, searched
+locally, costing nothing. Both cannot hold.
+
+> The gate is **network dependence, not the `atlas_` prefix.**
+> `LOCAL_ATLAS_TOOLS = &["atlas_symbol"]` names what stays; everything else
+> under the prefix is held back until the switch is on. Two tests keep phase
+> 7 to the promise: one asserts the list with the feature off, one asserts
+> that a tool not in `LOCAL_ATLAS_TOOLS` never appears there.
+
+**A thing the task list asked for that does not exist.** "Dimension count and
+price come from the first successful call." Dimensions do — the response
+vector's length *is* the answer, which is better than a table because it
+cannot drift. **Price does not: no embedding API reports what it charges.**
+Neither OpenAI, Voyage, Cohere nor an endpoint of somebody's own returns a
+figure in any response. So the price is **declared**, with the precedent
+already in this codebase — `ProviderModel.input_price`, typed by the person
+who knows what they are paying. The field says so in its hint, so nobody
+files it as a missing feature. A price left unset says *for an unknown
+amount* rather than showing a confident `$0.00`.
+
+**The settings dialog's one rule, broken here on purpose.** Every other tab
+feeds one draft and the footer's **Save** writes all of it, and the file's
+own comment says why. The Atlas tab loads and saves itself, because **the two
+credentials never enter the draft** — nothing loads them, since the window is
+told `hasMilvusToken: true` and never the token. So the key boxes start empty
+and mean *leave what is stored alone*; the save is three-state (omit to keep,
+empty string to delete, a value to replace). On that tab the footer's Save is
+**not offered at all**: one button that wrote four tabs and silently skipped
+the fifth is the worse of the two surprises.
+
+**Index and Re-index are one button.** On a Merkle index they are the same
+operation — the walk compares hashes and touches only what changed. A full
+rebuild is Forget, then Index: two deliberate clicks, rather than one button
+that quietly costs a hundred times what the other does.
+
+**Acceptance:** a person can set the whole thing up, find out what it would
+cost them, and decide not to — without a byte having left the machine.
 
 ---
 

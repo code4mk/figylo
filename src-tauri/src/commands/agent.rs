@@ -28,7 +28,10 @@ use tauri::{AppHandle, Emitter, Manager, State, Window};
 use tokio::sync::oneshot;
 
 use crate::agent::ask::{Asker, Desk, Question};
+use crate::agent::atlas::probe;
 use crate::agent::atlas::service::Indexer;
+use crate::agent::atlas::settings::{AtlasSettings, Estimate};
+use crate::secrets::{self, Credential, ATLAS_ACCOUNT};
 use crate::agent::code::{Ask, Bridge, Lsp};
 use crate::agent::delegate::{Delegate, SubAgent};
 use crate::agent::ledger::{Ledger, Price, Surface, Totals};
@@ -175,6 +178,13 @@ pub struct AgentSettings {
     /// model's are: a price in a binary is out of date on release.
     pub router_model: Option<String>,
     pub router_price: Option<f64>,
+    /// Figy Atlas: off by default, and holding no key material.
+    ///
+    /// The two credentials it needs are in the OS keychain, not here — see
+    /// `secrets/mod.rs`. That is a deliberate difference from `exa_key` and
+    /// the models' keys two fields up, which are still written to this file
+    /// in plaintext. The older arrangement is not a precedent to copy.
+    pub atlas: AtlasSettings,
 }
 
 impl AgentSettings {
@@ -641,6 +651,222 @@ fn write_settings(app: &AppHandle, settings: &AgentSettings) -> Result<(), Strin
     {
         use std::os::unix::fs::PermissionsExt;
         let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+    }
+    Ok(())
+}
+
+/* ─── Figy Atlas ─────────────────────────────────────────────────────────── */
+
+/// The atlas settings as the window may see them.
+///
+/// The two credentials are **not** in here, and never travel to the window.
+/// What it gets is whether one exists, which is all a form needs to draw
+/// "Saved — replace?" instead of an empty box. A key that crosses into the
+/// webview is a key in a renderer process, in a devtools inspector, and in
+/// whatever the window logs on its way to a crash report.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AtlasView {
+    #[serde(flatten)]
+    pub settings: AtlasSettings,
+    pub has_milvus_token: bool,
+    pub has_embedding_key: bool,
+    /// Why the keychain could not be read, when it could not. The window
+    /// shows this rather than drawing "no key saved" over a machine whose
+    /// keychain is locked — those are different situations with different
+    /// fixes.
+    pub keychain_error: Option<String>,
+}
+
+#[tauri::command(async)]
+pub async fn atlas_settings(
+    app: AppHandle,
+    state: State<'_, AgentState>,
+) -> Result<AtlasView, String> {
+    let settings = current(&app, &state)?.unwrap_or_default();
+    let (milvus, embedding, error) = stored_keys();
+
+    Ok(AtlasView {
+        settings: settings.atlas,
+        has_milvus_token: milvus,
+        has_embedding_key: embedding,
+        keychain_error: error,
+    })
+}
+
+/// Whether each credential is there, and why we could not tell if we could not.
+fn stored_keys() -> (bool, bool, Option<String>) {
+    let milvus = secrets::read(Credential::MilvusToken, ATLAS_ACCOUNT);
+    let embedding = secrets::read(Credential::EmbeddingKey, ATLAS_ACCOUNT);
+    let error = milvus
+        .as_ref()
+        .err()
+        .or(embedding.as_ref().err())
+        .cloned();
+
+    (
+        milvus.unwrap_or_default().is_some(),
+        embedding.unwrap_or_default().is_some(),
+        error,
+    )
+}
+
+/// Saves the settings, and the credentials separately.
+///
+/// `milvus_token` and `embedding_key` are three-state, which is the whole
+/// reason this is not one object: absent means *leave what is stored alone*,
+/// an empty string means *delete it*, and a value means *replace it*. A form
+/// that sent the key back on every save would need the window to hold it,
+/// which is exactly what this arrangement avoids.
+#[tauri::command(async)]
+pub async fn atlas_save(
+    app: AppHandle,
+    state: State<'_, AgentState>,
+    settings: AtlasSettings,
+    milvus_token: Option<String>,
+    embedding_key: Option<String>,
+) -> Result<AtlasView, String> {
+    for (credential, value) in [
+        (Credential::MilvusToken, milvus_token),
+        (Credential::EmbeddingKey, embedding_key),
+    ] {
+        let Some(value) = value else { continue };
+        if value.trim().is_empty() {
+            secrets::forget(credential, ATLAS_ACCOUNT)?;
+        } else {
+            secrets::store(credential, ATLAS_ACCOUNT, value.trim())?;
+        }
+    }
+
+    let mut all = current(&app, &state)?.unwrap_or_default();
+    all.atlas = settings;
+    write_settings(&app, &all)?;
+    *state.settings.lock().map_err(|e| e.to_string())? = Some(all.clone());
+
+    let (milvus, embedding, error) = stored_keys();
+    Ok(AtlasView {
+        settings: all.atlas,
+        has_milvus_token: milvus,
+        has_embedding_key: embedding,
+        keychain_error: error,
+    })
+}
+
+/// Asks Milvus whether it is there and whether the token works.
+#[tauri::command(async)]
+pub async fn atlas_test_milvus(
+    app: AppHandle,
+    state: State<'_, AgentState>,
+) -> Result<probe::Check, String> {
+    let settings = current(&app, &state)?.unwrap_or_default().atlas;
+    let token = secrets::read(Credential::MilvusToken, ATLAS_ACCOUNT).unwrap_or_default();
+    Ok(probe::milvus(&settings, token.as_deref()).await)
+}
+
+/// Embeds one word, and keeps the dimension count it comes back with.
+///
+/// The saving is the point. `embed_dimensions` decides the width of the
+/// Milvus vector field, and a width that is wrong is a collection that has to
+/// be dropped and rebuilt. Taking it from the provider's own answer is the
+/// only way to be sure of it, and the only way that does not go stale when a
+/// model changes.
+#[tauri::command(async)]
+pub async fn atlas_test_embedder(
+    app: AppHandle,
+    state: State<'_, AgentState>,
+) -> Result<probe::Check, String> {
+    let mut all = current(&app, &state)?.unwrap_or_default();
+    let key = secrets::read(Credential::EmbeddingKey, ATLAS_ACCOUNT).unwrap_or_default();
+    let check = probe::embedder(&all.atlas, key.as_deref()).await;
+
+    if let Some(dimensions) = check.dimensions {
+        if all.atlas.embed_dimensions != Some(dimensions) {
+            all.atlas.embed_dimensions = Some(dimensions);
+            write_settings(&app, &all)?;
+            *state.settings.lock().map_err(|e| e.to_string())? = Some(all);
+        }
+    }
+
+    Ok(check)
+}
+
+/// What indexing this project would cost, for the confirmation dialog.
+#[tauri::command(async)]
+pub async fn atlas_estimate(
+    app: AppHandle,
+    state: State<'_, AgentState>,
+    window: Window,
+    workspace: State<'_, Workspace>,
+    surface: Surface,
+) -> Result<Option<Estimate>, String> {
+    let settings = current(&app, &state)?.unwrap_or_default().atlas;
+    let Some(root) = workspace.root(&key(window.label(), surface)) else {
+        return Ok(None);
+    };
+    Ok(atlas(&app, &state, &root).map(|indexer| indexer.estimate(&settings)))
+}
+
+/// Starts a scan, or picks up where the files have moved since the last one.
+///
+/// This is both the **Index** and the **Re-index** button, because on a
+/// Merkle index they are the same operation: the walk compares hashes and
+/// touches only what changed. A full rebuild is Forget followed by this,
+/// which is two deliberate clicks rather than one button that quietly costs
+/// a hundred times more than the other.
+///
+/// `start` is guarded, so a second click while one is running does nothing
+/// at all — not a second thread, and not an error on screen either.
+#[tauri::command(async)]
+pub async fn atlas_index(
+    app: AppHandle,
+    state: State<'_, AgentState>,
+    window: Window,
+    workspace: State<'_, Workspace>,
+    surface: Surface,
+) -> Result<String, String> {
+    let Some(root) = workspace.root(&key(window.label(), surface)) else {
+        return Ok(String::new());
+    };
+    match atlas(&app, &state, &root) {
+        Some(indexer) => {
+            indexer.start();
+            Ok(indexer.status())
+        }
+        None => Err("the index could not be opened".into()),
+    }
+}
+
+/// Where the scan has got to, for a window that is watching one.
+#[tauri::command(async)]
+pub async fn atlas_status(
+    app: AppHandle,
+    state: State<'_, AgentState>,
+    window: Window,
+    workspace: State<'_, Workspace>,
+    surface: Surface,
+) -> Result<String, String> {
+    let Some(root) = workspace.root(&key(window.label(), surface)) else {
+        return Ok(String::new());
+    };
+    Ok(atlas(&app, &state, &root)
+        .map(|indexer| indexer.status())
+        .unwrap_or_default())
+}
+
+/// Drops everything the atlas holds about this project.
+#[tauri::command(async)]
+pub async fn atlas_forget(
+    app: AppHandle,
+    state: State<'_, AgentState>,
+    window: Window,
+    workspace: State<'_, Workspace>,
+    surface: Surface,
+) -> Result<(), String> {
+    let Some(root) = workspace.root(&key(window.label(), surface)) else {
+        return Ok(());
+    };
+    if let Some(indexer) = atlas(&app, &state, &root) {
+        indexer.forget()?;
     }
     Ok(())
 }
@@ -2176,5 +2402,68 @@ mod tests {
 
         let left: Vec<String> = state.desks.lock().unwrap().keys().cloned().collect();
         assert_eq!(left, vec![key("other", Surface::Window)]);
+    }
+
+    /* ─── Figy Atlas ──────────────────────────────────────────────────── */
+
+    #[test]
+    fn the_atlas_settings_written_to_disk_hold_no_credential() {
+        /*
+          The promise in the task list — no key material in a config file —
+          checked against the thing that is actually written.
+
+          `AgentSettings` is serialised whole by `write_settings`, so it is
+          not enough that `AtlasSettings` has no key field: what matters is
+          that the atlas's part of the file that lands on disk has none. The
+          two credentials live in the OS keychain, and the only way to be
+          sure they stayed there is to look at the bytes.
+        */
+        let settings = AgentSettings {
+            atlas: AtlasSettings {
+                enabled: true,
+                milvus_uri: "https://in01-abc.aws.zillizcloud.com:19530".into(),
+                ..AtlasSettings::default()
+            },
+            ..AgentSettings::default()
+        };
+
+        let json = serde_json::to_value(&settings).unwrap();
+        let atlas = json.get("atlas").expect("the atlas section").to_string();
+
+        for forbidden in ["token", "apiKey", "api_key", "secret", "password"] {
+            assert!(
+                !atlas.to_lowercase().contains(&forbidden.to_lowercase()),
+                "{forbidden:?} is written to the settings file: {atlas}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_window_is_told_whether_a_key_exists_and_never_what_it_is() {
+        // A key that crosses into the webview is a key in a renderer
+        // process, in a devtools inspector, and in whatever the window sends
+        // with a crash report. The form only needs to know one bit.
+        let view = AtlasView {
+            settings: AtlasSettings::default(),
+            has_milvus_token: true,
+            has_embedding_key: true,
+            keychain_error: None,
+        };
+
+        let json = serde_json::to_string(&view).unwrap();
+        assert!(json.contains("\"hasMilvusToken\":true"), "{json}");
+        // Booleans, not values — there is nowhere in this shape to put one.
+        assert!(!json.contains("sk-"), "{json}");
+    }
+
+    #[test]
+    fn the_atlas_is_off_in_a_settings_file_that_has_never_heard_of_it() {
+        // Every existing installation. Reading an older file must not turn
+        // a paid feature on, and must not fail to parse either.
+        let older = r#"{"models": [], "budgetUsd": 5.0}"#;
+        let settings: AgentSettings = serde_json::from_str(older).unwrap();
+
+        assert!(!settings.atlas.enabled);
+        assert!(!settings.atlas.usable());
     }
 }

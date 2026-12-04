@@ -167,6 +167,15 @@ impl Db {
                    chunk_id    TEXT NOT NULL,
                    path        TEXT NOT NULL,
                    hash        TEXT NOT NULL,
+                   -- The bytes of text this chunk will be billed for.
+                   --
+                   -- Stored rather than recomputed, because the two things
+                   -- that want it both want it when the text is not in hand:
+                   -- the cost estimate, which runs when somebody opens a
+                   -- settings dialog, and phase 6's batching, which has to
+                   -- fill a request to the provider's token ceiling without
+                   -- going over it.
+                   bytes       INTEGER NOT NULL DEFAULT 0,
                    embedded_at INTEGER,
                    PRIMARY KEY (workspace, chunk_id)
                  );
@@ -338,12 +347,19 @@ impl Db {
             for (id, chunk) in &file.chunks {
                 transaction
                     .execute(
-                        "INSERT INTO manifest (workspace, chunk_id, path, hash, embedded_at)
-                         VALUES (?1, ?2, ?3, ?4, NULL)
+                        "INSERT INTO manifest (workspace, chunk_id, path, hash, bytes, embedded_at)
+                         VALUES (?1, ?2, ?3, ?4, ?5, NULL)
                          ON CONFLICT(workspace, chunk_id) DO UPDATE SET
                            path = excluded.path,
-                           hash = excluded.hash",
-                        params![workspace, id, file.path, chunk_hash(chunk)],
+                           hash = excluded.hash,
+                           bytes = excluded.bytes",
+                        params![
+                            workspace,
+                            id,
+                            file.path,
+                            chunk_hash(chunk),
+                            chunk.text.len() as i64
+                        ],
                     )
                     .map_err(|e| e.to_string())?;
             }
@@ -476,8 +492,9 @@ pub const CHUNKER_VERSION_KEY: &str = "parse.chunker";
 /// whose name would then be a lie.
 pub const INDEX_VERSION_KEY: &str = "index.schema";
 
-/// Bumped by: the `symbols_fts` table and its terms; then `is_test` (phase 3).
-pub const INDEX_VERSION: &str = "2";
+/// Bumped by: `symbols_fts` and its terms, then `is_test` (phase 3), then
+/// `manifest.bytes` (phase 5).
+pub const INDEX_VERSION: &str = "3";
 
 fn chunk_hash(chunk: &Chunk) -> String {
     super::merkle::leaf_hash("chunk", chunk.text.as_bytes())
@@ -637,6 +654,24 @@ impl Db {
     /// How many chunks are waiting to be embedded. Phase 5's cost estimate.
     pub fn chunk_count(&self, workspace: &str) -> Result<usize, String> {
         self.count_in("manifest", workspace)
+    }
+
+    /// The text those chunks hold, in bytes — what a provider bills for.
+    ///
+    /// Not the size of the files. Every chunk carries a header line, and a
+    /// windowed file repeats ten lines at each seam, so the text sent is
+    /// larger than the source it came from. Estimating from file sizes
+    /// quotes low, which is the direction that matters.
+    pub fn chunk_bytes(&self, workspace: &str) -> Result<usize, String> {
+        let connection = self.connection.lock().map_err(|e| e.to_string())?;
+        connection
+            .query_row(
+                "SELECT COALESCE(SUM(bytes), 0) FROM manifest WHERE workspace = ?1",
+                params![workspace],
+                |row| row.get::<_, i64>(0),
+            )
+            .map(|bytes| bytes as usize)
+            .map_err(|e| e.to_string())
     }
 
     fn count_in(&self, table: &str, workspace: &str) -> Result<usize, String> {

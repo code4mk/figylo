@@ -268,6 +268,38 @@ impl Indexer {
         super::map::status(&self.state())
     }
 
+    /// What indexing this project would cost, before any of it is spent.
+    ///
+    /// Read out of the database rather than projected, which is the whole
+    /// claim `FIGY-ATLAS.md` makes about this number: *"Nothing is estimated
+    /// after the fact. The count comes from the walk and the chunker, which
+    /// have already run."* Both are local and free, so by the time anybody
+    /// is looking at a confirmation dialog the real figures are sitting in
+    /// `manifest`.
+    pub fn estimate(&self, settings: &super::settings::AtlasSettings) -> super::settings::Estimate {
+        let database = self.atlas.db();
+        super::settings::Estimate::new(
+            settings,
+            database.count(&self.workspace).unwrap_or(0),
+            database.chunk_count(&self.workspace).unwrap_or(0),
+            database.chunk_bytes(&self.workspace).unwrap_or(0),
+        )
+    }
+
+    /// Drops everything the atlas holds about this project.
+    ///
+    /// The SQLite half only. The Milvus partition is phase 6's to delete,
+    /// and until it exists there is nothing there to drop — but **the order
+    /// matters when it does**: remote first, then local, because `manifest`
+    /// is the only record of which remote rows belong to this project. Lose
+    /// it first and the vectors become orphans nobody will ever look for.
+    pub fn forget(&self) -> Result<(), String> {
+        self.stop();
+        self.atlas.db().forget(&self.workspace)?;
+        self.set(State::Cold);
+        Ok(())
+    }
+
     /// Declarations matching a question in words. Empty while indexing —
     /// callers check [`Self::state`] to say why, rather than guessing from
     /// an empty list.
@@ -434,6 +466,43 @@ mod tests {
 
         assert!(indexer.status().contains("symbols"), "{}", indexer.status());
         assert_eq!(card_before, indexer.card());
+    }
+
+    #[test]
+    fn the_estimate_comes_from_what_has_already_been_counted() {
+        // The claim the confirmation dialog rests on: by the time anybody
+        // sees a price, the walk and the chunker have run and the numbers
+        // are real rather than projected.
+        let indexer = Arc::new(Indexer::in_memory(project("estimate")).unwrap());
+        indexer.start();
+        settled(&indexer);
+
+        let settings = crate::agent::atlas::settings::AtlasSettings {
+            enabled: true,
+            milvus_uri: "https://milvus.example:19530".into(),
+            ..Default::default()
+        };
+        let estimate = indexer.estimate(&settings);
+
+        assert_eq!(estimate.files, 1);
+        assert!(estimate.chunks >= 1, "{estimate:?}");
+        assert!(estimate.tokens > 0, "{estimate:?}");
+        assert!(estimate.dollars.is_some());
+        assert!(estimate.sentence().contains("milvus.example"), "{estimate:?}");
+    }
+
+    #[test]
+    fn forgetting_a_project_leaves_nothing_to_search() {
+        let indexer = Arc::new(Indexer::in_memory(project("forget")).unwrap());
+        indexer.start();
+        settled(&indexer);
+        assert!(!indexer.search("refresh token", None, 10).unwrap().is_empty());
+
+        indexer.forget().unwrap();
+
+        assert!(indexer.search("refresh token", None, 10).unwrap().is_empty());
+        assert_eq!(indexer.state(), State::Cold);
+        assert_eq!(indexer.estimate(&Default::default()).chunks, 0);
     }
 
     #[test]

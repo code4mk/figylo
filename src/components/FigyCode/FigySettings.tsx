@@ -31,8 +31,18 @@
  * would have bought nothing.
  */
 
-import { Fragment, useState } from "react";
-import { Check, ChevronRight, Cpu, Globe, History, Plus, Sliders, Trash2 } from "lucide-react";
+import { Fragment, useEffect, useState } from "react";
+import {
+  Check,
+  ChevronRight,
+  Cpu,
+  Database,
+  Globe,
+  History,
+  Plus,
+  Sliders,
+  Trash2,
+} from "lucide-react";
 import { Dialog } from "./FigyDialog";
 import {
   MODE_LABEL,
@@ -41,20 +51,35 @@ import {
   typedNumber,
   type PermissionMode,
 } from "../../services/figycode-blocks";
-import type {
-  AgentSettings,
-  AgentStatus,
-  ProviderModel,
-  RouterCheck,
+import {
+  atlasEstimate,
+  atlasForget,
+  atlasIndex,
+  atlasSave,
+  atlasSettings,
+  atlasStatus,
+  atlasTestEmbedder,
+  atlasTestMilvus,
+  type AgentSettings,
+  type AgentStatus,
+  type AtlasCheck,
+  type AtlasEstimate,
+  type AtlasView,
+  type ProviderModel,
+  type RouterCheck,
+  type Surface,
 } from "../../services/figycode-agent";
 
 /* ─── Tabs ────────────────────────────────────────────────────────────────── */
 
-type Tab = "models" | "web" | "behaviour" | "session";
+type Tab = "models" | "web" | "atlas" | "behaviour" | "session";
 
 const TABS: { id: Tab; label: string; icon: typeof Cpu }[] = [
   { id: "models", label: "Models", icon: Cpu },
   { id: "web", label: "Web search", icon: Globe },
+  // Beside Web search, because the two are the same kind of thing: another
+  // provider, another bill, and nothing the agent needs to work at all.
+  { id: "atlas", label: "Atlas", icon: Database },
   { id: "behaviour", label: "Behaviour", icon: Sliders },
   { id: "session", label: "Session", icon: History },
 ];
@@ -137,6 +162,346 @@ function NumberField({
 
 /* ─── The dialog ──────────────────────────────────────────────────────────── */
 
+/**
+ * Figy Atlas, which is the one tab that saves itself.
+ *
+ * Every other tab edits one draft and the dialog's Save writes all of it,
+ * and the file's own docs say why that is right. This one departs from it,
+ * for a reason that is not stylistic: **the two credentials live in the OS
+ * keychain and never cross into the window.** They cannot be part of a draft
+ * that was loaded from the backend, because nothing loads them — the window
+ * is told whether a key exists, never what it is.
+ *
+ * So the key boxes start empty and mean *leave what is stored alone*. Typing
+ * replaces; clearing a box that says "stored" does nothing, because empty is
+ * already the resting state. Deleting is its own button, so that it is a
+ * thing somebody decided rather than a thing that happened.
+ *
+ * The two Test buttons act immediately rather than on save, because what
+ * they test is what is stored, and testing a draft nobody has written yet
+ * would answer a question about a configuration that does not exist.
+ */
+function AtlasPanel({ surface }: { surface: Surface }) {
+  const [view, setView] = useState<AtlasView | null>(null);
+  const [milvusToken, setMilvusToken] = useState("");
+  const [embeddingKey, setEmbeddingKey] = useState("");
+  const [milvusCheck, setMilvusCheck] = useState<AtlasCheck | null>(null);
+  const [embedCheck, setEmbedCheck] = useState<AtlasCheck | null>(null);
+  const [busy, setBusy] = useState<"milvus" | "embed" | "save" | null>(null);
+  /** `undefined` while it is still being asked for; `null` means no folder. */
+  const [estimate, setEstimate] = useState<AtlasEstimate | null | undefined>(undefined);
+  const [failure, setFailure] = useState<string | null>(null);
+  /** The backend's own sentence: `497 files · 5,293 symbols · indexed just now`. */
+  const [progress, setProgress] = useState("");
+
+  useEffect(() => {
+    let alive = true;
+    atlasSettings()
+      .then((loaded) => alive && setView(loaded))
+      .catch((error) => alive && setFailure(String(error)));
+    const look = () => {
+      if (!alive) return;
+      void atlasEstimate(surface)
+        .then((found) => alive && setEstimate(found))
+        .catch(() => {});
+      void atlasStatus(surface)
+        .then((said) => alive && setProgress(said))
+        .catch(() => {});
+    };
+    look();
+    /*
+      Polled rather than pushed, and only while this tab is on screen.
+
+      A scan emits no event of its own — it is a thread with a mutex, which
+      is all `atlas_symbol` ever needed. Two seconds is slower than a
+      progress bar and costs nothing when nobody is looking, because the
+      interval dies with the tab.
+    */
+    const timer = window.setInterval(look, 2000);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [surface]);
+
+  if (failure) {
+    return <div className="figy-dialog-note">Atlas settings could not be read: {failure}</div>;
+  }
+  if (!view) {
+    return <div className="figy-dialog-note muted">Reading settings…</div>;
+  }
+
+  const patch = (change: Partial<AtlasView>) => setView({ ...view, ...change });
+
+  const save = async () => {
+    setBusy("save");
+    try {
+      const saved = await atlasSave(
+        {
+          enabled: view.enabled,
+          milvusUri: view.milvusUri,
+          milvusCollection: view.milvusCollection,
+          embedBaseUrl: view.embedBaseUrl,
+          embedModel: view.embedModel,
+          embedDimensions: view.embedDimensions,
+          embedPricePerMillion: view.embedPricePerMillion,
+        },
+        // Left out entirely when untouched, which is what means "keep".
+        milvusToken.trim() ? milvusToken : undefined,
+        embeddingKey.trim() ? embeddingKey : undefined,
+      );
+      setView(saved);
+      setMilvusToken("");
+      setEmbeddingKey("");
+    } catch (error) {
+      setFailure(String(error));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const test = async (which: "milvus" | "embed") => {
+    setBusy(which);
+    try {
+      if (which === "milvus") setMilvusCheck(await atlasTestMilvus());
+      else {
+        const check = await atlasTestEmbedder();
+        setEmbedCheck(check);
+        // The backend kept the width; reflect it without a reload.
+        if (check.dimensions) patch({ embedDimensions: check.dimensions });
+      }
+    } catch (error) {
+      setFailure(String(error));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const forget = async () => {
+    await atlasForget(surface);
+    setEstimate(await atlasEstimate(surface));
+    setProgress(await atlasStatus(surface));
+  };
+
+  const index = async () => {
+    setProgress(await atlasIndex(surface));
+  };
+
+  const text = (
+    label: string,
+    value: string,
+    onChange: (value: string) => void,
+    placeholder: string,
+    hint?: string,
+  ) => (
+    <label className="figy-field" key={label}>
+      <span className="figy-field-label">{label}</span>
+      <input
+        className="figy-input"
+        value={value}
+        placeholder={placeholder}
+        spellCheck={false}
+        onChange={(e) => onChange(e.target.value)}
+        onPaste={(e) => e.stopPropagation()}
+        /* Enter saves, as on every other tab — this one just saves itself. */
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            void save();
+          }
+        }}
+      />
+      {hint && <span className="figy-field-hint">{hint}</span>}
+    </label>
+  );
+
+  const result = (check: AtlasCheck | null) =>
+    check && (
+      <div className={`figy-dialog-note ${check.ok ? "" : "muted"}`}>
+        {check.ok ? "✓ " : "✗ "}
+        {check.message}
+      </div>
+    );
+
+  return (
+    <>
+      <div className="figy-dialog-note">
+        Atlas indexes this project so the agent can search it by meaning rather than by
+        text. <strong>It is off, and off means nothing leaves this machine.</strong> Symbol
+        search works either way — it reads a local file and costs nothing. What this
+        switch turns on is the half that embeds your code with a provider and stores the
+        vectors in Milvus.
+      </div>
+
+      <button
+        type="button"
+        role="menuitemcheckbox"
+        aria-checked={view.enabled}
+        className={`figy-settings-row ${view.enabled ? "on" : ""}`}
+        onClick={() => patch({ enabled: !view.enabled })}
+      >
+        <span className="figy-settings-icon">{view.enabled ? <Check size={12} /> : null}</span>
+        <span className="figy-settings-label">Send code to an embedding provider</span>
+      </button>
+
+      <div className="figy-dialog-section">
+        <div className="figy-dialog-section-head">Milvus</div>
+        <div className="figy-form">
+          {text(
+            "URI",
+            view.milvusUri,
+            (milvusUri) => patch({ milvusUri }),
+            "https://in01-….zillizcloud.com:19530",
+            "Self-hosted or Zilliz Cloud — both speak the same API.",
+          )}
+          {text(
+            "Token",
+            milvusToken,
+            setMilvusToken,
+            view.hasMilvusToken ? "•••••••• — stored. Type to replace it." : "optional on a local server",
+            view.keychainError ?? "Kept in this machine's keychain, never in a settings file.",
+          )}
+          {text(
+            "Collection",
+            view.milvusCollection,
+            (milvusCollection) => patch({ milvusCollection }),
+            "figy_atlas",
+            "Created on the first index if it is not there.",
+          )}
+        </div>
+        <button
+          type="button"
+          className="figy-button"
+          disabled={busy !== null}
+          onClick={() => test("milvus")}
+        >
+          {busy === "milvus" ? "Asking…" : "Test connection"}
+        </button>
+        {result(milvusCheck)}
+      </div>
+
+      <div className="figy-dialog-section">
+        <div className="figy-dialog-section-head">Embeddings</div>
+        <div className="figy-form">
+          {text(
+            "Base URL",
+            view.embedBaseUrl,
+            (embedBaseUrl) => patch({ embedBaseUrl }),
+            "https://api.openai.com/v1",
+            "Any OpenAI-compatible endpoint, including your own.",
+          )}
+          {text(
+            "Model",
+            view.embedModel,
+            (embedModel) => patch({ embedModel }),
+            "text-embedding-3-small",
+            // A text box rather than a list, on purpose: a fixed list is
+            // wrong the week after a release.
+            "Typed, not chosen — a model released tomorrow works tomorrow.",
+          )}
+          {text(
+            "API key",
+            embeddingKey,
+            setEmbeddingKey,
+            view.hasEmbeddingKey ? "•••••••• — stored. Type to replace it." : "required",
+            "Kept in this machine's keychain.",
+          )}
+          {text(
+            "Price per million tokens",
+            view.embedPricePerMillion === null ? "" : String(view.embedPricePerMillion),
+            (raw) =>
+              patch({
+                embedPricePerMillion: raw.trim() === "" ? null : Number(raw) || null,
+              }),
+            "0.02",
+            // Declared rather than discovered, and the hint says why so
+            // nobody files it as a missing feature.
+            "No embedding API reports its own price, so this one is yours to set.",
+          )}
+        </div>
+        <button
+          type="button"
+          className="figy-button"
+          disabled={busy !== null}
+          onClick={() => test("embed")}
+        >
+          {busy === "embed" ? "Asking…" : "Test and read dimensions"}
+        </button>
+        {result(embedCheck)}
+        {view.embedDimensions !== null && (
+          <div className="figy-dialog-note muted">
+            Vectors are {view.embedDimensions} wide. This decides the Milvus schema, so it
+            is read from the provider rather than typed.
+          </div>
+        )}
+      </div>
+
+      <div className="figy-dialog-section">
+        <div className="figy-dialog-section-head">This project</div>
+        {estimate === undefined ? (
+          <div className="figy-dialog-note muted">Counting…</div>
+        ) : estimate === null ? (
+          <div className="figy-dialog-note muted">No folder is open.</div>
+        ) : (
+          <>
+            <div className="figy-dialog-note">{progress || "Not indexed yet."}</div>
+
+            {estimate.chunks > 0 && (
+              /*
+                The whole confirmation, before anything is sent. It names the
+                volume, the money and both destinations, because this is the
+                only moment anybody is asked and a price with no recipient is
+                not consent.
+
+                It is shown whether or not the feature is on, because the
+                question it answers — what would this cost me — is the one
+                somebody asks *before* turning it on.
+              */
+              <div className="figy-dialog-note">
+                {formatTokens(estimate.chunks)} chunks over{" "}
+                {formatTokens(estimate.files)} files, about{" "}
+                {formatTokens(estimate.tokens)} tokens. Embedding them would send the
+                code to <strong>{estimate.embedder}</strong> ({estimate.model}) and
+                store the vectors in Milvus at <strong>{estimate.milvus}</strong>
+                {estimate.dollars === null
+                  ? ", for an unknown amount — no price is set."
+                  : `, for about ${formatCost(estimate.dollars)}.`}
+              </div>
+            )}
+
+            <div className="figy-dialog-row">
+              <button type="button" className="figy-button" onClick={() => void index()}>
+                {/* One button, two words, because a Merkle re-index *is* an
+                    index — it just finds less to do. */}
+                {estimate.chunks > 0 ? "Re-index" : "Index"}
+              </button>
+              {estimate.chunks > 0 && (
+                <button type="button" className="figy-button" onClick={() => void forget()}>
+                  Forget this project
+                </button>
+              )}
+            </div>
+            <div className="figy-dialog-note muted">
+              The walk, the chunker and symbol search are local and cost nothing. Only
+              the embedding half spends money, and only when the switch above is on.
+            </div>
+          </>
+        )}
+      </div>
+
+      <div className="figy-dialog-section">
+        <button type="button" className="figy-button primary" disabled={busy !== null} onClick={save}>
+          {busy === "save" ? "Saving…" : "Save Atlas settings"}
+        </button>
+        <div className="figy-dialog-note muted">
+          The two keys go to this machine's keychain. Everything else is written
+          alongside the other settings.
+        </div>
+      </div>
+    </>
+  );
+}
+
 export function SettingsDialog({
   status,
   mode,
@@ -147,9 +512,12 @@ export function SettingsDialog({
   onTest,
   onCommand,
   onClose,
+  surface,
 }: {
   /** What the backend says is stored. The only source there is. */
   status: AgentStatus;
+  /** Which window's project the Atlas tab reports on. */
+  surface: Surface;
   mode: PermissionMode;
   /** How many conversations this folder has had. */
   earlier: number;
@@ -769,22 +1137,37 @@ export function SettingsDialog({
       wide
       onClose={onClose}
       footer={
-        <>
-          <button type="button" className="figy-button primary" onClick={save}>
-            Save
-          </button>
+        /*
+          The Atlas tab has no part in this one.
+
+          Every other tab feeds the same draft and this button writes all of
+          it; Atlas loads and saves itself, because its two keys never enter
+          the draft at all. One Save that wrote four tabs and silently
+          skipped the fifth would be the worse of the two surprises, so on
+          that tab the button is not offered.
+        */
+        tab === "atlas" ? (
           <span className="figy-field-hint">
-            {/* Named every time: a secret in a place nobody mentioned is
-                worse than one in a place everybody knows about. */}
-            {status.path ? (
-              <>
-                Written, in plain text, to <code>{status.path}</code>
-              </>
-            ) : (
-              "↵ saves."
-            )}
+            Atlas has its own Save, at the foot of the tab.
           </span>
-        </>
+        ) : (
+          <>
+            <button type="button" className="figy-button primary" onClick={save}>
+              Save
+            </button>
+            <span className="figy-field-hint">
+              {/* Named every time: a secret in a place nobody mentioned is
+                  worse than one in a place everybody knows about. */}
+              {status.path ? (
+                <>
+                  Written, in plain text, to <code>{status.path}</code>
+                </>
+              ) : (
+                "↵ saves."
+              )}
+            </span>
+          </>
+        )
       }
     >
       <div className="figy-dialog-split">
@@ -810,6 +1193,9 @@ export function SettingsDialog({
         <div className="figy-dialog-body" role="tabpanel">
           {tab === "models" && modelsPanel}
           {tab === "web" && webPanel}
+          {/* Its own component, because it loads and saves itself — see the
+              note on AtlasPanel for why it cannot share the one draft. */}
+          {tab === "atlas" && <AtlasPanel surface={surface} />}
           {tab === "behaviour" && behaviourPanel}
           {tab === "session" && sessionPanel}
         </div>

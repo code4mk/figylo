@@ -54,7 +54,9 @@ pub mod db;
 pub mod map;
 pub mod merkle;
 pub mod parse;
+pub mod probe;
 pub mod service;
+pub mod settings;
 pub mod terms;
 pub mod walk;
 

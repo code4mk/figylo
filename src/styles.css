@@ -16073,6 +16073,13 @@ body > .cm-api-completions .cm-completionDetail {
   line-height: 1.5;
 }
 
+/* Buttons that belong to each other, side by side. */
+.figy-dialog-row {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 9px;
+}
+
 .figy-dialog-note.muted {
   margin: 14px 0 0;
   color: var(--ft-text-muted);

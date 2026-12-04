@@ -387,7 +387,7 @@ fn approx_tokens(text: &str) -> usize {
 }
 
 /// `5242` → `5,242`. The card is read by a person as often as by a model.
-fn thousands(count: usize) -> String {
+pub(crate) fn thousands(count: usize) -> String {
     let digits = count.to_string();
     let mut out = String::with_capacity(digits.len() + digits.len() / 3);
     for (index, character) in digits.chars().enumerate() {
