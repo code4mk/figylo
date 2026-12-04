@@ -1,0 +1,185 @@
+{
+  "about": [
+    "Twenty questions asked of this codebase, taken verbatim from the",
+    "transcripts of building it. They are not written for the index and they",
+    "have not been tidied up: the spelling, the grammar and the run-on",
+    "clauses are the ones somebody typed while looking at a bug. An",
+    "evaluation set rewritten into clean English measures a question",
+    "distribution nobody asks.",
+    "",
+    "`answered_by` is the commit that answered the question at the time, and",
+    "it is the whole audit trail: the answer was known before the index",
+    "existed, so there is no way to have fitted the question to what the",
+    "index happens to return. `expect` is the file or files that commit",
+    "changed to answer it -- where somebody had to go. A result is a hit",
+    "when its path is one of them.",
+    "",
+    "Adding a question means finding one in a transcript and finding the",
+    "commit that settled it. Inventing one is not allowed and would not be",
+    "detectable from the file, which is why the rule is written here."
+  ],
+  "questions": [
+    {
+      "id": "env-tab-stale",
+      "ask": "our editor have a critical issue. lets say when open .env then click other any file lets say demo.py but that file also showing .env data sometime why fix that issue",
+      "answered_by": "5b99a2f",
+      "expect": ["src/components/Editor/EditorSurface.tsx"],
+      "note": "building a buffer awaited a dynamic grammar import, so the tab changed before the text did"
+    },
+    {
+      "id": "markdown-preview-find",
+      "ask": "i need search option when markdown preview. make sense?",
+      "answered_by": "600794d",
+      "expect": [
+        "src/services/markdown-find.ts",
+        "src/components/Editor/MarkdownPreview.tsx"
+      ],
+      "note": "the find panel searched the source, which is the wrong text while reading the render"
+    },
+    {
+      "id": "image-preview",
+      "ask": "code editor we want implement image preview now image is not showing",
+      "answered_by": "6372fed",
+      "expect": [
+        "src/services/editor-image.ts",
+        "src/components/Editor/EditorModal.tsx"
+      ],
+      "note": "a PNG fell through to the binary card that offers to reveal it in Finder"
+    },
+    {
+      "id": "json-viewer",
+      "ask": "now we want to implement json viewer very professional in our editor",
+      "answered_by": "a4d2801",
+      "expect": [
+        "src-tauri/src/json/graph.rs",
+        "src/services/editor-json.ts",
+        "src/components/Editor/JsonView.tsx"
+      ],
+      "note": "a large document is held and walked in Rust so the webview never has to hold it"
+    },
+    {
+      "id": "file-mention-search",
+      "ask": "now we want to implement file search feature @, in the rust side with our actual project",
+      "answered_by": "0d8bd79",
+      "expect": ["src-tauri/src/commands/figy_files.rs"],
+      "note": "the tree is walked once into an index and every keystroke after is a ranking pass"
+    },
+    {
+      "id": "minimap",
+      "ask": "i need as like vscode minmap. and why this is outside. minmap will be inside so scrollbar will be after minmap.  and ui as like vscode smooth. and when i click minmap that time scrollbal is not working",
+      "answered_by": "d2e5696",
+      "expect": ["src/components/Editor/editorMinimap.ts"],
+      "note": "drawn as condensed text rather than as marks about text"
+    },
+    {
+      "id": "tool-picker-spend",
+      "ask": "why click test button that time adding value in the typesafe dashboard. but when chatting that time nothing why?",
+      "answered_by": "18d8917",
+      "expect": ["src-tauri/src/agent/picker.rs"],
+      "note": "the picker is opt-in, so the test button called it and a chat turn did not"
+    },
+    {
+      "id": "commit-body",
+      "ask": "oue git related tools we need very professional. i think git commit here have no body why? we need body also",
+      "answered_by": "a958929",
+      "expect": [
+        "src-tauri/src/agent/tools/git.rs",
+        "src-tauri/src/git/operations.rs"
+      ],
+      "note": "the commit tool took a subject and had nowhere to put the rest"
+    },
+    {
+      "id": "background-tasks",
+      "ask": "how can i show background task what is working, anyway can i see that?",
+      "answered_by": "ac2bba8",
+      "expect": ["src/services/figycode-background.ts"],
+      "note": "a background job needs somewhere to be listed and something to say when it ends"
+    },
+    {
+      "id": "window-z-order",
+      "ask": "fix the z-index for settings and new windows name. those are first priority",
+      "answered_by": "446f2ab",
+      "expect": ["src/services/overlay-stack.ts"],
+      "note": "four overlays had fixed z-indexes in CSS, so the front one was whichever rendered last"
+    },
+    {
+      "id": "window-names",
+      "ask": "can we add windows name? then this will be easy for understand?",
+      "answered_by": "2dceec6",
+      "expect": ["src/services/windows.ts"],
+      "note": "a window is the unit of isolation and until then had nothing to call itself"
+    },
+    {
+      "id": "spinner-verbs",
+      "ask": "i need as like claude code spinnerVerbs for main spinner, make sense? and same time tool spinner good spiner maybe now have",
+      "answered_by": "ddcb4c8",
+      "expect": ["src/services/figycode-verbs.ts"],
+      "note": "the spinner says nothing on purpose, which is the decision the file records"
+    },
+    {
+      "id": "exa-web-search",
+      "ask": "okay now start write tools. i will use typesafeai jev for tool picking properly, and then openai compatible api. and exa for search.",
+      "answered_by": "c82ae68",
+      "expect": ["src-tauri/src/agent/tools/web.rs"],
+      "note": "Exa reports a price per call, which is why the web tool is the one that bills"
+    },
+    {
+      "id": "edit-whitespace",
+      "ask": "edit tool always fetching this issue why ? edit: that text is in app/secrets/page.tsx but the whitespace differs. Copy the lines exactly",
+      "answered_by": "01c5810",
+      "expect": ["src-tauri/src/agent/tools/edit.rs"],
+      "note": "an exact-match edit refuses on an invisible difference and has to say which"
+    },
+    {
+      "id": "tool-headline",
+      "ask": "lets say our bash tool building a project it will take 1-2 min. after finish then i can see what happen. but we want to know what is happening there. we need very professional tool reponse. proper title why that tool calling , not only that tool is calling.",
+      "answered_by": "a958929",
+      "expect": [
+        "src-tauri/src/agent/tools/mod.rs",
+        "src-tauri/src/agent/session.rs"
+      ],
+      "note": "a tool states its own headline instead of leaving the window to work one out"
+    },
+    {
+      "id": "tool-row-columns",
+      "ask": "write and update tool time need to show the file code good way as like claude code.check other tool response if need to add additonal things in the frontend side please add, i want to build very professional one",
+      "answered_by": "08befd6",
+      "expect": [
+        "src/services/figycode-session.ts",
+        "src/components/FigyCode/FigyBlocks.tsx"
+      ],
+      "note": "a call is drawn as four columns, and a result as the kind of thing it is"
+    },
+    {
+      "id": "context-engine",
+      "ask": "we want to reduce token usage, i mean optimize token cost. so we need build a context engine like things. please propose a plan how can we reduce cost and build a good agent harness.",
+      "answered_by": "16ff785",
+      "expect": ["src-tauri/src/agent/atlas/mod.rs"],
+      "note": "the index itself, so that a new question does not refetch the project"
+    },
+    {
+      "id": "atlas-card",
+      "ask": "and please my plan is build as like https://github.com/zilliztech/claude-context figy context so every new question time we dont neet fetch full project",
+      "answered_by": "50863cc",
+      "expect": ["src-tauri/src/agent/atlas/map.rs"],
+      "note": "what the project is, in about a hundred tokens, once per session"
+    },
+    {
+      "id": "shell-bang",
+      "ask": "run a shell command is not working figy harness and editor agent fix that",
+      "answered_by": "ea908c6",
+      "expect": ["src-tauri/src/agent/shell.rs"],
+      "note": "the ! prefix ran nothing; the shell the agent uses is the one the user types into"
+    },
+    {
+      "id": "editor-terminal",
+      "ask": "now add terminal system in our editor very professional",
+      "answered_by": "f3247ef",
+      "expect": [
+        "src/components/Editor/EditorTerminal.tsx",
+        "src/components/Editor/EditorTerminals.tsx"
+      ],
+      "note": "a terminal in the editor, opened in the folder the editor has open"
+    }
+  ]
+}

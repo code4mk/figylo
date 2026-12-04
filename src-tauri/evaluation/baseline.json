@@ -1,0 +1,6 @@
+{
+  "recorded": "2026-12-05, at the commit that added phase 8. Only the symbol leg: the three that need a Milvus and a funded key have never been run, and a leg with no recorded score is reported as not run rather than as zero.",
+  "legs": {
+    "symbol": { "top3": 5, "top1": 3 }
+  }
+}

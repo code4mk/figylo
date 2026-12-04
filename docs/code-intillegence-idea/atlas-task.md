@@ -6,8 +6,8 @@ document is the argument; this one is the order and the state.
 Same rule as [`../figy-harness-plan/TASKS.md`](../figy-harness-plan/TASKS.md):
 **checked means written and tested.** A task with no test is not done.
 
-**Where it stands (2026-12-05): phase 0 settled, phases 1–7 written and
-green.** `cargo test --lib` is **909 passing**, `npm test` **881**, clippy is
+**Where it stands (2026-12-05): phase 0 settled, phases 1–8 written and
+green.** `cargo test --lib` is **945 passing**, `npm test` **881**, clippy is
 clean and `tsc` is clean. It indexes this repository — 497 files, 5,293
 symbols, 6,272 chunks — a second scan reads nothing, `atlas_symbol` answers
 questions asked in words, and every session opens with a 100-token card
@@ -19,9 +19,13 @@ schema, and a resumable run; phase 7 is `atlas_search`, the hybrid query all
 of it was built to serve. Two items in phase 2 stay open, phase 5's version
 check is closed by phase 6, and what remains `[!]` is the live run itself: it
 needs a Milvus 2.5+ and a funded key, which is what phase 6 was always
-blocked on. **Phase 8 is the gate that says whether phase 7 was worth
-building, and until it runs, phase 7's ranking is a set of arguments rather
-than a measured result.**
+blocked on. Phase 8 is the gate, and it has already paid for itself: it
+found that the free half answered **nothing at all** to twenty questions as
+real people type them, which no test in the repository could see.
+**Phase 8 is built but has not passed** — the three legs that would settle
+whether the fusion earns its place need the same server phase 6 is waiting
+on, and until they run, phase 7's ranking is a set of arguments rather than
+a measured result.
 
 Phases 1–4 are local, add no network call and (bar `sha2`, already in the lock
 file) no dependency; they are useful on their own whether or not anyone ever
@@ -677,27 +681,98 @@ is called, and nothing it is shown is a quote of code that has moved.
 
 ---
 
-## 8 · `evaluation/` — the gate
+## 8 · `evaluation/` — the gate — **written, and it has already found
+something**
 
-Ship it beside phase 7, or phase 7 gets tuned by whoever complained last.
-claude-context publishes one; a retrieval system without one is a matter of
-opinion.
+**Where it stands (2026-12-05):** `cargo test --lib` **945 passing**. The
+question set, the scorer, the three gates and a CI workflow are checked in.
+The symbol leg runs on every build. The three legs that need a server have
+never run and report as such.
 
-- [ ] **Twenty real questions taken from our own transcripts**, answers known
-      in advance. Not invented questions — the point is that they are the ones
-      people actually ask
-- [ ] Measured on **answer in top 3**
-- [ ] Run three ways: dense-only, BM25-only, hybrid. **If hybrid does not beat
-      both, the fusion is wrong**
-- [ ] Checked in, runs in CI, fails the build on a regression
-- [ ] **The ledger comparison** — the same twenty real tasks with Atlas and
-      without, on `$ per completed task`, turns-to-first-edit, and cached-read
-      hit rate
-- [ ] **The failure to watch for, by name:** a model that calls `atlas_search`
-      *and then greps anyway* has paid for both. Visible in the transcript, and
-      the first thing to check if the ledger does not move
-- [ ] If the hit rate falls, the prefix is being invalidated — **a net loss
-      however good the answers look**, and it blocks the phase
+- [x] **Twenty real questions taken from our own transcripts**, answers known
+      in advance. Verbatim, including the spelling — see below
+- [x] Measured on **answer in top 3**
+- [x] Three legs defined — dense-only, sparse-only, hybrid — with the gate
+      written: **hybrid must beat both, or the fusion is wrong**
+- [!] Running those three needs a Milvus 2.5+ and a funded key. Same block as
+      phase 6's acceptance run, and the same honest reporting: *not run*
+- [x] Checked in, runs in CI (`.github/workflows/check.yml`, which did not
+      exist), fails the build on a regression
+- [x] **The ledger comparison** — `Comparison`, on `$ per completed task`,
+      turns-to-first-edit and cached-read hit rate, with the hit-rate rule
+      checked first and on its own
+- [!] Running it needs twenty real tasks done twice. Instrument built,
+      experiment not run
+- [x] **The failure to watch for, by name:** `paid_twice` reads it out of the
+      transcript — an `atlas_search` followed, in the same turn, by a `grep`
+      for words the search already had
+- [x] If the hit rate falls, the prefix is being invalidated — **a net loss
+      however good the answers look** — and `Comparison::verdict` fails on
+      that before it looks at the money
+
+**The question set is taken, not written.** Twenty questions pulled out of
+the ten transcripts of building this app, in the words somebody typed while
+looking at a bug: *"our editor have a critical issue. lets say when open
+.env then click other any file lets say demo.py but that file also showing
+.env data sometime why fix that issue"*. Nothing is tidied up. An evaluation
+set rewritten into clean English measures a question distribution nobody
+asks, and the index would then be tuned for the questions we wish people
+asked.
+
+**Each question carries the commit that answered it, and that is the whole
+audit trail.** The expected answer is the file that commit changed. The
+answers were therefore fixed months before the index existed, so no question
+here can have been quietly shaped around what the index happens to return —
+which is the failure mode of every evaluation set written by the same person
+who wrote the retrieval. A test asserts every expected path still exists,
+because the set rots silently the moment a file moves.
+
+**A leg that did not run is not a leg that passed.** `Verdict::NotMeasured`
+is a third state, `passed()` is false for it, and the fusion gate returns it
+whenever any of the three server legs is missing. The single thing this file
+exists to prevent is a green check mark that means *we did not look*.
+
+**The sparse leg is Milvus's BM25 and not SQLite's FTS5**, even though FTS5
+is already here and free to run. They are different tokenisers over
+differently chunked text; a fusion gate against FTS5 would be comparing
+three things that differ in more than the fusion.
+
+### What the gate found before the paid half ever ran
+
+**The free half answered 0 of 20.** Not badly — *nothing*, an empty list,
+twenty times. `match_query` joins every word with FTS5's implicit AND, which
+is right for `refresh token` and fatal for a sentence: no symbol's indexed
+terms contain every word of a user's complaint. And `atlas_symbol` invites
+exactly that, in its own schema: *"What you are looking for, in words or as
+a name."*
+
+So the narrow query now widens when it finds nothing — `terms::match_any`,
+an OR over the same words, run only after the AND returned empty. **5 of 20
+in the top three, 3 of them first**, with six more at ranks 4–7. That is the
+recorded baseline and the control the paid half has to beat.
+
+**But a name is never widened, only a question** — four words or more,
+counted on the words typed rather than the terms they expand into. Asking
+for `oldName` after a rename must return nothing, which is the truth;
+widening it returns `newName`, because `oldName` splits into `old` and
+`Name` and `Name` matches. That is the index answering confidently about a
+symbol that is not there — the exact failure phase 7 spends a whole
+freshness check to prevent — arriving through the back door of a
+helpful-looking fallback. There is a test named after it.
+
+**None of this was visible before there was a gate**, which is the argument
+for the gate. The tool had tests, the tests passed, and every question a
+real person had typed at it returned nothing at all.
+
+**The baseline is counts, not percentages.** A regression is a question that
+stopped being answered. A float that drifts in its last bit is not one and
+should not be able to look like one.
+
+**Acceptance:** `$ per completed task` moves the right way, measured rather
+than argued. Until the three server legs and the twenty paired tasks have
+actually run, **phase 8 has not passed — it has only been built**, and the
+plan's own rule applies: a phase whose number did not move gets reverted,
+not kept because it was reasonable.
 
 ---
 
@@ -739,8 +814,13 @@ A day each, none on the critical path.
 | Cost estimate within 10% of the ledger | phase 6 | shipping the confirmation as written |
 | Hybrid beats dense-only and BM25-only | phase 8 | the fusion, and possibly phase 7's ranking |
 | `$ per completed task` moves the right way | phase 8 | **the whole vector half** |
+| Cached-read hit rate does not fall | phase 8 | the whole vector half, before the money is even looked at |
 
-The last row is the one to mean. Phases 1–4 stand on their own; phases 5–7 are
+The last row of the three phase-8 rows is checked first in code, and on its
+own: a hit rate that fell is a loss on every turn of every session,
+including the ones that never search, and no ranking number buys it back.
+
+The `$ per completed task` row is the one to mean. Phases 1–4 stand on their own; phases 5–7 are
 a bet, and phase 8 is how we find out whether it paid. A phase whose number did
 not move gets reverted, not kept because it was reasonable.
 

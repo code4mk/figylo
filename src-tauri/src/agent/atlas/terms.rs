@@ -191,6 +191,61 @@ pub fn terms_for(name: &str, parent: Option<&str>, path: &str) -> String {
 /// Returns `None` when the query has no searchable characters in it at all,
 /// which is a question the caller should answer rather than ask SQLite.
 pub fn match_query(query: &str) -> Option<String> {
+    let terms = quoted_terms(query);
+    if terms.is_empty() {
+        return None;
+    }
+    Some(terms.join(" "))
+}
+
+/// The same question with the AND relaxed to an OR.
+///
+/// The narrow query is right and stays the default: "refresh token" should
+/// not return everything named `token`. But the evaluation set — real
+/// questions, typed as people type them — showed what the narrow query does
+/// with a whole sentence, which is the shape `atlas_symbol` invites when it
+/// says *in words*: **nothing at all, for every one of them**. No symbol's
+/// indexed terms contain "our editor have a critical issue lets say when
+/// open env then click other any file", and the implicit AND wants all of
+/// it.
+///
+/// So the caller narrows first and widens only when narrowing found
+/// nothing. A query that worked is never touched; a query that returned an
+/// empty list — which was never the right answer to a question the index
+/// has something to say about — gets BM25 over whatever terms do match.
+///
+/// ## Only a question is widened, never a name
+///
+/// `None` below [`QUESTION_WORDS`], and counted on the words somebody
+/// typed rather than on the terms those words expand into. Asking for
+/// `oldName` after `oldName` was renamed should return **nothing**, which
+/// is the truth; widening it returns `newName`, because `oldName` splits
+/// into `old` and `Name` and `Name` matches. That is the index answering
+/// confidently about a symbol that is not there — the one thing phase 7
+/// spends a whole freshness check to prevent — and it would arrive here
+/// through the back door of a helpful-looking fallback.
+///
+/// A name is one word. A phrase is two or three, and a phrase that matches
+/// nothing exactly is better answered with nothing than with everything
+/// sharing its commonest word. A question is longer than that, and a
+/// question is the only thing worth widening.
+pub fn match_any(query: &str) -> Option<String> {
+    if query.split(separates).filter(|w| !w.is_empty()).count() < QUESTION_WORDS {
+        return None;
+    }
+    let terms = quoted_terms(query);
+    if terms.len() < 2 {
+        return None;
+    }
+    Some(terms.join(" OR "))
+}
+
+/// How many words make a question rather than a name or a phrase.
+pub const QUESTION_WORDS: usize = 4;
+
+/// Every word of a question as a quoted FTS5 prefix term, in order and
+/// without repeats.
+fn quoted_terms(query: &str) -> Vec<String> {
     let mut terms: Vec<String> = Vec::new();
     let mut seen: Vec<String> = Vec::new();
 
@@ -215,11 +270,7 @@ pub fn match_query(query: &str) -> Option<String> {
             terms.push(format!("\"{}\"*", form.replace('"', "\"\"")));
         }
     }
-
-    if terms.is_empty() {
-        return None;
-    }
-    Some(terms.join(" "))
+    terms
 }
 
 #[cfg(test)]
@@ -356,5 +407,39 @@ mod tests {
     fn a_non_latin_query_survives_into_the_match_expression() {
         let query = match_query("টোকেন").expect("a Bengali word is a word");
         assert!(query.contains("টোকেন"), "{query:?}");
+    }
+
+    #[test]
+    fn a_question_widens_to_an_or_over_its_words() {
+        let query = match_any("why does the token refresh fail on reload")
+            .expect("eight words is a question");
+        assert!(query.contains(" OR "), "{query:?}");
+        assert!(query.contains("\"token\"*"), "{query:?}");
+    }
+
+    #[test]
+    fn a_name_is_never_widened_however_many_pieces_it_splits_into() {
+        assert_eq!(match_any("refreshTokenFromCache"), None);
+        assert_eq!(match_any("oldName"), None);
+    }
+
+    #[test]
+    fn a_short_phrase_is_not_a_question() {
+        assert_eq!(match_any("refresh token"), None);
+        assert_eq!(match_any("chunk the file"), None);
+    }
+
+    #[test]
+    fn the_widened_query_is_as_safely_quoted_as_the_narrow_one() {
+        // Same hostile input as the narrow case: the OR must not let an
+        // FTS5 operator through that the AND would have quoted away.
+        let query = match_any("find NOT a-b OR \"c\" in it").expect("seven words");
+        for operator in ["AND", "NEAR"] {
+            assert!(!query.contains(&format!(" {operator} ")), "{query:?}");
+        }
+        assert!(
+            query.matches(" OR ").count() + 1 == query.matches("\"*").count(),
+            "every term is one quoted term joined by OR: {query:?}"
+        );
     }
 }

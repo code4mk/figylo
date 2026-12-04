@@ -553,6 +553,29 @@ impl Db {
         let Some(matching) = super::terms::match_query(query) else {
             return Ok(Vec::new());
         };
+        let narrow = self.matching_symbols(workspace, &matching, query, kind, limit)?;
+        if !narrow.is_empty() {
+            return Ok(narrow);
+        }
+        // Nothing matched every word. See [`super::terms::match_any`]: a
+        // question typed as a sentence matches every word of nothing, and an
+        // empty list is never the better answer. Widening only here means a
+        // query that worked is answered exactly as it was before.
+        match super::terms::match_any(query) {
+            Some(any) => self.matching_symbols(workspace, &any, query, kind, limit),
+            None => Ok(Vec::new()),
+        }
+    }
+
+    /// One pass of [`Self::search_symbols`], given the `MATCH` expression.
+    fn matching_symbols(
+        &self,
+        workspace: &str,
+        matching: &str,
+        query: &str,
+        kind: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<(String, Symbol)>, String> {
         let folded = query.trim().to_lowercase();
         let starting = format!("{folded}%");
 
@@ -1003,6 +1026,72 @@ mod tests {
         let found = db.search_symbols("ws", "refresh token", None, 10).unwrap();
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].1.name, "refreshToken");
+    }
+
+    /// What the evaluation set found: a question typed as a sentence
+    /// matched every word of nothing, so the tool that invites a question
+    /// *in words* answered twenty real ones with an empty list.
+    #[test]
+    fn a_question_typed_as_a_sentence_finds_something_rather_than_nothing() {
+        let db = indexed(&[
+            ("src/auth.rs", symbol("refreshToken", "function", 10, None)),
+            ("src/paint.rs", symbol("drawBorder", "function", 4, None)),
+        ]);
+
+        let found = db
+            .search_symbols(
+                "ws",
+                "why does the token refresh keep failing when i reload the window",
+                None,
+                10,
+            )
+            .unwrap();
+
+        assert_eq!(
+            found.first().map(|(_, symbol)| symbol.name.as_str()),
+            Some("refreshToken"),
+            "no symbol contains every word of a sentence, and an empty list \
+             was never the better answer"
+        );
+    }
+
+    /// The widening must be invisible to every query that was already
+    /// working, which is the only reason it is safe to add at all.
+    #[test]
+    fn a_question_that_matched_narrowly_is_still_answered_narrowly() {
+        let db = indexed(&[
+            ("src/auth.rs", symbol("refreshToken", "function", 10, None)),
+            ("src/stale.rs", symbol("tokenCache", "function", 2, None)),
+        ]);
+
+        // Four words, every one of them in `refreshToken`'s indexed terms —
+        // which include the path's pieces — and none of them in
+        // `tokenCache`'s. The narrow pass answers, so the wide one never
+        // runs and `tokenCache` never appears.
+        let found = db
+            .search_symbols("ws", "refresh token src auth", None, 10)
+            .unwrap();
+
+        assert_eq!(
+            found.len(),
+            1,
+            "a query that matched every word is answered by those matches alone"
+        );
+        assert_eq!(found[0].1.name, "refreshToken");
+    }
+
+    /// Widening a *name* would make the index answer confidently about a
+    /// symbol that is not there, which is the failure the whole of phase 7
+    /// is built to avoid.
+    #[test]
+    fn a_renamed_symbol_is_gone_and_not_quietly_replaced_by_its_neighbour() {
+        let db = indexed(&[("src/a.rs", symbol("newName", "function", 1, None))]);
+
+        assert!(
+            db.search_symbols("ws", "oldName", None, 10).unwrap().is_empty(),
+            "`oldName` splits into `old` and `Name`, and `Name` matches — \
+             a widened name search would answer with `newName`"
+        );
     }
 
     #[test]

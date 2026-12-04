@@ -48,8 +48,14 @@
 //! - [`search`] — the hybrid query, the local re-rank, and the check that
 //!   stops a moved file being quoted as if it had not moved.
 //!
-//! Not here yet: the evaluation gate (phase 8), and `edges`/`atlas_impact`
-//! (phase 9).
+//!
+//! And the one that judges the rest:
+//!
+//! - [`eval`] — twenty real questions with their answers known in advance,
+//!   the fusion gate, and the ledger comparison that can say the whole
+//!   paid half was not worth it.
+//!
+//! Not here yet: `edges`/`atlas_impact` (phase 9).
 //!
 //! ## The shape of a scan
 //!
@@ -73,6 +79,7 @@
 pub mod chunk;
 pub mod db;
 pub mod embed;
+pub mod eval;
 pub mod map;
 pub mod merkle;
 pub mod parse;

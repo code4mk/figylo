@@ -310,7 +310,7 @@ fn names_it(symbol: &str, words: &[String]) -> bool {
         .all(|word| pieces.iter().any(|piece| piece == word))
 }
 
-fn query_words(query: &str) -> Vec<String> {
+pub(crate) fn query_words(query: &str) -> Vec<String> {
     super::terms::split_identifier(query)
         .iter()
         .map(|word| word.to_lowercase())
