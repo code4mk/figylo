@@ -327,6 +327,10 @@ export const TOOL_CLASS: Record<string, ToolClass> = {
   // Reads a local index. It can start one building, but the project is
   // never written to.
   atlas_symbol: "read",
+  // Reads too, though it is the one atlas tool that costs money — the
+  // asking for that happened once, in the settings dialog, with a price on
+  // it. A `net` glyph here would ask again on every call.
+  atlas_search: "read",
   // A glance at a job, and a wait on one. Neither starts anything.
   bash_output: "read",
   bash_wait: "read",
@@ -393,6 +397,9 @@ export const TOOL_NAME: Record<string, string> = {
   // Not "Atlas symbol". The row says what the call is for, and what this is
   // for is finding where something is declared.
   atlas_symbol: "Find symbol",
+  // Its sibling finds a name; this finds the code. "Search code" rather
+  // than "Atlas search", for the same reason as the line above.
+  atlas_search: "Search code",
   search_web: "Web search",
   fetch_url: "Fetch",
   git_status: "Git status",

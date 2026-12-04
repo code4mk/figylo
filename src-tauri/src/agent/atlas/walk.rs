@@ -329,7 +329,13 @@ pub fn walk(root: &Path) -> Vec<Candidate> {
     candidates
 }
 
-fn modified_millis(metadata: &std::fs::Metadata) -> i64 {
+/// Milliseconds, and the only place that decision is made.
+///
+/// `search.rs` compares the same two numbers to decide whether a quoted
+/// chunk can still be trusted, and it calls this rather than writing the
+/// conversion again — a copy in seconds reads every unchanged file as
+/// changed, silently, and nothing fails but the output gets worse.
+pub(crate) fn modified_millis(metadata: &std::fs::Metadata) -> i64 {
     metadata
         .modified()
         .ok()

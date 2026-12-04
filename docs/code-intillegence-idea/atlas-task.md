@@ -6,8 +6,8 @@ document is the argument; this one is the order and the state.
 Same rule as [`../figy-harness-plan/TASKS.md`](../figy-harness-plan/TASKS.md):
 **checked means written and tested.** A task with no test is not done.
 
-**Where it stands (2026-12-05): phase 0 settled, phases 1–6 written and
-green.** `cargo test --lib` is **877 passing**, `npm test` **881**, clippy is
+**Where it stands (2026-12-05): phase 0 settled, phases 1–7 written and
+green.** `cargo test --lib` is **909 passing**, `npm test` **881**, clippy is
 clean and `tsc` is clean. It indexes this repository — 497 files, 5,293
 symbols, 6,272 chunks — a second scan reads nothing, `atlas_symbol` answers
 questions asked in words, and every session opens with a 100-token card
@@ -15,10 +15,13 @@ saying what the project is. **Phases 1–4 are done, which is the line the plan
 said had to be useful on its own before anything is spent.** Phase 5 lets
 somebody configure the paid half, test both ends of it, and see what it would
 cost before deciding; phase 6 is the engine that spends it — embedder, Milvus
-schema, and a resumable run — written and tested as far as it can be without
-a server. Two items in phase 2 stay open, phase 5's version check is now
-closed by phase 6, and what remains `[!]` is the live run itself: it needs a
-Milvus 2.5+ and a funded key, which is what phase 6 was always blocked on.
+schema, and a resumable run; phase 7 is `atlas_search`, the hybrid query all
+of it was built to serve. Two items in phase 2 stay open, phase 5's version
+check is closed by phase 6, and what remains `[!]` is the live run itself: it
+needs a Milvus 2.5+ and a funded key, which is what phase 6 was always
+blocked on. **Phase 8 is the gate that says whether phase 7 was worth
+building, and until it runs, phase 7's ranking is a set of arguments rather
+than a measured result.**
 
 Phases 1–4 are local, add no network call and (bar `sha2`, already in the lock
 file) no dependency; they are useful on their own whether or not anyone ever
@@ -608,25 +611,69 @@ so a bad guess is visible rather than believed.
 
 ---
 
-## 7 · `atlas_search`
+## 7 · `atlas_search` — **written and green**
 
-- [ ] `hybrid_search` with two `AnnSearchRequest`s — the dense vector against
-      `dense`, the raw query text against `text_sparse`
-- [ ] Fused with **`RRFRanker(k=100)`**. `WeightedRanker` only if phase 8 says
-      so, never on a hunch
-- [ ] Local re-rank over facts already in SQLite: symbol-name match up, tests
+**Where it stands (2026-12-05):** `cargo test --lib` **909 passing**, `npm
+test` **881**, clippy clean in every touched file, typecheck clean. The tool
+exists, is gated, degrades out loud, and never quotes a body it has not
+checked against the file on disk.
+
+- [x] `hybrid_search` with two sub-requests — the dense vector against
+      `dense`, the **raw query text** against `text_sparse`, where Milvus
+      runs it through the same analyzer that built the index. Nothing of ours
+      is in that path, which is the point of having the server own BM25
+- [x] Fused with **`RRFRerank(k=100)`**. `WeightedRerank` is available in the
+      SDK and deliberately not used: RRF compares *ranks*, and cosine
+      similarity and a BM25 score are not comparable numbers. Phase 8 may say
+      otherwise; a hunch may not
+- [x] Local re-rank over facts already in SQLite: symbol-name match up, tests
       down unless asked for, recently-touched files up, **max two chunks per
       file**
-- [ ] **Graded output** — bodies for the top two or three, capped at ~60 lines
-      each and elided with a marker; ranks 4–10 one line apiece
-- [ ] Rows carry age; a row whose file hash has moved is **re-read from disk
-      before it is shown, or dropped to location-only**
-- [ ] Milvus unreachable ⇒ a one-line error naming the URI, while `atlas_symbol`
-      and `atlas_impact` keep working
-- [ ] Test: a typical result is **under ~1,500 tokens**
-- [ ] Test: stale rows are marked or withheld, never quoted confidently
-- [ ] Test: stop Milvus mid-session and the session continues with one tool
-      degraded
+- [x] **Graded output** — bodies for the top three, capped at 60 lines and
+      elided **in the middle**; the rest one line apiece
+- [x] A row whose file has moved is **re-read from disk before it is shown,
+      or dropped to location-only** with a marker
+- [x] Milvus unreachable ⇒ a one-line result naming the host, while
+      `atlas_symbol` keeps working
+- [x] Test: a typical result is **under ~1,500 tokens** — asserted twice, on
+      the renderer and end to end through the tool
+- [x] Test: stale rows are marked or withheld, never quoted confidently
+- [x] Test: Milvus down and the free tool still answers in the same context
+- [x] Test: the tool is **not in the registry** when the atlas is off, and
+      switching it on adds exactly one tool and moves none
+
+**Phase 5's gating promise, now actually under load.** `LOCAL_ATLAS_TOOLS`
+was written in phase 5 to settle a conflict, with a test that said *the day
+somebody adds `atlas_search`, this test fails and the only way to pass it is
+to gate it on the setting*. It did fail, and it was. The registry is now
+`registry_with(atlas_search: bool)`, behind a process-wide switch set
+wherever the settings are read.
+
+**The conditional tool is appended, not slotted in beside its sibling.** It
+reads worse and it is right: the tool list is the first thing in the request
+and caching is a prefix match, so a tool inserted in the middle moves every
+tool after it and rewrites the whole block the day somebody switches the
+feature on. At the end, the two sets share every byte up to the point they
+differ. There is a test for that, and it is the second assertion in the
+gating test rather than a comment.
+
+**A bug this phase's own test caught, and it would have been invisible.**
+The freshness check compared `metadata.modified()` in **seconds** against a
+stored mtime in **milliseconds**, so every unchanged file read as changed.
+Nothing failed: the tool silently re-chunked every file in every result and
+the output stayed correct, just slower and for no reason. Fixed by calling
+`walk::modified_millis` — the same function the scan uses — rather than
+writing the conversion a second time.
+
+**Three bands and no coefficients.** The re-rank sorts into bands rather than
+computing a weighted score, for the reason `db.rs` already gives about
+symbols: a weighted sum has coefficients, coefficients get tuned, and nobody
+can say afterwards why a result moved. A band is a rule somebody can read and
+argue with. Tests go **down, never out** — "where is this tested" is a real
+question, and a hidden result cannot be asked for.
+
+**Acceptance:** a model can ask what the code *does* without knowing what it
+is called, and nothing it is shown is a quote of code that has moved.
 
 ---
 

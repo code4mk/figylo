@@ -191,6 +191,17 @@ pub struct ToolContext {
     /// is nothing on the other side of it to stand in for, and an
     /// `Indexer::in_memory` *is* the double.
     pub atlas: Option<Arc<crate::agent::atlas::service::Indexer>>,
+    /// The paid half of the atlas: an embedding provider and Milvus.
+    ///
+    /// A trait object where `atlas` is concrete, and the asymmetry is the
+    /// rule stated above rather than an exception to it. There *is*
+    /// something on the other side of this one — two network services — so
+    /// it gets a seam and a double, exactly as `web` does.
+    ///
+    /// `None` whenever the feature is off, which is also when
+    /// `atlas_search` is not in the registry at all. Two locks on one door,
+    /// because the thing behind it spends money.
+    pub search: Option<Arc<dyn crate::agent::atlas::search::Searcher>>,
     /// Where a long tool puts its output while it is still going.
     /// Bound per call by the loop, because it carries the call's id.
     pub progress: Option<Arc<dyn Progress>>,
@@ -214,6 +225,7 @@ impl ToolContext {
             asker: None,
             delegate: None,
             atlas: None,
+            search: None,
             progress: None,
             // The window unless told otherwise, which is what a test
             // and a one-off `agent_call_tool` both are.
@@ -259,6 +271,14 @@ impl ToolContext {
 
     pub fn with_atlas(mut self, atlas: Arc<crate::agent::atlas::service::Indexer>) -> Self {
         self.atlas = Some(atlas);
+        self
+    }
+
+    pub fn with_search(
+        mut self,
+        search: Arc<dyn crate::agent::atlas::search::Searcher>,
+    ) -> Self {
+        self.search = Some(search);
         self
     }
 
@@ -343,6 +363,16 @@ impl ToolContext {
         self.atlas
             .as_ref()
             .ok_or_else(|| format!("{tool}: no index in this session — use grep instead"))
+    }
+
+    /// The vector search, or why there is not one.
+    pub fn searcher(
+        &self,
+        tool: &str,
+    ) -> Result<&dyn crate::agent::atlas::search::Searcher, ToolError> {
+        self.search.as_deref().ok_or_else(|| {
+            format!("{tool}: the atlas is switched off — use atlas_symbol or grep")
+        })
     }
 
     /// The search provider, or why there is not one.
@@ -614,12 +644,47 @@ pub const SUB_TOOLS: &[&str] = &[
 /// that, and it is the reason phase 7 cannot quietly get this wrong.
 pub const LOCAL_ATLAS_TOOLS: &[&str] = &["atlas_symbol"];
 
+/// Whether `atlas_search` is on offer this session.
+///
+/// A process-wide switch, set once when a session is built, and the reason it
+/// is global rather than threaded through is worth stating plainly:
+/// `specs_for` is called from nine places that have no business knowing about
+/// Milvus, and the value is **one setting for the whole app** — the atlas
+/// settings are not per-project.
+///
+/// It is also exactly as frozen as the comment on `specs_for` says the tool
+/// list has to be. The tool list is the first thing in the request and
+/// caching is a prefix match, so a set that varied mid-session would rewrite
+/// the cache on the turn it varied.
+///
+/// Defaults to **off**, which is what makes a test that forgets about it
+/// still assert the honest thing.
+static ATLAS_SEARCH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Says whether the paid half of the atlas is configured. Call it once, when
+/// the settings are read.
+pub fn offer_atlas_search(on: bool) {
+    ATLAS_SEARCH.store(on, std::sync::atomic::Ordering::Release);
+}
+
+pub fn atlas_search_offered() -> bool {
+    ATLAS_SEARCH.load(std::sync::atomic::Ordering::Acquire)
+}
+
 /// Every tool, in a fixed order.
 ///
 /// The order is part of the cache prefix, so it is the declaration order here
 /// and never a sort by anything that could change.
 pub fn registry() -> Vec<Box<dyn Tool>> {
-    vec![
+    registry_with(atlas_search_offered())
+}
+
+/// The registry as it would be with the atlas feature on or off.
+///
+/// Explicit rather than reading the switch, so a test can assert both sets
+/// without touching a global that other tests are reading at the same time.
+pub fn registry_with(atlas_search: bool) -> Vec<Box<dyn Tool>> {
+    let mut tools: Vec<Box<dyn Tool>> = vec![
         Box::new(read::Read),
         Box::new(grep::Grep),
         // Beside `grep`, because the two are the same question asked
@@ -659,11 +724,35 @@ pub fn registry() -> Vec<Box<dyn Tool>> {
         Box::new(ask::AskUser),
         Box::new(plan::Plan),
         Box::new(task::Task),
-    ]
+    ];
+
+    /*
+      Appended rather than slotted in beside `atlas_symbol`.
+
+      Beside it would read better, and it would move every tool after it
+      whenever somebody switched the feature on — and the tool list is the
+      first thing in the request, so a shifted position past the first
+      difference costs nothing while a shifted position *before* one costs
+      the whole prefix. At the end, the two sets share every byte up to the
+      point they differ, so turning the atlas on mid-project reuses the
+      cache for everything above it.
+    */
+    if atlas_search {
+        tools.push(Box::new(atlas::AtlasSearch));
+    }
+    tools
 }
 
 pub fn specs() -> Vec<ToolSpec> {
     registry().iter().map(|tool| tool.spec()).collect()
+}
+
+/// The specs as they would be with the atlas feature on or off.
+pub fn specs_with(atlas_search: bool) -> Vec<ToolSpec> {
+    registry_with(atlas_search)
+        .iter()
+        .map(|tool| tool.spec())
+        .collect()
 }
 
 /// What this surface is offered, in the registry's order.
@@ -876,7 +965,7 @@ mod tests {
           `atlas_search` — which embeds a query and calls Milvus — this test
           fails, and the only way to pass it is to gate it on the setting.
         */
-        let atlas: Vec<&str> = specs()
+        let atlas: Vec<&str> = specs_with(false)
             .iter()
             .map(|spec| spec.name)
             .filter(|name| name.starts_with("atlas_"))
@@ -888,6 +977,38 @@ mod tests {
              If it reaches the network, it must be gated on the atlas setting rather \
              than added to that list"
         );
+    }
+
+    #[test]
+    fn switching_the_atlas_on_adds_exactly_one_tool_and_moves_none() {
+        /*
+          The other half, and the part that is about money rather than about
+          cache: `atlas_search` embeds a query and calls Milvus on every
+          call, so it must not exist in the list a model can see until
+          somebody has said so.
+
+          The second assertion is the cache one. The two sets share every
+          byte up to the point they differ, because the conditional tool is
+          appended rather than slotted in beside its sibling — so turning
+          the feature on mid-project reuses the prefix for everything above
+          it instead of rewriting the whole block.
+        */
+        let off: Vec<&str> = specs_with(false).iter().map(|spec| spec.name).collect();
+        let on: Vec<&str> = specs_with(true).iter().map(|spec| spec.name).collect();
+
+        assert_eq!(on.len(), off.len() + 1);
+        assert_eq!(&on[..off.len()], &off[..], "a tool moved when the atlas came on");
+        assert_eq!(on.last(), Some(&"atlas_search"));
+        assert!(!off.contains(&"atlas_search"));
+    }
+
+    #[test]
+    fn the_registry_defaults_to_the_atlas_being_off() {
+        // Whatever else is true of a process, a test that never says
+        // otherwise must see the free set — and so must the first session
+        // of an app nobody has configured.
+        assert!(!atlas_search_offered());
+        assert!(!specs().iter().any(|spec| spec.name == "atlas_search"));
     }
 
     #[test]
@@ -931,7 +1052,9 @@ mod tests {
     /// both of those tables too.**
     #[test]
     fn the_order_is_the_declaration_order_and_not_sorted() {
-        let names: Vec<&str> = specs().iter().map(|s| s.name).collect();
+        // `specs_with(true)`, so the pinned list is the whole registry and
+        // not whichever half a test happened to leave switched on.
+        let names: Vec<&str> = specs_with(true).iter().map(|s| s.name).collect();
         assert_eq!(
             names,
             vec![
@@ -940,7 +1063,11 @@ mod tests {
                 "diagnostics", "atlas_symbol",
                 "search_web", "fetch_url", "git_status", "git_diff", "git_log",
                 "git_blame", "git_show", "git_commit", "todo_write", "ask_user", "plan",
-                "task"
+                "task",
+                // Last, and conditional. See `registry_with`: appended so
+                // that switching the atlas on does not move anything above
+                // it and so costs nothing in cache.
+                "atlas_search"
             ]
         );
     }

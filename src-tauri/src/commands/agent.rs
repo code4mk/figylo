@@ -570,6 +570,18 @@ pub fn agent_status(app: AppHandle, state: State<AgentState>) -> Result<AgentSta
 }
 
 fn status_of(app: &AppHandle, settings: &AgentSettings) -> AgentStatus {
+    /*
+      The one place every reader of the settings passes through.
+
+      `agent_send` sets this too, and has to — it is the authoritative call
+      and the only one that also builds the `Searcher`. But `agent_tools`
+      takes no state and the tools panel can be opened before anything has
+      been sent, so without this the panel would show the free set on a
+      machine where the atlas is on. Idempotent and a single store; it reads
+      the settings that were just read anyway.
+    */
+    tools::offer_atlas_search(settings.atlas.usable());
+
     let present = |key: &Option<String>| key.as_ref().map(|k| !k.trim().is_empty()).unwrap_or(false);
     let chosen = settings.chosen();
     AgentStatus {
@@ -1614,6 +1626,44 @@ pub async fn agent_send(
         .filter(|k| !k.trim().is_empty())
         .map(|key| Arc::new(Exa::new(key, tokio::runtime::Handle::current())) as Arc<dyn Web>);
     /*
+      The paid half of the atlas, and the switch that offers it.
+
+      Both of these are the same decision made twice, on purpose. The
+      `Searcher` is what `atlas_search` calls; the switch is what puts
+      `atlas_search` in the tool list at all. A missing `Searcher` alone
+      would mean the model sees a tool it is always refused, which is worse
+      than not seeing it — it will keep trying, and pay for the schema every
+      turn.
+
+      `usable()` and not `enabled`, because a half-filled form with the
+      switch on has to behave exactly like a switch that is off. See
+      `atlas/settings.rs`: that distinction is made in one place and this is
+      one of the places that reads it.
+    */
+    let searcher: Option<Arc<dyn crate::agent::atlas::search::Searcher>> = atlas(&app, &state, &root)
+        .filter(|_| settings.atlas.usable())
+        .and_then(|indexer| {
+            let key = secrets::read(Credential::EmbeddingKey, ATLAS_ACCOUNT)
+                .unwrap_or_default()
+                .filter(|key| !key.trim().is_empty())?;
+            Some(Arc::new(crate::agent::atlas::search::Remote::new(
+                settings.atlas.clone(),
+                secrets::read(Credential::MilvusToken, ATLAS_ACCOUNT).unwrap_or_default(),
+                key,
+                indexer.workspace().to_string(),
+                tokio::runtime::Handle::current(),
+            )) as Arc<dyn crate::agent::atlas::search::Searcher>)
+        });
+    /*
+      Once a turn, and it settles the tool list for the request about to go
+      out. The list is the first thing in the request and caching is a
+      prefix match, so this must not move within a conversation — and it
+      does not: it follows a setting somebody changes in a dialog, which
+      ends the turn they changed it on.
+    */
+    tools::offer_atlas_search(searcher.is_some());
+
+    /*
       The tool picker, which is the model's own unless one is set up.
 
       Off is the default and the right default: the whole tool set is
@@ -1706,8 +1756,12 @@ pub async fn agent_send(
                         Some(web) => ctx.with_web(web),
                         None => ctx,
                     };
-                    match atlas(&app, &state, &root) {
+                    let ctx = match atlas(&app, &state, &root) {
                         Some(atlas) => ctx.with_atlas(atlas),
+                        None => ctx,
+                    };
+                    match searcher.clone() {
+                        Some(searcher) => ctx.with_search(searcher),
                         None => ctx,
                     }
                 },

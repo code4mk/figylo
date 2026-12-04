@@ -860,6 +860,7 @@ const REGISTRY: [name: string, cls: "read" | "write" | "exec" | "net"][] = [
   ["references", "read"],
   ["diagnostics", "read"],
   ["atlas_symbol", "read"],
+  ["atlas_search", "read"],
   ["search_web", "net"],
   ["fetch_url", "net"],
   ["git_status", "read"],

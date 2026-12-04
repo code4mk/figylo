@@ -45,9 +45,11 @@
 //! - [`store`] — Milvus: the schema, and why the server builds the sparse
 //!   vector rather than us.
 //! - [`run`] — one embedding run, and where resumability actually lives.
+//! - [`search`] — the hybrid query, the local re-rank, and the check that
+//!   stops a moved file being quoted as if it had not moved.
 //!
-//! Not here yet: `atlas_search` (phase 7), the evaluation gate (phase 8), and
-//! `edges`/`atlas_impact` (phase 9).
+//! Not here yet: the evaluation gate (phase 8), and `edges`/`atlas_impact`
+//! (phase 9).
 //!
 //! ## The shape of a scan
 //!
@@ -76,6 +78,7 @@ pub mod merkle;
 pub mod parse;
 pub mod probe;
 pub mod run;
+pub mod search;
 pub mod service;
 pub mod settings;
 pub mod store;

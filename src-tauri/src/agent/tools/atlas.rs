@@ -37,6 +37,7 @@ use serde_json::{json, Value};
 
 use super::output::{cap_lines, clip_line, clip_part, headline, headline_with, MAX_HEADLINE};
 use super::{arg_str, arg_usize, Class, Tool, ToolContext, ToolError, ToolOutput, ToolSpec};
+use crate::agent::atlas::search;
 use crate::agent::atlas::service::State;
 
 /// Enough to choose from, few enough to stay cheap.
@@ -248,12 +249,189 @@ impl Tool for AtlasSymbol {
     }
 }
 
+/* ─── `atlas_search` ─────────────────────────────────────────────────────── */
+
+/// Enough to choose from; past ten nobody is choosing.
+const SEARCH_DEFAULT: usize = search::DEFAULT_LIMIT;
+const SEARCH_MAX: usize = search::MAX_LIMIT;
+
+/// `atlas_search` — the code itself, found by meaning.
+///
+/// The sibling of [`AtlasSymbol`], and the difference between them is the
+/// difference between a name and a thing:
+///
+/// | Question | `atlas_symbol` | `atlas_search` |
+/// |---|---|---|
+/// | Where is `refreshToken`? | **the declaration** | the function, with its body |
+/// | How does this app refresh tokens? | the one symbol, if it is named that | **the code that does it, wherever it is and whatever it is called** |
+/// | Where do we retry a failed request? | nothing, unless something is called `retry` | **the loop that backs off**, named `attempt_again` |
+///
+/// The third row is the one that is new, and it is the whole argument. A
+/// name search needs somebody to have chosen the word you are thinking of. A
+/// vector search does not — which is why this one costs an embedding and a
+/// round trip, and the other one is free.
+///
+/// ## It is not in the registry unless the feature is on
+///
+/// This tool spends money on every call. It exists in the model's tool list
+/// only when the atlas is switched on and configured — see
+/// `tools::LOCAL_ATLAS_TOOLS` — and even then it needs a `Searcher` in the
+/// context. Two locks, because one of them is a list the model never sees
+/// being wrong and the other is a line of code somebody could delete.
+pub struct AtlasSearch;
+
+impl Tool for AtlasSearch {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "atlas_search",
+            description: "The code that does something, found by meaning rather than by \
+                name. Ask what you would ask a colleague — \"how does this app refresh \
+                tokens\", \"where do we retry a failed request\" — and get the relevant \
+                code with its bodies, from across the repository at once. Use it when \
+                you do not know what the thing is called, which is most of the time on \
+                an unfamiliar codebase. Use atlas_symbol instead when you know the name \
+                and want the declaration, and grep when you want every occurrence of an \
+                exact string.",
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "What you want the code to do, in a sentence."
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "description": "Most results to return. Defaults to 10, caps at 20."
+                    }
+                },
+                "required": ["query"],
+                "additionalProperties": false
+            }),
+            // Read, not Net, and that is a decision rather than an oversight.
+            // `Class::Net` makes the window ask before every call, and this
+            // is a search the model will run several times a turn on a
+            // feature the person switched on knowing what it costs. The
+            // asking happened once, in the settings dialog, with a price on
+            // it — see `atlas/settings.rs`.
+            class: Class::Read,
+        }
+    }
+
+    fn call(&self, ctx: &ToolContext, args: &Value) -> Result<ToolOutput, ToolError> {
+        let query = arg_str(args, "query", "atlas_search")?;
+        let limit = arg_usize(args, "limit", SEARCH_DEFAULT, SEARCH_MAX);
+        let subject = clip_part(query.trim(), 60);
+        let searcher = ctx.searcher("atlas_search")?;
+        let atlas = ctx.atlas("atlas_search")?;
+
+        /*
+          Ask for more than will be shown.
+
+          The per-file cap and the test demotion both *remove* rows, so
+          asking for exactly ten and then capping to two a file can leave
+          four results on a query that had thirty good ones. The extra rows
+          cost Milvus almost nothing — they are already ranked — and they
+          are thrown away here rather than sent anywhere.
+        */
+        let found = match searcher.search(&query, limit * search::FETCH_MULTIPLIER) {
+            Ok(found) => found,
+            Err(why) => {
+                /*
+                  Degrading out loud, and naming where it could not reach.
+
+                  A one-line result rather than a hard error, because the
+                  turn should continue: `atlas_symbol` and `grep` both still
+                  work, and a model told which ones still work uses them. A
+                  `ToolError` here would end the call with a stack trace
+                  where a sentence belongs.
+                */
+                let where_to = searcher.where_to();
+                // The host and the way out go in the headline, which is what
+                // gets read; the server's own words go in the body, which is
+                // what gets debugged. Both in the headline and it does not
+                // fit — `assert_headline` caught exactly that.
+                return Ok(ToolOutput::new(
+                    headline(
+                        &subject,
+                        &clip_line(
+                            &format!("{where_to} unreachable — use atlas_symbol or grep"),
+                            MAX_HEADLINE.saturating_sub(subject.chars().count() + 4),
+                        ),
+                    ),
+                    format!("{where_to}: {}\n", clip_line(&why, 200)),
+                ));
+            }
+        };
+
+        if found.is_empty() {
+            // About the index, not about the world. Nothing here can say a
+            // thing does not exist: a file whose language has no grammar has
+            // chunks but no symbols, and a chunk never embedded has neither.
+            return Ok(ToolOutput::line(headline(
+                &subject,
+                "nothing in the index matches — try grep, or fewer words",
+            )));
+        }
+
+        let facts = search::Facts::read(atlas.atlas().db(), atlas.workspace());
+        let ranked = search::rerank(found, &query, &facts, limit);
+        // And only now is anything quoted. See `atlas/search.rs`: a body
+        // that was indexed before an edit is checked against the file, and
+        // re-read or withheld.
+        let placed = search::check(ranked, atlas.root(), atlas.atlas().db(), atlas.workspace());
+
+        let files = {
+            let mut paths: Vec<&str> = placed.iter().map(|one| one.hit.path.as_str()).collect();
+            paths.sort_unstable();
+            paths.dedup();
+            paths.len()
+        };
+        let stale = placed
+            .iter()
+            .filter(|one| one.freshness == search::Freshness::Gone)
+            .count();
+
+        let body = search::render(&placed);
+
+        let outcome = if placed.len() == 1 {
+            "1 passage".to_string()
+        } else {
+            format!("{} passages", placed.len())
+        };
+        // The count of withheld bodies rides in the headline rather than
+        // only in the body, because it changes how much the whole result
+        // should be trusted and a headline is what gets read.
+        let scale = match (files, stale) {
+            (1, 0) => "1 file".to_string(),
+            (files, 0) => format!("{files} files"),
+            (files, stale) => format!("{files} files, {stale} changed since indexing"),
+        };
+
+        Ok(
+            ToolOutput::new(headline_with(&subject, &outcome, &scale), body).with_detail(json!({
+                "query": query,
+                "results": placed
+                    .iter()
+                    .map(|one| json!({
+                        "path": one.hit.path,
+                        "startLine": one.hit.start_line,
+                        "endLine": one.hit.end_line,
+                        "symbol": one.hit.symbol,
+                        "kind": one.hit.kind,
+                        "stale": one.freshness == search::Freshness::Gone,
+                    }))
+                    .collect::<Vec<_>>(),
+            })),
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::agent::atlas::service::Indexer;
     use crate::agent::tools::assert_headline;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
@@ -457,5 +635,270 @@ mod tests {
         // `path:line` first, so `read` can be called with it directly.
         assert!(line.starts_with("src/auth.rs:5"), "{line}");
         assert!(line.contains("parseHeader"), "{line}");
+    }
+    /* ─── `atlas_search` ─────────────────────────────────────────────────── */
+
+    use crate::agent::atlas::search::{Hit, Searcher};
+
+    /// Milvus and an embedding provider, standing still.
+    ///
+    /// The seam exists because there is a network on the other side of it,
+    /// and this is what stands there: a fixed list of hits, or a refusal. It
+    /// is what lets every rule in `atlas/search.rs` and every sentence in
+    /// this tool be tested without a server, a key, or a penny.
+    type Asked = Arc<std::sync::Mutex<Vec<(String, usize)>>>;
+
+    struct Canned {
+        hits: Vec<Hit>,
+        fails: Option<String>,
+        /// Shared with the test, so what was asked for can be checked.
+        asked: Asked,
+    }
+
+    impl Canned {
+        fn with(hits: Vec<Hit>) -> Self {
+            Self { hits, fails: None, asked: Asked::default() }
+        }
+
+        fn refusing(why: &str) -> Self {
+            Self {
+                hits: Vec::new(),
+                fails: Some(why.to_string()),
+                asked: Asked::default(),
+            }
+        }
+
+        fn watching(self) -> (Self, Asked) {
+            let asked = Arc::clone(&self.asked);
+            (self, asked)
+        }
+    }
+
+    impl Searcher for Canned {
+        fn search(&self, query: &str, limit: usize) -> Result<Vec<Hit>, String> {
+            self.asked
+                .lock()
+                .unwrap()
+                .push((query.to_string(), limit));
+            match &self.fails {
+                Some(why) => Err(why.clone()),
+                None => Ok(self.hits.clone()),
+            }
+        }
+
+        fn where_to(&self) -> String {
+            "milvus.example:19530".to_string()
+        }
+    }
+
+    /// A hit pointing at a chunk that really exists in the scratch project,
+    /// so the freshness check has something true to find.
+    fn real_hit(root: &Path, path: &str, symbol: &str) -> Hit {
+        let chunks = crate::agent::atlas::chunks_on_disk(root, path).unwrap_or_default();
+        let (id, chunk) = chunks
+            .into_iter()
+            .find(|(_, chunk)| chunk.symbol.as_deref() == Some(symbol))
+            .unwrap_or_else(|| panic!("no chunk for {symbol} in {path}"));
+        Hit {
+            id,
+            path: path.to_string(),
+            symbol: symbol.to_string(),
+            kind: chunk.kind.clone(),
+            lang: "rust".into(),
+            start_line: chunk.start_line,
+            end_line: chunk.end_line,
+            text: chunk.text,
+            score: 0.9,
+        }
+    }
+
+    fn searching(name: &str, canned: Canned) -> (ToolContext, Arc<Indexer>, PathBuf) {
+        let root = project(name);
+        let indexer = Arc::new(Indexer::in_memory(root.clone()).unwrap());
+        indexer.finish(indexer.scan_now());
+        (
+            ToolContext::new(root.clone())
+                .with_atlas(Arc::clone(&indexer))
+                .with_search(Arc::new(canned)),
+            indexer,
+            root,
+        )
+    }
+
+    #[test]
+    fn a_passage_comes_back_with_its_body_and_its_location() {
+        let root = project("search-body");
+        let indexer = Arc::new(Indexer::in_memory(root.clone()).unwrap());
+        indexer.finish(indexer.scan_now());
+        let hit = real_hit(&root, "src/auth.rs", "refreshToken");
+        let ctx = ToolContext::new(root)
+            .with_atlas(indexer)
+            .with_search(Arc::new(Canned::with(vec![hit])));
+
+        let out = AtlasSearch
+            .call(&ctx, &json!({ "query": "how are tokens refreshed" }))
+            .unwrap();
+
+        assert_headline(&out);
+        assert!(out.body.contains("src/auth.rs:"), "{}", out.body);
+        assert!(out.body.contains("refreshToken"), "{}", out.body);
+        assert!(out.headline.contains("1 passage"), "{}", out.headline);
+    }
+
+    #[test]
+    fn it_asks_for_more_rows_than_it_will_show() {
+        /*
+          The per-file cap and the test demotion both *remove* rows after
+          Milvus has ranked them, so asking for exactly what will be shown
+          leaves four results on a query that had thirty good ones. The
+          extra rows are already ranked and cost almost nothing.
+        */
+        let (canned, asked) = Canned::with(Vec::new()).watching();
+        let (ctx, _indexer, _root) = searching("search-overfetch", canned);
+
+        AtlasSearch
+            .call(&ctx, &json!({ "query": "anything", "limit": 5 }))
+            .unwrap();
+
+        let asked = asked.lock().unwrap();
+        assert_eq!(asked.len(), 1);
+        assert_eq!(asked[0].0, "anything");
+        assert_eq!(asked[0].1, 5 * search::FETCH_MULTIPLIER);
+    }
+
+    #[test]
+    fn the_query_reaches_the_provider_as_the_person_typed_it() {
+        // Both halves depend on it: the dense half embeds it, and the sparse
+        // half is analysed by Milvus with the same analyzer that built the
+        // index. Anything we did to it here would have to be undone there.
+        let (canned, asked) = Canned::with(Vec::new()).watching();
+        let (ctx, _indexer, _root) = searching("search-verbatim", canned);
+
+        let typed = "কীভাবে টোকেন রিফ্রেশ হয়";
+        AtlasSearch.call(&ctx, &json!({ "query": typed })).unwrap();
+
+        assert_eq!(asked.lock().unwrap()[0].0, typed);
+    }
+
+    #[test]
+    fn milvus_being_unreachable_is_one_line_naming_where() {
+        /*
+          The task list asks for this by name, and the shape matters as much
+          as the words: a `ToolError` would end the call where a sentence
+          belongs. The turn continues, `atlas_symbol` and `grep` still work,
+          and the model is told which ones do.
+        */
+        let (ctx, _indexer, _root) =
+            searching("search-down", Canned::refusing("connection refused"));
+
+        let out = AtlasSearch
+            .call(&ctx, &json!({ "query": "how are tokens refreshed" }))
+            .unwrap();
+
+        assert_headline(&out);
+        assert!(out.headline.contains("milvus.example:19530"), "{}", out.headline);
+        assert!(out.headline.contains("atlas_symbol"), "{}", out.headline);
+        // The server's own words are kept, in the body where they belong.
+        assert!(out.body.contains("connection refused"), "{}", out.body);
+    }
+
+    #[test]
+    fn with_milvus_down_the_free_tool_still_answers() {
+        // The second half of the same promise: one tool degraded, not the
+        // session. This is what "stop Milvus mid-session" looks like.
+        let (ctx, _indexer, _root) =
+            searching("search-degraded", Canned::refusing("connection refused"));
+
+        let searched = AtlasSearch.call(&ctx, &json!({ "query": "token" })).unwrap();
+        assert!(searched.headline.contains("unreachable"), "{}", searched.headline);
+
+        let symbols = AtlasSymbol
+            .call(&ctx, &json!({ "query": "refreshToken" }))
+            .unwrap();
+        assert!(symbols.body.contains("refreshToken"), "{}", symbols.body);
+    }
+
+    #[test]
+    fn with_no_searcher_at_all_it_says_the_feature_is_off() {
+        // The second lock. The tool is not in the registry when the feature
+        // is off; this is what happens if something calls it anyway.
+        let (ctx, _indexer) = ready("search-no-seam");
+        let failed = AtlasSearch
+            .call(&ctx, &json!({ "query": "anything" }))
+            .unwrap_err();
+
+        assert!(failed.contains("switched off"), "{failed}");
+        assert!(failed.contains("atlas_symbol"), "{failed}");
+    }
+
+    #[test]
+    fn nothing_found_is_said_about_the_index_and_not_about_the_world() {
+        // Nothing here can say a thing does not exist: a file whose language
+        // has no grammar has chunks but no symbols, and a chunk never
+        // embedded has neither.
+        let (ctx, _indexer, _root) = searching("search-empty", Canned::with(Vec::new()));
+        let out = AtlasSearch
+            .call(&ctx, &json!({ "query": "quetzalcoatl" }))
+            .unwrap();
+
+        assert_headline(&out);
+        assert!(out.headline.contains("nothing in the index"), "{}", out.headline);
+    }
+
+    #[test]
+    fn a_body_that_the_file_no_longer_holds_is_never_quoted() {
+        /*
+          End to end, and the one that matters most: a stale row goes in,
+          the file has moved past it, and what comes out is a location with
+          a warning rather than code that is not there.
+        */
+        let root = project("search-stale");
+        let indexer = Arc::new(Indexer::in_memory(root.clone()).unwrap());
+        indexer.finish(indexer.scan_now());
+        let hit = real_hit(&root, "src/auth.rs", "refreshToken");
+
+        std::thread::sleep(Duration::from_millis(1100));
+        std::fs::write(root.join("src/auth.rs"), "fn nothing_like_it() {}\n").unwrap();
+
+        let ctx = ToolContext::new(root)
+            .with_atlas(indexer)
+            .with_search(Arc::new(Canned::with(vec![hit])));
+
+        let out = AtlasSearch
+            .call(&ctx, &json!({ "query": "how are tokens refreshed" }))
+            .unwrap();
+
+        assert!(!out.body.contains("fn refreshToken"), "stale code was quoted: {}", out.body);
+        assert!(out.body.contains("changed since indexing"), "{}", out.body);
+        assert!(out.headline.contains("1 changed since indexing"), "{}", out.headline);
+    }
+
+    #[test]
+    fn a_whole_result_stays_inside_the_budget() {
+        // ~1,500 tokens is the number the plan asks for. Past it this costs
+        // more than the grep it replaces.
+        let root = project("search-budget");
+        let indexer = Arc::new(Indexer::in_memory(root.clone()).unwrap());
+        indexer.finish(indexer.scan_now());
+
+        let one = real_hit(&root, "src/auth.rs", "refreshToken");
+        let hits: Vec<Hit> = (0..search::MAX_LIMIT)
+            .map(|n| Hit {
+                id: format!("{}-{n}", one.id),
+                path: format!("src/file{n}.rs"),
+                ..one.clone()
+            })
+            .collect();
+
+        let ctx = ToolContext::new(root)
+            .with_atlas(indexer)
+            .with_search(Arc::new(Canned::with(hits)));
+
+        let out = AtlasSearch
+            .call(&ctx, &json!({ "query": "tokens", "limit": search::MAX_LIMIT }))
+            .unwrap();
+
+        let tokens = crate::agent::tools::output::approx_tokens(&out.text());
+        assert!(tokens < 1_500, "a full result is {tokens} tokens");
     }
 }

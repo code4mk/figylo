@@ -52,12 +52,15 @@ use std::collections::HashMap;
 use milvus::v2 as sdk;
 use milvus::v2::request::collection::HasCollectionRequest;
 use milvus::v2::request::dml::{DeleteRequest, InsertRequest, UpsertRequest};
+use milvus::v2::request::dql::{HybridSearchRequest, SubSearchRequest};
 use milvus::v2::types::{
-    ConnectConfig, Function, FunctionType, IndexParam, IndexType, MetricType,
+    ConnectConfig, Function, FunctionType, IndexParam, IndexType, MetricType, RRFRerank,
+    SearchVectors,
 };
 use milvus::v2::ClientV2;
 
 use super::chunk::Chunk;
+use super::search::Hit;
 use super::settings::AtlasSettings;
 
 pub const ID: &str = "id";
@@ -494,6 +497,75 @@ impl Store {
         Ok(written.upsert_count().max(0) as u64)
     }
 
+    /// Both halves of the hybrid search, fused by Milvus.
+    ///
+    /// The dense vector goes against `dense`; the **raw query text** goes
+    /// against `text_sparse`, where Milvus runs it through the same analyzer
+    /// it used to build the index. That is the payoff of having the server
+    /// own BM25: there is no tokeniser of ours to keep in step, and the query
+    /// side cannot drift from the index side because neither is ours.
+    ///
+    /// Fused with `RRFRerank`. Reciprocal rank fusion needs no scale
+    /// agreement between the two halves — cosine similarity and a BM25 score
+    /// are not comparable numbers, and a weighted sum of them is a number
+    /// with no meaning. RRF compares *ranks*, which are.
+    pub async fn search(
+        &self,
+        workspace: &str,
+        query: &str,
+        dense: Vec<f32>,
+        limit: usize,
+    ) -> Result<Vec<Hit>, String> {
+        let filter = filter_for_workspace(workspace);
+        let wanted = limit.max(1) as i64;
+
+        let by_vector = SubSearchRequest::builder()
+            .vector_field(DENSE)
+            .vectors(SearchVectors::Float(vec![dense]))
+            .filter(&filter)
+            .limit(wanted)
+            .build()
+            .map_err(|e| e.to_string())?;
+
+        let by_words = SubSearchRequest::builder()
+            .vector_field(TEXT_SPARSE)
+            // The query as somebody typed it. Milvus analyses it.
+            .vectors(SearchVectors::EmbeddedText(vec![query.to_string()]))
+            .filter(&filter)
+            .limit(wanted)
+            .build()
+            .map_err(|e| e.to_string())?;
+
+        let answered = self
+            .client
+            .hybrid_search(
+                HybridSearchRequest::builder()
+                    .collection_name(&self.collection)
+                    .sub_requests(vec![by_vector, by_words])
+                    .rerank(RRFRerank::new().k(super::search::RRF_K))
+                    .output_fields([PATH, SYMBOL, KIND, LANG, START_LINE, END_LINE, TEXT])
+                    .limit(wanted)
+                    .build()
+                    .map_err(|e| e.to_string())?,
+            )
+            .await
+            .map_err(|error| format!("Milvus would not answer the search: {error}"))?;
+
+        let mut hits = Vec::new();
+        for result in answered.results().iter() {
+            let rows = result
+                .rows()
+                .map_err(|error| format!("Milvus answered with rows this cannot read: {error}"))?;
+            for row in rows {
+                let Ok(entity) = row.to_entity_row() else {
+                    continue;
+                };
+                hits.push(hit_of(&entity));
+            }
+        }
+        Ok(hits)
+    }
+
     /// Every chunk of one file, gone. The first half of re-indexing it.
     ///
     /// Delete-then-upsert rather than upsert alone, because a file that lost
@@ -521,6 +593,45 @@ impl Store {
             .await
             .map_err(|error| format!("Milvus would not delete the rows: {error}"))?;
         Ok(())
+    }
+}
+
+/// One returned row, read out of the JSON Milvus hands back.
+///
+/// **Every field defaults rather than failing.** A row written by an older
+/// build, or by a schema that has since gained a column, should cost its own
+/// detail and not the whole search — a result list that is one field poorer
+/// is useful, and an error is not. The two that cannot default usefully,
+/// `path` and the lines, are exactly the ones a missing value makes obvious
+/// on sight.
+fn hit_of(entity: &serde_json::Map<String, serde_json::Value>) -> Hit {
+    let string = |key: &str| {
+        entity
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+            .to_string()
+    };
+    let number = |key: &str| {
+        entity
+            .get(key)
+            .and_then(serde_json::Value::as_i64)
+            .unwrap_or(0) as u32
+    };
+
+    Hit {
+        id: string(ID),
+        path: string(PATH),
+        symbol: string(SYMBOL),
+        kind: string(KIND),
+        lang: string(LANG),
+        start_line: number(START_LINE),
+        end_line: number(END_LINE),
+        text: string(TEXT),
+        score: entity
+            .get("score")
+            .and_then(serde_json::Value::as_f64)
+            .unwrap_or(0.0) as f32,
     }
 }
 
