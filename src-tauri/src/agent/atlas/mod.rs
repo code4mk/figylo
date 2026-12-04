@@ -16,19 +16,38 @@
 //!
 //! ## What is here, and what is not
 //!
-//! This is phase 1: the walk and the Merkle tree. It answers *what is in this
-//! repository and what changed since last time*, with no network, no new heavy
-//! dependency and no spend.
+//! **The free half, and the paid half, and a switch between them.**
+//!
+//! Everything in the first list is local: no network call, no key, no spend.
+//! It works whether or not anybody ever turns the rest on, and it is what the
+//! plan insisted had to be useful on its own before a byte is sent anywhere.
 //!
 //! - [`walk`] — what the atlas is allowed to see, and the secret denylist that
 //!   runs before anything is opened.
 //! - [`merkle`] — the tree, and the one comparison that says a repository is
 //!   unchanged.
-//! - [`db`] — `figy-atlas.db`, and the schema the later phases fill in.
+//! - [`db`] — `figy-atlas.db`: files, symbols, chunks, and the manifest that
+//!   doubles as the embedding queue.
+//! - [`parse`] and [`chunk`] — tree-sitter symbols, and the pieces that get
+//!   embedded.
+//! - [`terms`] — identifiers into words, so `refreshToken` answers to
+//!   "refresh token".
+//! - [`map`] — the project card that opens every session.
+//! - [`service`] — the thing that keeps all of it current in the background.
 //!
-//! Not here yet: tree-sitter symbols and chunks (phase 2), `atlas_symbol`
-//! (phase 3), the map seed (phase 4), settings (phase 5), Milvus and OpenAI
-//! (phase 6), `atlas_search` (phase 7).
+//! The second list is reached only when somebody has switched the feature on
+//! and filled the form in. Nothing in it runs otherwise, and
+//! [`settings::AtlasSettings::usable`] is the single place that is decided.
+//!
+//! - [`settings`] — what has to be true before anything leaves the machine.
+//! - [`probe`] — the two Test buttons, answering in sentences.
+//! - [`embed`] — text into vectors: batching, splitting, retries, the lot.
+//! - [`store`] — Milvus: the schema, and why the server builds the sparse
+//!   vector rather than us.
+//! - [`run`] — one embedding run, and where resumability actually lives.
+//!
+//! Not here yet: `atlas_search` (phase 7), the evaluation gate (phase 8), and
+//! `edges`/`atlas_impact` (phase 9).
 //!
 //! ## The shape of a scan
 //!
@@ -51,12 +70,15 @@
 
 pub mod chunk;
 pub mod db;
+pub mod embed;
 pub mod map;
 pub mod merkle;
 pub mod parse;
 pub mod probe;
+pub mod run;
 pub mod service;
 pub mod settings;
+pub mod store;
 pub mod terms;
 pub mod walk;
 
@@ -471,14 +493,7 @@ fn read_slice(
             continue;
         };
 
-        let result = language
-            .and_then(|language| parse::parse(&candidate.path, language, source))
-            .unwrap_or_else(|| parse::Parsed {
-                // No grammar, or a parse that produced nothing: windows, so
-                // the file is searchable even if it is not understood.
-                chunks: chunk::windows(&candidate.path, source),
-                ..Default::default()
-            });
+        let result = parse_one(&candidate.path, language, source);
 
         if result.symbols.is_empty() && result.imports.is_empty() && result.chunks.is_empty() {
             continue;
@@ -498,7 +513,44 @@ fn read_slice(
     (rows, parsed)
 }
 
-fn now() -> i64 {
+/// What one file yields: symbols, imports, chunks.
+///
+/// Pulled out of the scan so that **phase 6 re-chunks a file exactly as the
+/// scan did**, by calling the same function rather than by a second copy of
+/// the same four lines. The two have to agree: the embedder matches what it
+/// produces against the ids the scan recorded, and a chunker that disagreed
+/// by one line would produce ids that match nothing and embed nothing.
+pub fn parse_one(path: &str, language: Option<&str>, source: &str) -> parse::Parsed {
+    language
+        .and_then(|language| parse::parse(path, language, source))
+        .unwrap_or_else(|| parse::Parsed {
+            // No grammar, or a parse that produced nothing: windows, so
+            // the file is searchable even if it is not understood.
+            chunks: chunk::windows(path, source),
+            ..Default::default()
+        })
+}
+
+/// A file on disk, as the chunks the atlas would store for it.
+///
+/// The read and the chunking in one call, because every caller wants both and
+/// the failure cases — gone, binary, not UTF-8 — are the same three for all
+/// of them. `None` means there is nothing to index here, which is not an
+/// error: a file deleted between a scan and an embedding run is ordinary.
+pub fn chunks_on_disk(root: &Path, path: &str) -> Option<Vec<(String, chunk::Chunk)>> {
+    let bytes = std::fs::read(root.join(path)).ok()?;
+    let source = std::str::from_utf8(&bytes).ok()?;
+    let language = walk::language_of(path);
+    Some(
+        parse_one(path, language, source)
+            .chunks
+            .into_iter()
+            .map(|chunk| (chunk_id(path, &chunk), chunk))
+            .collect(),
+    )
+}
+
+pub(crate) fn now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|since| since.as_secs() as i64)

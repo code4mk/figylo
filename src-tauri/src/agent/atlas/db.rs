@@ -42,6 +42,21 @@ pub struct ParsedFile {
     pub chunks: Vec<(String, Chunk)>,
 }
 
+/// One chunk, as the manifest knows it — which is everything about it except
+/// its text.
+///
+/// The text is deliberately not stored: it is in the file, and a second copy
+/// of every chunk would roughly double the database for a value that is one
+/// read away. What is stored is what the embedder needs to decide *whether*
+/// to read — the id, the content hash, the size, and whether Milvus has it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChunkRow {
+    pub chunk_id: String,
+    pub hash: String,
+    pub bytes: usize,
+    pub embedded: bool,
+}
+
 /// A file as the atlas last saw it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileRow {
@@ -671,6 +686,124 @@ impl Db {
                 |row| row.get::<_, i64>(0),
             )
             .map(|bytes| bytes as usize)
+            .map_err(|e| e.to_string())
+    }
+
+    /// How many chunks have a vector in Milvus already.
+    pub fn embedded_count(&self, workspace: &str) -> Result<usize, String> {
+        let connection = self.connection.lock().map_err(|e| e.to_string())?;
+        connection
+            .query_row(
+                "SELECT COUNT(*) FROM manifest
+                 WHERE workspace = ?1 AND embedded_at IS NOT NULL",
+                params![workspace],
+                |row| row.get::<_, i64>(0),
+            )
+            .map(|count| count as usize)
+            .map_err(|e| e.to_string())
+    }
+
+    /// The files that still owe Milvus something, fewest first.
+    ///
+    /// **By file rather than by chunk, and that is what makes the run
+    /// resumable.** Re-indexing a file is delete-then-write: its old rows go
+    /// first, because a file that lost a function has rows no write will ever
+    /// touch. That delete has to cover the whole file, so the unit of work
+    /// has to be the whole file too — a queue of loose chunks would delete
+    /// the same file once per chunk, or not at all.
+    ///
+    /// Ordered by path so two runs on one project do the same work in the
+    /// same order, which is the property the resume test rests on.
+    pub fn files_to_embed(&self, workspace: &str, limit: usize) -> Result<Vec<String>, String> {
+        let connection = self.connection.lock().map_err(|e| e.to_string())?;
+        let mut statement = connection
+            .prepare(
+                "SELECT DISTINCT path FROM manifest
+                 WHERE workspace = ?1 AND embedded_at IS NULL
+                 ORDER BY path
+                 LIMIT ?2",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = statement
+            .query_map(params![workspace, limit as i64], |row| row.get::<_, String>(0))
+            .map_err(|e| e.to_string())?;
+        rows.map(|row| row.map_err(|e| e.to_string())).collect()
+    }
+
+    /// The chunk ids this file is expected to produce, and their hashes.
+    ///
+    /// Read back rather than re-derived, so the embedder can tell a chunk the
+    /// scan actually recorded from one it has just produced by re-chunking a
+    /// file that changed underneath it. A chunk with no row here is one the
+    /// manifest does not know about: it is skipped rather than embedded,
+    /// because paying for a vector nothing will ever look for is the one
+    /// mistake here that costs money.
+    pub fn chunks_of(&self, workspace: &str, path: &str) -> Result<Vec<ChunkRow>, String> {
+        let connection = self.connection.lock().map_err(|e| e.to_string())?;
+        let mut statement = connection
+            .prepare(
+                "SELECT chunk_id, hash, bytes, embedded_at FROM manifest
+                 WHERE workspace = ?1 AND path = ?2
+                 ORDER BY chunk_id",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = statement
+            .query_map(params![workspace, path], |row| {
+                Ok(ChunkRow {
+                    chunk_id: row.get(0)?,
+                    hash: row.get(1)?,
+                    bytes: row.get::<_, i64>(2)? as usize,
+                    embedded: row.get::<_, Option<i64>>(3)?.is_some(),
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        rows.map(|row| row.map_err(|e| e.to_string())).collect()
+    }
+
+    /// Marks chunks as stored in Milvus, in one transaction.
+    ///
+    /// **Written only after the upsert has returned**, which is the order the
+    /// whole resume story depends on. Marked first, a run killed between the
+    /// mark and the write leaves chunks the manifest believes are in Milvus
+    /// and that nothing will ever look at again. Marked after, the worst case
+    /// is a chunk embedded twice — which costs a fraction of a cent and
+    /// converges to the same row, because the id is deterministic.
+    pub fn mark_embedded(&self, workspace: &str, chunk_ids: &[String]) -> Result<(), String> {
+        if chunk_ids.is_empty() {
+            return Ok(());
+        }
+        let mut connection = self.connection.lock().map_err(|e| e.to_string())?;
+        let transaction = connection.transaction().map_err(|e| e.to_string())?;
+        let at = super::now();
+        {
+            let mut statement = transaction
+                .prepare(
+                    "UPDATE manifest SET embedded_at = ?3
+                     WHERE workspace = ?1 AND chunk_id = ?2",
+                )
+                .map_err(|e| e.to_string())?;
+            for chunk_id in chunk_ids {
+                statement
+                    .execute(params![workspace, chunk_id, at])
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+        transaction.commit().map_err(|e| e.to_string())
+    }
+
+    /// Forgets every vector this project is believed to have in Milvus.
+    ///
+    /// The local half of a re-embed. Called when the model or the width
+    /// changes, because every stored vector was produced by rules that no
+    /// longer apply and no comparison can tell which.
+    pub fn forget_embeddings(&self, workspace: &str) -> Result<(), String> {
+        let connection = self.connection.lock().map_err(|e| e.to_string())?;
+        connection
+            .execute(
+                "UPDATE manifest SET embedded_at = NULL WHERE workspace = ?1",
+                params![workspace],
+            )
+            .map(|_| ())
             .map_err(|e| e.to_string())
     }
 

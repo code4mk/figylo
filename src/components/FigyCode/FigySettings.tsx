@@ -53,10 +53,13 @@ import {
 } from "../../services/figycode-blocks";
 import {
   atlasEstimate,
+  atlasCancelEmbedding,
+  atlasEmbed,
   atlasForget,
   atlasIndex,
   atlasSave,
   atlasSettings,
+  atlasSpend,
   atlasStatus,
   atlasTestEmbedder,
   atlasTestMilvus,
@@ -64,6 +67,7 @@ import {
   type AgentStatus,
   type AtlasCheck,
   type AtlasEstimate,
+  type AtlasSpend,
   type AtlasView,
   type ProviderModel,
   type RouterCheck,
@@ -187,12 +191,16 @@ function AtlasPanel({ surface }: { surface: Surface }) {
   const [embeddingKey, setEmbeddingKey] = useState("");
   const [milvusCheck, setMilvusCheck] = useState<AtlasCheck | null>(null);
   const [embedCheck, setEmbedCheck] = useState<AtlasCheck | null>(null);
-  const [busy, setBusy] = useState<"milvus" | "embed" | "save" | null>(null);
+  const [busy, setBusy] = useState<"milvus" | "embed" | "save" | "run" | null>(null);
   /** `undefined` while it is still being asked for; `null` means no folder. */
   const [estimate, setEstimate] = useState<AtlasEstimate | null | undefined>(undefined);
   const [failure, setFailure] = useState<string | null>(null);
   /** The backend's own sentence: `497 files · 5,293 symbols · indexed just now`. */
   const [progress, setProgress] = useState("");
+  /** What has really been spent, as against what was quoted. */
+  const [spend, setSpend] = useState<AtlasSpend | null>(null);
+  /** The last thing a run or a Forget said, verbatim. */
+  const [said, setSaid] = useState<string | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -205,7 +213,10 @@ function AtlasPanel({ surface }: { surface: Surface }) {
         .then((found) => alive && setEstimate(found))
         .catch(() => {});
       void atlasStatus(surface)
-        .then((said) => alive && setProgress(said))
+        .then((line) => alive && setProgress(line))
+        .catch(() => {});
+      void atlasSpend(surface)
+        .then((found) => alive && setSpend(found))
         .catch(() => {});
     };
     look();
@@ -245,6 +256,7 @@ function AtlasPanel({ surface }: { surface: Surface }) {
           embedModel: view.embedModel,
           embedDimensions: view.embedDimensions,
           embedPricePerMillion: view.embedPricePerMillion,
+          embedConcurrency: view.embedConcurrency,
         },
         // Left out entirely when untouched, which is what means "keep".
         milvusToken.trim() ? milvusToken : undefined,
@@ -278,9 +290,30 @@ function AtlasPanel({ surface }: { surface: Surface }) {
   };
 
   const forget = async () => {
-    await atlasForget(surface);
+    setSaid(await atlasForget(surface));
     setEstimate(await atlasEstimate(surface));
     setProgress(await atlasStatus(surface));
+    setSpend(await atlasSpend(surface));
+  };
+
+  /**
+   * The only button here that spends money.
+   *
+   * It waits for the run rather than firing and forgetting, because the
+   * sentence above it carried a price: somebody who pressed it is owed a way
+   * to tell a finished run from one that never started.
+   */
+  const embedAll = async () => {
+    setBusy("run");
+    setSaid(null);
+    try {
+      setSaid(await atlasEmbed(surface));
+    } catch (error) {
+      setSaid(String(error));
+    } finally {
+      setBusy(null);
+      setSpend(await atlasSpend(surface).catch(() => null));
+    }
   };
 
   const index = async () => {
@@ -418,6 +451,15 @@ function AtlasPanel({ surface }: { surface: Surface }) {
             // nobody files it as a missing feature.
             "No embedding API reports its own price, so this one is yours to set.",
           )}
+          {text(
+            "Requests at once",
+            String(view.embedConcurrency),
+            (raw) => patch({ embedConcurrency: Number(raw) || 0 }),
+            "4",
+            // Indexing happens while somebody is working. Unbounded, it gets
+            // them rate limited during their own session.
+            "1 to 16. Higher finishes sooner and is likelier to be rate limited.",
+          )}
         </div>
         <button
           type="button"
@@ -475,12 +517,58 @@ function AtlasPanel({ surface }: { surface: Surface }) {
                     index — it just finds less to do. */}
                 {estimate.chunks > 0 ? "Re-index" : "Index"}
               </button>
-              {estimate.chunks > 0 && (
+              {/*
+                Only when the switch is on, and that is not a nicety. This is
+                the button that sends code to a third party; offering it
+                while the feature is off would make the switch a suggestion.
+              */}
+              {view.enabled && estimate.chunks > 0 && (
+                <button
+                  type="button"
+                  className="figy-button primary"
+                  disabled={busy !== null}
+                  onClick={() => void embedAll()}
+                >
+                  {busy === "run" ? "Embedding…" : "Embed and store"}
+                </button>
+              )}
+              {busy === "run" && (
+                <button
+                  type="button"
+                  className="figy-button"
+                  onClick={() => void atlasCancelEmbedding(surface)}
+                >
+                  Stop
+                </button>
+              )}
+              {estimate.chunks > 0 && busy !== "run" && (
                 <button type="button" className="figy-button" onClick={() => void forget()}>
                   Forget this project
                 </button>
               )}
             </div>
+
+            {said && <div className="figy-dialog-note">{said}</div>}
+
+            {spend && spend.requests > 0 && (
+              /*
+                What it really cost, beside what it was quoted.
+
+                Shown together on purpose: the estimate above is a guess made
+                from byte counts, and this is what the provider said it
+                billed. A guess that is badly wrong is then visible rather
+                than believed for ever — and the measured bytes-per-token is
+                what the next estimate uses.
+              */
+              <div className="figy-dialog-note muted">
+                {spend.progress} Billed so far: {formatTokens(spend.tokens)} tokens over{" "}
+                {spend.requests} request{spend.requests === 1 ? "" : "s"},{" "}
+                {formatCost(spend.costUsd)}.
+                {spend.bytesPerToken !== null &&
+                  ` Measured at ${spend.bytesPerToken.toFixed(1)} bytes a token, which is what the estimate above now uses.`}
+              </div>
+            )}
+
             <div className="figy-dialog-note muted">
               The walk, the chunker and symbol search are local and cost nothing. Only
               the embedding half spends money, and only when the switch above is on.

@@ -545,6 +545,14 @@ export interface AtlasSettings {
   embedDimensions: number | null;
   /** Dollars per million tokens. Declared, because no API reports its price. */
   embedPricePerMillion: number | null;
+  /**
+   * How many embedding requests may be in flight at once.
+   *
+   * Settable because the right number depends on somebody's rate limit, not
+   * on anything this app can see. Clamped to 1–16 in Rust, so a hand-edited
+   * settings file cannot produce a run that indexes nothing for ever.
+   */
+  embedConcurrency: number;
 }
 
 export interface AtlasView extends AtlasSettings {
@@ -627,8 +635,50 @@ export function atlasStatus(surface: Surface): Promise<string> {
   return invoke<string>("atlas_status", { surface });
 }
 
-export function atlasForget(surface: Surface): Promise<void> {
-  return invoke<void>("atlas_forget", { surface });
+/**
+ * Forgets this project, in Milvus first and then here.
+ *
+ * Answers with a sentence rather than nothing, because the one case worth
+ * reporting is the one where Milvus could not be reached: the local index is
+ * gone either way, and the vectors left behind are something the person has
+ * to be told about rather than something to log.
+ */
+export function atlasForget(surface: Surface): Promise<string> {
+  return invoke<string>("atlas_forget", { surface });
+}
+
+/** What one project has actually cost, as against what it was quoted. */
+export interface AtlasSpend {
+  requests: number;
+  chunks: number;
+  /** Billed by the provider, not estimated from byte counts. */
+  tokens: number;
+  costUsd: number;
+  /** "4,101 of 6,272 chunks embedded". */
+  progress: string;
+  /** What this project really bills at, once a run has measured it. */
+  bytesPerToken: number | null;
+}
+
+/** `null` when no folder is open. */
+export function atlasSpend(surface: Surface): Promise<AtlasSpend | null> {
+  return invoke<AtlasSpend | null>("atlas_spend", { surface });
+}
+
+/**
+ * Sends this project to the embedding provider and into Milvus.
+ *
+ * The one call in this file that spends money. It resolves when the run is
+ * finished, not when it has started — the window put a price in front of
+ * somebody, so it owes them a way to tell a finished run from one that never
+ * began. Stop it with `atlasCancelEmbedding`; what is written stays written.
+ */
+export function atlasEmbed(surface: Surface): Promise<string> {
+  return invoke<string>("atlas_embed", { surface });
+}
+
+export function atlasCancelEmbedding(surface: Surface): Promise<void> {
+  return invoke<void>("atlas_cancel_embedding", { surface });
 }
 
 /* ─── Conversations, between runs ─────────────────────────────────────────── */

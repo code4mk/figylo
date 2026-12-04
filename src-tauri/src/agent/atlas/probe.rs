@@ -17,27 +17,27 @@
 //! revoked" is one, and the difference is whether the person closes the
 //! dialog knowing their next move.
 //!
-//! ## The version check, and why it is not here
+//! ## The version check, and where it came from
 //!
-//! The task list asks this phase for a Milvus **server-version** check,
-//! because hybrid search needs the built-in BM25 `Function`, which landed in
-//! 2.5. It is not here, and not from oversight: **Milvus has no documented
-//! REST endpoint that reports its version.** Every SDK gets it over gRPC —
-//! `get_server_version` in pymilvus, `getVersion` in the Node and Java
-//! clients — and this module deliberately does not pull `milvus-sdk-rust` in,
-//! because that is phase 6's dependency and phase 6 is not meant to start
-//! until this phase is done.
+//! The task list asks for a Milvus **server-version** check, because hybrid
+//! search needs the built-in BM25 `Function`, which landed in 2.5. Phase 5
+//! could not do it and said so: **Milvus has no documented REST endpoint that
+//! reports its version.** Every client reads it over gRPC, and phase 5
+//! deliberately did not pull a gRPC stack in for one field.
 //!
-//! What is checked instead is the thing the version was a proxy for: that
-//! the **v2 REST API answers**, which no server before 2.3 has. The real
-//! capability check — can this server do a BM25 `Function` — belongs beside
-//! the code that builds the collection, in phase 6, where failing it means
-//! something can be done about it.
+//! Phase 6 brings `milvus-sdk-rust`, so the check is real now. [`milvus()`]
+//! connects through [`super::store::Store::connect`], which asks the server
+//! what it is and refuses anything older than
+//! [`super::store::MINIMUM_SERVER`] with both versions in the sentence. The
+//! test and the indexer therefore fail in exactly the same place for exactly
+//! the same reason, which is the property worth having: a Test button that
+//! passes and an index that then fails is worse than no Test button.
 
 use serde::Serialize;
 use serde_json::json;
 
 use super::settings::AtlasSettings;
+use super::store::Store;
 
 /// How long either service gets before we call it unreachable.
 ///
@@ -84,74 +84,33 @@ fn client() -> Result<reqwest::Client, String> {
         .map_err(|error| format!("The HTTP client would not start: {error}"))
 }
 
-/// Asks Milvus to list its collections.
+/// Connects to Milvus, checks what it is, and lists its collections.
 ///
-/// The cheapest call that proves all three things worth proving: the host is
-/// reachable, the token is accepted, and the v2 API is there. Listing is
-/// read-only and creates nothing, which matters — a test button that left a
-/// collection behind would be a test nobody could run twice.
+/// Three things proved by two cheap calls: the host is reachable with the
+/// token given, the server is new enough to do what phase 7 needs, and the
+/// collection either exists or does not. Both calls are read-only and create
+/// nothing — a Test button that left a collection behind would be a test
+/// nobody could run twice.
+///
+/// It goes through [`Store::connect`] rather than reimplementing the
+/// handshake, so that passing this test and succeeding at an index are the
+/// same thing rather than two things that happen to agree today.
 pub async fn milvus(settings: &AtlasSettings, token: Option<&str>) -> Check {
     if settings.milvus_uri.trim().is_empty() {
         return Check::failed("No Milvus URI is set.");
     }
 
-    let client = match client() {
-        Ok(client) => client,
-        Err(error) => return Check::failed(error),
+    let store = match Store::connect(settings, token).await {
+        Ok(store) => store,
+        Err(why) => return Check::failed(why),
     };
 
-    let mut request = client
-        .post(settings.milvus_url("collections/list"))
-        .json(&json!({ "dbName": "default" }));
-    if let Some(token) = token.filter(|token| !token.trim().is_empty()) {
-        request = request.bearer_auth(token);
-    }
-
-    let response = match request.send().await {
-        Ok(response) => response,
-        Err(error) => return Check::failed(unreachable("Milvus", &settings.milvus_uri, &error)),
+    let listed = match store.collections().await {
+        Ok(names) => names,
+        Err(why) => return Check::failed(why),
     };
 
-    let status = response.status();
-    let body = response.text().await.unwrap_or_default();
-
-    if !status.is_success() {
-        return Check::failed(refused("Milvus", status.as_u16(), &body));
-    }
-
-    /*
-      Milvus answers 200 with a `code` in the body for application-level
-      failures — a wrong database, a token without rights — so the status
-      alone is not the answer. A test that reported success on a body saying
-      `{"code": 1800, ...}` would be worse than no test.
-    */
-    let parsed: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
-    if let Some(code) = parsed.get("code").and_then(serde_json::Value::as_i64) {
-        if code != 0 {
-            let said = parsed
-                .get("message")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or("no reason given");
-            return Check::failed(format!("Milvus answered but refused the request: {said}"));
-        }
-    }
-
-    let collections = parsed
-        .get("data")
-        .and_then(serde_json::Value::as_array)
-        .map(Vec::len)
-        .unwrap_or(0);
-
-    let has_ours = parsed
-        .get("data")
-        .and_then(serde_json::Value::as_array)
-        .is_some_and(|names| {
-            names
-                .iter()
-                .filter_map(serde_json::Value::as_str)
-                .any(|name| name == settings.milvus_collection)
-        });
-
+    let has_ours = listed.iter().any(|name| name == &settings.milvus_collection);
     let about_ours = if has_ours {
         format!("`{}` is already there.", settings.milvus_collection)
     } else {
@@ -162,8 +121,10 @@ pub async fn milvus(settings: &AtlasSettings, token: Option<&str>) -> Check {
     };
 
     Check::ok(format!(
-        "Connected. {collections} collection{} on this server — {about_ours}",
-        if collections == 1 { "" } else { "s" },
+        "Connected to Milvus {}. {} collection{} on this server — {about_ours}",
+        store.version,
+        listed.len(),
+        if listed.len() == 1 { "" } else { "s" },
     ))
 }
 

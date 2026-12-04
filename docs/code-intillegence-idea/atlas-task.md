@@ -6,17 +6,19 @@ document is the argument; this one is the order and the state.
 Same rule as [`../figy-harness-plan/TASKS.md`](../figy-harness-plan/TASKS.md):
 **checked means written and tested.** A task with no test is not done.
 
-**Where it stands (2026-12-05): phase 0 settled, phases 1–5 written and
-green.** `cargo test --lib` is **815 passing**, `npm test` **881**, clippy is
+**Where it stands (2026-12-05): phase 0 settled, phases 1–6 written and
+green.** `cargo test --lib` is **877 passing**, `npm test` **881**, clippy is
 clean and `tsc` is clean. It indexes this repository — 497 files, 5,293
 symbols, 6,272 chunks — a second scan reads nothing, `atlas_symbol` answers
 questions asked in words, and every session opens with a 100-token card
 saying what the project is. **Phases 1–4 are done, which is the line the plan
-said had to be useful on its own before anything is spent**, and phase 5 now
-lets somebody configure the paid half, test both ends of it, and see what it
-would cost before deciding. Two items in phase 2 stay open, and two in phase
-5 are `[!]` on the Milvus SDK that phase 6 brings; the reasons are written
-where they sit.
+said had to be useful on its own before anything is spent.** Phase 5 lets
+somebody configure the paid half, test both ends of it, and see what it would
+cost before deciding; phase 6 is the engine that spends it — embedder, Milvus
+schema, and a resumable run — written and tested as far as it can be without
+a server. Two items in phase 2 stay open, phase 5's version check is now
+closed by phase 6, and what remains `[!]` is the live run itself: it needs a
+Milvus 2.5+ and a funded key, which is what phase 6 was always blocked on.
 
 Phases 1–4 are local, add no network call and (bar `sha2`, already in the lock
 file) no dependency; they are useful on their own whether or not anyone ever
@@ -428,11 +430,11 @@ key in it.
       the ledger, never a log. `Credential::MilvusToken` and
       `Credential::EmbeddingKey`, under account `figy-atlas`
 - [x] **Test connection** for Milvus, reporting a sentence a person can act on
-- [!] …**including the server-version check** — waits on phase 6. Milvus
-      publishes **no REST version endpoint**; the version is reachable only
-      over gRPC, which arrives with `milvus-sdk-rust` in the next phase.
-      `probe::milvus` lists collections instead, which proves reach and
-      credentials but not the version
+- [x] …**including the server-version check** — was `[!]` on phase 6 and is
+      now closed by it. Milvus publishes **no REST version endpoint**; the
+      version is reachable only over gRPC, which arrived with
+      `milvus-sdk-rust`. `probe::milvus` now connects through
+      `store::Store::connect`, which asks and refuses anything below 2.5
 - [x] OpenAI key validated with one cheap call before it is accepted — one
       word embedded, and the vector's own length is the dimension count
 - [x] Per-project row: chunk count, indexed-at, **Index** / **Re-index** /
@@ -441,8 +443,12 @@ key in it.
       estimated dollars, and the two destinations by name. Nothing is estimated
       after the fact: the walk and the chunker have already run
 - [x] **Forget this project** deletes the SQLite rows
-- [!] …**and the Milvus partition** — waits on phase 6, which is what first
-      puts anything in one
+- [x] …**and the Milvus partition** — closed by phase 6.
+      `Indexer::forget_everywhere` deletes the remote rows first and the
+      local ones second, because `manifest` is the only record of which
+      remote rows are this project's. **An unreachable Milvus does not stop
+      the local half**: the person asked for the project to be forgotten, and
+      the orphans are reported in the sentence rather than hidden
 - [x] **Feature off ⇒ the tools that would spend money are not in
       `registry()` at all** — decided once at session start and frozen.
       See the conflict below for why that is not every `atlas_` tool
@@ -496,49 +502,109 @@ cost them, and decide not to — without a byte having left the machine.
 
 ---
 
-## 6 · Milvus and the OpenAI embedder
+## 6 · Milvus and the OpenAI embedder — **written and green; the live run is `[!]`**
 
-The engine room. `[!]` on everything here until there is a Milvus to talk to
-and a funded key.
+The engine room.
 
-- [ ] `milvus-sdk-rust = "3"` added, using `ClientV2`
-- [ ] Server version checked at connect; a mismatch names the version found and
-      the version needed, **in settings**, not as a runtime failure on turn 9
-- [ ] Collection created: `id`, `workspace` (partition key), `path`, `symbol`,
+**Where it stands (2026-12-05):** `cargo test --lib` **877 passing**, `npm
+test` **881**, clippy clean in every touched file, typecheck clean. Every
+piece is written and tested as far as it can be tested without a server — and
+the retry loop is tested against a **real socket**, not a mock. What is left
+`[!]` is the one thing that genuinely needs a Milvus and a funded key: the
+end-to-end run.
+
+- [x] `milvus-sdk-rust = "3.0.5"` added, using `ClientV2`. **It is not a
+      small dependency** — 36 crates, `tonic` and `prost` among them, and a
+      second TLS stack in `rustls` beside the `native-tls` everything else
+      uses. Weighed against doing it over the v2 REST API with the `reqwest`
+      already here, which is how phase 5's Test button worked and which costs
+      nothing new. REST loses on one point and it is decisive: **there is no
+      REST endpoint for the server version**, and a version we cannot read is
+      a version we cannot refuse. The failure then arrives as a collection
+      that will not create, mid-index, in front of somebody who has already
+      paid to embed half their repository. Pinned to a patch version, not
+      `"3"`, because `tonic` is pinned with `=` inside it
+- [x] Server version checked at connect; a mismatch names the version found
+      and the version needed, **in settings**, not as a runtime failure on
+      turn 9. This also closes phase 5's `[!]` — `probe::milvus` now goes
+      through `Store::connect`, so the Test button and the indexer fail in
+      the same place for the same reason
+- [x] Collection created: `id`, `workspace` (partition key), `path`, `symbol`,
       `kind`, `lang`, `start_line`, `end_line`, `text` (`enable_analyzer`),
       `text_sparse` (`SPARSE_FLOAT_VECTOR`), `dense` (`FLOAT_VECTOR`)
-- [ ] `Function { type: BM25, input: ["text"], output: ["text_sparse"] }` —
+- [x] `Function { type: BM25, input: ["text"], output: ["text_sparse"] }` —
       **Milvus builds the sparse vector; we never ship a tokeniser**
-- [ ] Indexes: `HNSW` + `COSINE` on `dense`; `SPARSE_INVERTED_INDEX` + `BM25`
+- [x] Indexes: `HNSW` + `COSINE` on `dense`; `SPARSE_INVERTED_INDEX` + `BM25`
       with `DAAT_MAXSCORE` on `text_sparse`
-- [ ] **Deterministic ids** — `sha256(path ‖ symbol ‖ content_hash)` — so
-      insert is idempotent and an interrupted run leaves no orphans
-- [ ] Re-index a file: delete by filter `path == … && workspace == …`, then
-      insert
-- [ ] `agent/atlas/embed.rs` — OpenAI on the `reqwest` client already shipped
-- [ ] **Batch by token count, not item count.** 2,048 inputs *or* 300,000
-      tokens, whichever binds first — at ~500 tokens a chunk that is ~600
-      chunks, and a batcher counting items starts taking 400s on a repository
-      of large functions
-- [ ] Inputs over 8,192 tokens split, never truncated
-- [ ] 429 and 5xx retried with exponential backoff and jitter; a rate limit is
-      not a failed index
-- [ ] **Re-normalise when `dimensions` shortened the vector** — full-length v3
-      vectors are unit length, shortened ones are not, and `COSINE` assumes
-      they are. Mandatory, because the field is the user's to set: one line,
-      and retrieval is quietly wrong without it
-- [ ] Bounded, configurable concurrency — this runs while somebody is working
-- [ ] Model and dimension written to `state`; changing either forces an
-      announced rebuild with its cost shown, never a silent degradation
-- [ ] **Embedding tokens and dollars recorded in `agent/ledger.rs`** beside
-      completion tokens
-- [ ] Test: a corpus of large functions batches without exceeding either limit
-- [ ] Test: the same chunk indexed twice produces one row
-- [ ] Test: a run killed halfway resumes and converges to the same row count
-- [ ] Test: a 429 is retried and the index completes
+- [x] **Deterministic ids** — `sha256(path ‖ symbol ‖ line ‖ text)`, from
+      phase 2 — so a re-index overwrites rather than duplicates, and an
+      interrupted run leaves no orphans. See the correction below: it is
+      `upsert` that makes this idempotent, not `insert`
+- [x] Re-index a file: delete by filter `path == … && workspace == …`, then
+      write
+- [x] `agent/atlas/embed.rs` — OpenAI on the `reqwest` client already shipped
+- [x] **Batch by token count, not item count.** 2,048 inputs *or* 300,000
+      tokens, whichever binds first
+- [x] Inputs over 8,192 tokens split, never truncated; the pieces are
+      averaged back into one vector
+- [x] 429 and 5xx retried with exponential backoff and full jitter; a rate
+      limit is not a failed index. 4xx that will not improve is **not**
+      retried
+- [x] **Re-normalise when `dimensions` shortened the vector** — applied to
+      every vector unconditionally, because a conditional here is wrong the
+      first time a provider changes its mind
+- [x] Bounded, configurable concurrency — `embed_concurrency`, clamped 1–16
+      where it is read rather than at the form
+- [x] Model and dimension written to `state`; changing either forces an
+      announced rebuild, never a silent degradation
+- [x] **Embedding tokens and dollars recorded in `agent/ledger.rs`** beside
+      completion tokens, in their own table
+- [x] Test: a corpus of large functions batches without exceeding either limit
+- [x] Test: the same chunk indexed twice produces one row
+- [x] Test: a run killed halfway resumes and converges to the same row count
+- [x] Test: a 429 is retried and the index completes — **against a real
+      socket**, because what is being tested is the client's retry path and a
+      mock that stands in for the client tests neither
+- [x] Test: the switch being off stops it before a socket opens, timed rather
+      than asserted on a string
+- [!] **Acceptance: index this repository for real** — waits on a Milvus 2.5+
+      and a funded key, which is what this phase was always `[!]` for
 
-**Acceptance:** index this repository for about **$0.08**, with the ledger
-agreeing with the estimate to within 10%.
+**The correction that mattered most: `insert` is not idempotent.** This file
+said *"deterministic ids so insert is idempotent"*. The first half is right
+and the second is not. **Milvus `insert` does not replace a row with a
+duplicate primary key** — it keeps both, and a query returns whichever
+segment answers first. A re-index would have doubled the collection instead
+of refreshing it, with nothing anywhere reporting a problem. `store::Store`
+uses `upsert`. The deterministic id is what makes *that* work; it was never
+`insert` that made it idempotent.
+
+**Three decisions this phase had to make that the plan did not cover:**
+
+> **Delete-then-write, not upsert alone.** A file that *lost* a function has
+> rows nothing will ever write over, so the index keeps answering with code
+> that is not there. That is the failure an index has and a grep does not,
+> and the one people lose trust over. Every file's rows go before its new
+> ones arrive.
+>
+> **Mark after the write, never before.** The queue is
+> `manifest.embedded_at IS NULL` and nothing else. Marked first, a run that
+> dies between the mark and the write loses chunks silently and for ever.
+> Marked after, the worst case is paying for one batch twice — a fraction of
+> a cent, converging on the same rows because the id is deterministic.
+>
+> **Three bytes to the token here, four in the dialog.** `settings.rs` counts
+> four, which is about right for prose and a little optimistic for code; fine
+> for a price with the word "about" next to it. It is not fine for a hard
+> limit, where going over is a rejected request rather than a rounding error.
+> So `embed.rs` uses three. The dialog's guess is then **corrected by
+> measurement** — the provider reports what it billed, and the real ratio is
+> stored per project and used for the next estimate.
+
+**What the window gained:** an **Embed and store** button that appears only
+when the switch is on, a Stop beside it, and a line showing what has actually
+been billed against what was quoted — including the measured bytes-per-token,
+so a bad guess is visible rather than believed.
 
 ---
 

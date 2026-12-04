@@ -85,6 +85,13 @@ pub struct AtlasSettings {
     /// Dollars per million tokens, declared by the user. See the module docs
     /// for why this is not discovered.
     pub embed_price_per_million: Option<f64>,
+    /// How many embedding requests may be in flight at once.
+    ///
+    /// Settable because the right number depends on somebody's rate limit,
+    /// not on anything this app can see. Clamped where it is read — see
+    /// `run::concurrency` — because a settings file is editable by hand and
+    /// zero would index nothing, for ever, silently.
+    pub embed_concurrency: usize,
 }
 
 impl Default for AtlasSettings {
@@ -97,6 +104,7 @@ impl Default for AtlasSettings {
             embed_model: DEFAULT_EMBED_MODEL.to_string(),
             embed_dimensions: None,
             embed_price_per_million: Some(SUGGESTED_PRICE_PER_MILLION),
+            embed_concurrency: super::embed::DEFAULT_CONCURRENCY,
         }
     }
 }
@@ -148,13 +156,6 @@ impl AtlasSettings {
         format!("{}/embeddings", self.embed_base_url.trim_end_matches('/'))
     }
 
-    /// The Milvus REST endpoint for `path`, e.g. `collections/list`.
-    pub fn milvus_url(&self, path: &str) -> String {
-        format!(
-            "{}/v2/vectordb/{path}",
-            self.milvus_uri.trim_end_matches('/')
-        )
-    }
 }
 
 /// What the first index of a project will cost, worked out before it starts.
@@ -230,7 +231,7 @@ impl Estimate {
 /// The host alone, because that is the part that answers "who is this going
 /// to". A URL with a path and a port is harder to read at the moment it most
 /// needs reading.
-fn host_of(url: &str) -> String {
+pub fn host_of(url: &str) -> String {
     let without_scheme = url
         .split_once("://")
         .map(|(_, rest)| rest)
@@ -336,15 +337,6 @@ mod tests {
         assert_eq!(settings.embeddings_url(), want);
         settings.embed_base_url = "https://api.openai.com/v1///".into();
         assert_eq!(settings.embeddings_url(), want);
-    }
-
-    #[test]
-    fn the_milvus_url_is_the_documented_v2_rest_path() {
-        let settings = configured();
-        assert_eq!(
-            settings.milvus_url("collections/list"),
-            "https://in01-abc.aws.zillizcloud.com:19530/v2/vectordb/collections/list"
-        );
     }
 
     #[test]

@@ -96,6 +96,23 @@ tree-sitter-typescript = "0.23.2"
 tree-sitter-javascript = "0.25.0"
 tree-sitter-python = "0.25.0"
 tree-sitter-go = "0.25.0"
+# Figy Atlas's vector store. The official client, and the only one that
+# speaks the parts of Milvus this needs: the server-side BM25 `Function`
+# (so we never ship a tokeniser) and `hybrid_search` for phase 7.
+#
+# **It is not a small dependency: 36 crates, tonic and prost among them, and
+# a second TLS stack in rustls beside the native-tls everything else uses.**
+# That was weighed against doing it over Milvus's v2 REST API with the
+# `reqwest` already here, which is how phase 5's Test button worked. REST
+# would have cost nothing new and could not do one thing: **report the server
+# version**, which has no REST endpoint at all. Hybrid search needs Milvus
+# 2.5 or newer, and a version we cannot read is a version we cannot refuse —
+# the failure then arrives as a collection that will not create, mid-index,
+# in front of somebody who has already paid to embed half their repository.
+#
+# Pinned to a patch version rather than "3", because tonic is itself pinned
+# with `=` inside it and a silent minor bump would move our whole gRPC stack.
+milvus-sdk-rust = "3.0.5"
 
 # Job objects, so stopping a language server kills the whole tree. Every
 # Node-based server is a `.cmd` shim on Windows, which means the process we

@@ -30,6 +30,7 @@ use tokio::sync::oneshot;
 use crate::agent::ask::{Asker, Desk, Question};
 use crate::agent::atlas::probe;
 use crate::agent::atlas::service::Indexer;
+use crate::agent::atlas::run as atlas_run;
 use crate::agent::atlas::settings::{AtlasSettings, Estimate};
 use crate::secrets::{self, Credential, ATLAS_ACCOUNT};
 use crate::agent::code::{Ask, Bridge, Lsp};
@@ -806,6 +807,143 @@ pub async fn atlas_estimate(
     Ok(atlas(&app, &state, &root).map(|indexer| indexer.estimate(&settings)))
 }
 
+/// What this project has actually cost, and how much of it is in Milvus.
+///
+/// The counterpart to `atlas_estimate`, and the pair is the point: one is a
+/// guess made from byte counts before anything happened, the other is what
+/// the provider said it billed. Shown side by side, a guess that is badly
+/// wrong is visible instead of being believed for ever.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AtlasSpend {
+    #[serde(flatten)]
+    pub totals: crate::agent::ledger::EmbeddingTotals,
+    /// "4,101 of 6,272 chunks embedded", for somebody reading a pane.
+    pub progress: String,
+    /// Bytes per token this project really bills at, once a run has
+    /// measured it. `None` until one has.
+    pub bytes_per_token: Option<f64>,
+}
+
+#[tauri::command(async)]
+pub async fn atlas_spend(
+    app: AppHandle,
+    state: State<'_, AgentState>,
+    window: Window,
+    workspace: State<'_, Workspace>,
+    surface: Surface,
+) -> Result<Option<AtlasSpend>, String> {
+    let Some(root) = workspace.root(&key(window.label(), surface)) else {
+        return Ok(None);
+    };
+    let Some(indexer) = atlas(&app, &state, &root) else {
+        return Ok(None);
+    };
+
+    let id = indexer.workspace().to_string();
+    Ok(Some(AtlasSpend {
+        totals: ledger(&app, &state)
+            .map(|ledger| ledger.embedding_totals(&id))
+            .transpose()?
+            .unwrap_or_default(),
+        progress: indexer.embedding_line(),
+        bytes_per_token: indexer
+            .atlas()
+            .db()
+            .state(&id, atlas_run::BYTES_PER_TOKEN_KEY)?
+            .and_then(|stored| stored.parse().ok()),
+    }))
+}
+
+/// Sends this project's chunks to the embedding provider and into Milvus.
+///
+/// **The one command in this file that spends money**, so it reads the switch
+/// itself rather than trusting whoever called it, and it refuses rather than
+/// half-doing anything if the form is incomplete.
+///
+/// It runs to completion before answering. That is deliberate: the window
+/// put a confirmation in front of somebody with a price on it, and a command
+/// that returned instantly would leave them with no way to tell a run that
+/// finished from one that never started. `atlas_cancel_embedding` is how it
+/// is stopped, and the manifest means stopping costs only what was in flight.
+#[tauri::command(async)]
+pub async fn atlas_embed(
+    app: AppHandle,
+    state: State<'_, AgentState>,
+    window: Window,
+    workspace: State<'_, Workspace>,
+    surface: Surface,
+) -> Result<String, String> {
+    let settings = current(&app, &state)?.unwrap_or_default().atlas;
+    if !settings.enabled {
+        return Err(
+            "Atlas is switched off. Nothing is sent anywhere until it is on.".to_string()
+        );
+    }
+
+    let Some(root) = workspace.root(&key(window.label(), surface)) else {
+        return Err("no folder is open".to_string());
+    };
+    let Some(indexer) = atlas(&app, &state, &root) else {
+        return Err("the index could not be opened".to_string());
+    };
+
+    let run = atlas_run::Run {
+        settings,
+        milvus_token: secrets::read(Credential::MilvusToken, ATLAS_ACCOUNT)
+            .unwrap_or_default(),
+        embedding_key: secrets::read(Credential::EmbeddingKey, ATLAS_ACCOUNT)
+            .unwrap_or_default()
+            .unwrap_or_default(),
+    };
+
+    let ledger = ledger(&app, &state);
+    let done = indexer
+        .embed(&run, ledger.as_deref(), &|_| {})
+        .await?;
+
+    Ok(sentence(&done))
+}
+
+/// What a finished run comes to, in words.
+fn sentence(done: &atlas_run::Done) -> String {
+    if done.chunks == 0 {
+        return "Nothing to embed — everything is already in Milvus.".to_string();
+    }
+    let rebuilt = if done.rebuilt {
+        " The model or the vector width had changed, so everything was rebuilt."
+    } else {
+        ""
+    };
+    let money = if done.cost_usd >= 0.01 {
+        format!("${:.2}", done.cost_usd)
+    } else {
+        format!("${:.4}", done.cost_usd)
+    };
+    format!(
+        "Embedded {} chunks across {} files — {} tokens, {money}.{rebuilt}",
+        done.chunks, done.files, done.tokens
+    )
+}
+
+/// Stops a run in flight. What is written stays written.
+#[tauri::command(async)]
+pub async fn atlas_cancel_embedding(
+    app: AppHandle,
+    state: State<'_, AgentState>,
+    window: Window,
+    workspace: State<'_, Workspace>,
+    surface: Surface,
+) -> Result<(), String> {
+    let Some(root) = workspace.root(&key(window.label(), surface)) else {
+        return Ok(());
+    };
+    if let Some(indexer) = atlas(&app, &state, &root) {
+        indexer.stop_embedding();
+    }
+    Ok(())
+}
+
 /// Starts a scan, or picks up where the files have moved since the last one.
 ///
 /// This is both the **Index** and the **Re-index** button, because on a
@@ -853,7 +991,13 @@ pub async fn atlas_status(
         .unwrap_or_default())
 }
 
-/// Drops everything the atlas holds about this project.
+/// Drops everything the atlas holds about this project, in both places.
+///
+/// Milvus first, then SQLite, because `manifest` is the only record of which
+/// remote rows belong to this project — see `Indexer::forget_everywhere`,
+/// which also explains why an unreachable Milvus does not stop the local
+/// half. Returns the sentence, because "we left your vectors behind" is
+/// something the person has to be told rather than something to log.
 #[tauri::command(async)]
 pub async fn atlas_forget(
     app: AppHandle,
@@ -861,14 +1005,29 @@ pub async fn atlas_forget(
     window: Window,
     workspace: State<'_, Workspace>,
     surface: Surface,
-) -> Result<(), String> {
+) -> Result<String, String> {
     let Some(root) = workspace.root(&key(window.label(), surface)) else {
-        return Ok(());
+        return Ok(String::new());
     };
-    if let Some(indexer) = atlas(&app, &state, &root) {
+    let Some(indexer) = atlas(&app, &state, &root) else {
+        return Ok(String::new());
+    };
+
+    let settings = current(&app, &state)?.unwrap_or_default().atlas;
+    // Only reach for Milvus when there is a configured Milvus to reach for.
+    // An atlas that was never switched on has nothing out there, and trying
+    // would mean a connection timeout in front of somebody pressing Forget.
+    if !settings.usable() {
         indexer.forget()?;
+        return Ok("Forgotten.".to_string());
     }
-    Ok(())
+
+    let run = atlas_run::Run {
+        settings,
+        milvus_token: secrets::read(Credential::MilvusToken, ATLAS_ACCOUNT).unwrap_or_default(),
+        embedding_key: String::new(),
+    };
+    indexer.forget_everywhere(&run).await
 }
 
 /* ─── A turn ─────────────────────────────────────────────────────────────── */

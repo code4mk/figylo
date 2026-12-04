@@ -36,6 +36,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use super::parse::Symbol;
+use super::store::Store;
 use super::{Atlas, ScanReport, Watch};
 
 /// Where an index has got to.
@@ -100,6 +101,14 @@ pub struct Indexer {
     /// not block a tool call.
     busy: AtomicBool,
     cancel: Arc<AtomicBool>,
+    /// The embedding run's own stop flag, separate from the scan's.
+    ///
+    /// Sharing one would have made them interfere in both directions:
+    /// `start` clears the flag, so beginning a scan would quietly resume an
+    /// embedding run somebody had just stopped — and stopping an embedding
+    /// run would cancel a scan that had nothing to do with it. Two flags,
+    /// two meanings.
+    stop_embedding: Arc<AtomicBool>,
 }
 
 impl Indexer {
@@ -125,6 +134,7 @@ impl Indexer {
             state: Mutex::new(State::Cold),
             busy: AtomicBool::new(false),
             cancel: Arc::new(AtomicBool::new(false)),
+            stop_embedding: Arc::new(AtomicBool::new(false)),
         })
     }
 
@@ -230,6 +240,16 @@ impl Indexer {
         self.cancel.store(true, Ordering::Release);
     }
 
+    /// Stops an embedding run in flight.
+    ///
+    /// Everything already written stays written, and the manifest already
+    /// says so — see [`super::run`]. The next run picks up from there
+    /// without being told anything, which is why this is a plain flag and
+    /// not a rollback.
+    pub fn stop_embedding(&self) {
+        self.stop_embedding.store(true, Ordering::Release);
+    }
+
     /// The project card for the frozen prefix. See [`super::map`].
     ///
     /// Built from the database when there is one, and from a bare walk when
@@ -286,18 +306,105 @@ impl Indexer {
         )
     }
 
-    /// Drops everything the atlas holds about this project.
+    /// Drops everything the atlas holds about this project, locally.
     ///
-    /// The SQLite half only. The Milvus partition is phase 6's to delete,
-    /// and until it exists there is nothing there to drop — but **the order
-    /// matters when it does**: remote first, then local, because `manifest`
-    /// is the only record of which remote rows belong to this project. Lose
-    /// it first and the vectors become orphans nobody will ever look for.
+    /// The SQLite half only. Prefer [`Self::forget_everywhere`] when the
+    /// atlas is configured: **the order matters**, and it is remote first,
+    /// then local, because `manifest` is the only record of which remote rows
+    /// belong to this project. Lose it first and the vectors in Milvus become
+    /// orphans nobody will ever look for.
+    ///
+    /// This still exists on its own because forgetting a project whose Milvus
+    /// is switched off, unreachable, or never configured has to work anyway.
     pub fn forget(&self) -> Result<(), String> {
         self.stop();
+        // Both, because a run still in flight would write rows back into a
+        // project somebody has just asked to be rid of.
+        self.stop_embedding();
         self.atlas.db().forget(&self.workspace)?;
         self.set(State::Cold);
         Ok(())
+    }
+
+    /// Drops the vectors first, then everything local.
+    ///
+    /// A failure to reach Milvus **does not** stop the local half. The person
+    /// asked for this project to be forgotten; leaving a full index on their
+    /// machine because a server was down is refusing the request to protect
+    /// rows they have already said they do not want. The orphans are reported
+    /// in the returned message rather than hidden, because they cost storage
+    /// on somebody's cluster and nothing else will ever mention them again.
+    pub async fn forget_everywhere(&self, run: &super::run::Run) -> Result<String, String> {
+        let remote = match Store::connect(&run.settings, run.milvus_token.as_deref()).await {
+            Ok(store) => store.forget_workspace(&self.workspace).await.err(),
+            Err(why) => Some(why),
+        };
+        self.forget()?;
+
+        Ok(match remote {
+            None => "Forgotten, here and in Milvus.".to_string(),
+            Some(why) => format!(
+                "Forgotten here. The vectors in Milvus were left behind — {why}. \
+                 Re-indexing this project will overwrite them; deleting it another \
+                 way will not."
+            ),
+        })
+    }
+
+    /// Embeds whatever this project still owes Milvus.
+    ///
+    /// Everything it needs that is not in the database arrives in `run` —
+    /// the settings and the two credentials — because this type deliberately
+    /// knows nothing about keychains or settings files. See
+    /// [`super::run::Run::go`] for what it actually does.
+    pub async fn embed(
+        &self,
+        run: &super::run::Run,
+        ledger: Option<&crate::agent::ledger::Ledger>,
+        progress: &(dyn Fn(&super::run::Done) + Sync),
+    ) -> Result<super::run::Done, String> {
+        self.stop_embedding.store(false, Ordering::Release);
+        let cancel = Arc::clone(&self.stop_embedding);
+        let cancelled = move || cancel.load(Ordering::Acquire);
+        run.go(
+            &self.atlas,
+            &self.root,
+            &self.workspace,
+            ledger,
+            &cancelled,
+            progress,
+        )
+        .await
+    }
+
+    /// How much of this project is in Milvus, as a sentence.
+    ///
+    /// Separate from [`Self::status`], which goes into a model's first
+    /// message and must stay as short as it is. This is for a person looking
+    /// at a settings pane, where "4,101 of 6,272 chunks embedded" is the
+    /// thing they want and one more line costs nothing.
+    pub fn embedding_line(&self) -> String {
+        let database = self.atlas.db();
+        let total = database.chunk_count(&self.workspace).unwrap_or(0);
+        let done = database.embedded_count(&self.workspace).unwrap_or(0);
+
+        if total == 0 {
+            return "Nothing chunked yet.".to_string();
+        }
+        if done == 0 {
+            return format!(
+                "{} chunks, none embedded yet.",
+                super::map::thousands(total)
+            );
+        }
+        if done >= total {
+            return format!("All {} chunks embedded.", super::map::thousands(total));
+        }
+        format!(
+            "{} of {} chunks embedded.",
+            super::map::thousands(done),
+            super::map::thousands(total)
+        )
     }
 
     /// Declarations matching a question in words. Empty while indexing —
@@ -503,6 +610,54 @@ mod tests {
         assert!(indexer.search("refresh token", None, 10).unwrap().is_empty());
         assert_eq!(indexer.state(), State::Cold);
         assert_eq!(indexer.estimate(&Default::default()).chunks, 0);
+    }
+
+    #[test]
+    fn stopping_an_embedding_run_does_not_stop_a_scan() {
+        /*
+          Two flags, and this is why. With one, `start` clearing it would
+          quietly resume an embedding run somebody had just stopped, and
+          stopping that run would cancel a scan that had nothing to do with
+          it. Both directions, both wrong.
+        */
+        let indexer = Arc::new(Indexer::in_memory(project("two-flags")).unwrap());
+        indexer.stop_embedding();
+
+        // The scan is unaffected and still completes.
+        indexer.start();
+        assert!(settled(&indexer).is_ready());
+
+        // And the other way round: stopping a scan leaves the embedding
+        // flag where it was.
+        indexer.stop();
+        assert!(indexer.stop_embedding.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn a_project_with_nothing_chunked_says_so_rather_than_showing_a_zero() {
+        let indexer = Indexer::in_memory(project("embedding-line")).unwrap();
+        assert_eq!(indexer.embedding_line(), "Nothing chunked yet.");
+    }
+
+    #[test]
+    fn the_embedding_line_counts_what_is_really_in_milvus() {
+        let indexer = Arc::new(Indexer::in_memory(project("embedded-count")).unwrap());
+        indexer.start();
+        settled(&indexer);
+
+        assert!(indexer.embedding_line().contains("none embedded yet"), "{}", indexer.embedding_line());
+
+        let database = indexer.atlas().db();
+        let workspace = indexer.workspace().to_string();
+        let mut ids: Vec<String> = Vec::new();
+        for path in database.files_to_embed(&workspace, 100).unwrap() {
+            for row in database.chunks_of(&workspace, &path).unwrap() {
+                ids.push(row.chunk_id);
+            }
+        }
+        database.mark_embedded(&workspace, &ids).unwrap();
+
+        assert!(indexer.embedding_line().starts_with("All "), "{}", indexer.embedding_line());
     }
 
     #[test]

@@ -122,6 +122,17 @@ pub struct Totals {
     pub largest_tool_result: u32,
 }
 
+/// What one project's index has cost, as against what it was quoted.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EmbeddingTotals {
+    pub requests: u32,
+    pub chunks: u64,
+    /// Billed, not estimated.
+    pub tokens: u64,
+    pub cost_usd: f64,
+}
+
 pub struct Ledger {
     connection: Mutex<Connection>,
 }
@@ -158,7 +169,27 @@ impl Ledger {
                    wall_ms             INTEGER NOT NULL,
                    at                  INTEGER NOT NULL
                  );
-                 CREATE INDEX IF NOT EXISTS turns_by_session ON turns(session_id);",
+                 CREATE INDEX IF NOT EXISTS turns_by_session ON turns(session_id);
+
+                 -- What the atlas spent, beside what the model spent.
+                 --
+                 -- A second table rather than a column on `turns`, because an
+                 -- embedding run is not a turn: it belongs to a project, not
+                 -- to a session, and it happens while nobody is asking
+                 -- anything. Folded into `turns` it would have to invent a
+                 -- session to belong to, and every per-turn average in the
+                 -- window would quietly include a row that is not a turn.
+                 CREATE TABLE IF NOT EXISTS embeddings (
+                   id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                   workspace  TEXT    NOT NULL,
+                   model      TEXT    NOT NULL,
+                   chunks     INTEGER NOT NULL,
+                   tokens     INTEGER NOT NULL,
+                   cost_usd   REAL    NOT NULL,
+                   at         INTEGER NOT NULL
+                 );
+                 CREATE INDEX IF NOT EXISTS embeddings_by_workspace
+                   ON embeddings(workspace);",
             )
             .map_err(|e| format!("The agent ledger would not open: {e}"))?;
 
@@ -207,6 +238,61 @@ impl Ledger {
             )
             .map_err(|e| format!("The agent ledger would not write: {e}"))?;
         Ok(cost)
+    }
+
+    /// Writes down one embedding request, and what it cost.
+    ///
+    /// **Per request, not per run.** A run that is cancelled, or that dies
+    /// with the laptop lid, has still been billed for everything it sent, and
+    /// a ledger that only writes at the end would show nothing for it. The
+    /// cost of a row per request is a few hundred rows for a whole
+    /// repository.
+    ///
+    /// `tokens` is what the provider says it billed, never what we estimated.
+    /// That is the entire point of recording it: the estimate in the settings
+    /// dialog is a guess from byte counts, and this is the thing that can
+    /// show the guess to be wrong.
+    pub fn record_embedding(
+        &self,
+        workspace: &str,
+        model: &str,
+        chunks: u64,
+        tokens: u64,
+        price_per_million: Option<f64>,
+    ) -> Result<f64, String> {
+        let cost = price_per_million
+            .map(|price| tokens as f64 / 1_000_000.0 * price)
+            .unwrap_or(0.0);
+        let connection = self.connection.lock().map_err(|e| e.to_string())?;
+        connection
+            .execute(
+                "INSERT INTO embeddings (workspace, model, chunks, tokens, cost_usd, at)
+                 VALUES (?1,?2,?3,?4,?5,?6)",
+                params![workspace, model, chunks, tokens, cost, now_ms()],
+            )
+            .map_err(|e| format!("The agent ledger would not write: {e}"))?;
+        Ok(cost)
+    }
+
+    /// What the atlas has spent on one project, all told.
+    pub fn embedding_totals(&self, workspace: &str) -> Result<EmbeddingTotals, String> {
+        let connection = self.connection.lock().map_err(|e| e.to_string())?;
+        connection
+            .query_row(
+                "SELECT COUNT(*), COALESCE(SUM(chunks),0), COALESCE(SUM(tokens),0),
+                        COALESCE(SUM(cost_usd),0)
+                 FROM embeddings WHERE workspace = ?1",
+                params![workspace],
+                |row| {
+                    Ok(EmbeddingTotals {
+                        requests: row.get(0)?,
+                        chunks: row.get(1)?,
+                        tokens: row.get(2)?,
+                        cost_usd: row.get(3)?,
+                    })
+                },
+            )
+            .map_err(|e| format!("The agent ledger would not read: {e}"))
     }
 
     pub fn totals(&self, session_id: &str) -> Result<Totals, String> {
@@ -373,5 +459,52 @@ mod tests {
         let totals = ledger.totals("s1").unwrap();
         assert_eq!(totals.hit_rate, 0);
         assert_eq!(totals.turns, 20);
+    }
+
+    #[test]
+    fn what_the_atlas_spent_is_recorded_per_request_and_adds_up() {
+        // Per request rather than per run: a run killed by a closing lid has
+        // still been billed for everything it sent.
+        let ledger = Ledger::in_memory().unwrap();
+        for _ in 0..3 {
+            ledger
+                .record_embedding("ws", "text-embedding-3-small", 2_000, 500_000, Some(0.02))
+                .unwrap();
+        }
+
+        let totals = ledger.embedding_totals("ws").unwrap();
+        assert_eq!(totals.requests, 3);
+        assert_eq!(totals.chunks, 6_000);
+        assert_eq!(totals.tokens, 1_500_000);
+        assert!((totals.cost_usd - 0.03).abs() < 1e-9, "{totals:?}");
+    }
+
+    #[test]
+    fn one_project_s_spend_is_not_another_s() {
+        let ledger = Ledger::in_memory().unwrap();
+        ledger.record_embedding("a", "m", 1, 1_000, Some(1.0)).unwrap();
+        ledger.record_embedding("b", "m", 1, 9_000, Some(1.0)).unwrap();
+
+        assert_eq!(ledger.embedding_totals("a").unwrap().tokens, 1_000);
+        assert_eq!(ledger.embedding_totals("b").unwrap().tokens, 9_000);
+        // A project nobody has indexed reads as zero, not as an error.
+        assert_eq!(ledger.embedding_totals("c").unwrap(), EmbeddingTotals::default());
+    }
+
+    #[test]
+    fn with_no_price_set_the_tokens_are_still_recorded() {
+        /*
+          The thing that makes an unpriced run recoverable. The provider
+          reports tokens whether or not anybody has typed a price; recording
+          them means somebody who sets the price afterwards can work out what
+          it cost, where a ledger that skipped the row could not.
+        */
+        let ledger = Ledger::in_memory().unwrap();
+        let cost = ledger.record_embedding("ws", "m", 10, 40_000, None).unwrap();
+
+        assert_eq!(cost, 0.0);
+        let totals = ledger.embedding_totals("ws").unwrap();
+        assert_eq!(totals.tokens, 40_000);
+        assert_eq!(totals.cost_usd, 0.0);
     }
 }
