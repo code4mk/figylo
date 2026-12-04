@@ -324,6 +324,9 @@ export const TOOL_CLASS: Record<string, ToolClass> = {
   definition: "read",
   references: "read",
   diagnostics: "read",
+  // Reads a local index. It can start one building, but the project is
+  // never written to.
+  atlas_symbol: "read",
   // A glance at a job, and a wait on one. Neither starts anything.
   bash_output: "read",
   bash_wait: "read",
@@ -387,6 +390,9 @@ export const TOOL_NAME: Record<string, string> = {
   definition: "Definition",
   references: "References",
   diagnostics: "Diagnostics",
+  // Not "Atlas symbol". The row says what the call is for, and what this is
+  // for is finding where something is declared.
+  atlas_symbol: "Find symbol",
   search_web: "Web search",
   fetch_url: "Fetch",
   git_status: "Git status",

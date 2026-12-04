@@ -6,13 +6,13 @@ document is the argument; this one is the order and the state.
 Same rule as [`../figy-harness-plan/TASKS.md`](../figy-harness-plan/TASKS.md):
 **checked means written and tested.** A task with no test is not done.
 
-**Where it stands (2026-12-04): phase 0 settled, phases 1 and 2 written and
-green.** `cargo test --lib` is **714 passing**, 71 of them the atlas's own, and
-clippy is clean in `agent/atlas/`. It indexes this repository — 493 files,
-5,137 symbols, 6,117 chunks, and a second scan reads nothing. Three items in
-phase 1 and two in phase 2 stay open, each with its reason written where it
-sits; the phase 1 three all need a caller, and nothing calls `scan()` yet —
-that arrives with phase 3.
+**Where it stands (2026-12-05): phase 0 settled, phases 1, 2 and 3 written and
+green.** `cargo test --lib` is **763 passing**, 119 of them the atlas's own,
+and clippy is clean in `agent/atlas/`. It indexes this repository — 496 files,
+5,242 symbols, 6,226 chunks, a second scan reads nothing, and `atlas_symbol`
+answers questions asked in words. Two items in phase 2 stay open with their
+reasons written where they sit; phase 1's three are **now closed**, because
+phase 3 brought the caller they were waiting for.
 
 Phases 1–4 are local, add no network call and (bar `sha2`, already in the lock
 file) no dependency; they are useful on their own whether or not anyone ever
@@ -100,16 +100,16 @@ Kept as the record of what was decided and why, so phase 6 does not reopen it.
 
 ---
 
-## 1 · The walk and the Merkle tree — **ongoing**
+## 1 · The walk and the Merkle tree — **done**
 
 `sha2` is the one addition, and it was already in `Cargo.lock` several times
 over (reqwest and tauri both pull it in), so it costs no extra compile.
 `ignore` and `rusqlite` were already doing this job elsewhere in the app.
 
-**Where it stands (2026-12-04):** the module is written and green — it was
-**684 passing** when this phase closed, 40 of them the atlas's own, and clippy
-reported nothing in `agent/atlas/`. What is left is the three items that need a
-*caller*, and there is none yet: no Tauri command, no session hook, nothing
+**Where it stood when this phase closed (2026-12-04):** written and green at
+**684 passing**, 40 of them the atlas's own, with clippy reporting nothing in
+`agent/atlas/`. Three items were left open because they needed a *caller* and
+there was none; **phase 3 brought it, and they are ticked below.** no Tauri command, no session hook, nothing
 calls `scan()` outside its tests. That is phase 3's work and it is marked
 honestly below rather than ticked on the strength of the code existing.
 
@@ -128,8 +128,9 @@ honestly below rather than ticked on the strength of the code existing.
       that costs a slow search; here it costs money and puts somebody else's
       source in the index. **Found by a test that had no `.git` in it; in a
       real repository it would have shipped unnoticed**
-- [ ] The root is a parameter today. **Taking it from `Workspace` rather than
-      from the caller's word** lands with the first command, in phase 3
+- [x] **The root comes from `Workspace`, not from the caller's word** — phase
+      3 wired it in `commands/agent.rs`, which resolves the project the same
+      way every other tool does
 - [x] **The secret denylist, by name, regardless of `.gitignore`:** `.env*`,
       `*.pem`, `*.key`, `id_rsa*`, `*.p12`, `*.pfx`, `credentials*`,
       `*.keystore`, `id_ed25519*`. Runs before anything is opened
@@ -155,8 +156,11 @@ honestly below rather than ticked on the strength of the code existing.
 - [x] Cancellable, checked every 32 files rather than every batch, so Escape
       during a large scan stops within a few files. **A cancelled scan writes
       nothing**
-- [ ] Open-time reconcile, and never blocking app launch or the first turn —
-      both need a caller, which arrives in phase 3
+- [x] Open-time reconcile, and never blocking app launch or the first turn.
+      The scan starts on the **first turn of a session**, not at app launch,
+      and is deliberately detached: nothing joins the thread, the first
+      question is answered while it runs, and `atlas_symbol` says "still
+      indexing" until it is not
 - [x] Test: **unchanged repository → one root comparison, zero files opened.**
       The property the whole design rests on; if it ever fails, keeping the
       atlas current has stopped being free and everything downstream needs
@@ -176,10 +180,9 @@ honestly below rather than ticked on the strength of the code existing.
 an unchanged repository costing zero reads and a one-character edit costing
 exactly one.
 
-**Still open, and the reason it is not ticked:** nothing calls `scan()` yet.
-The acceptance above is a test rather than the app, and the honest version of
-"index this repository, change one character, watch the re-index touch one
-file" needs the command that phase 3 brings.
+**Closed by phase 3.** `scan()` now has a caller — `commands/agent.rs` opens
+one index per project and starts it on the first turn — so the acceptance
+above is the app and not only a test.
 
 ---
 
@@ -253,29 +256,75 @@ files re-read**. Run it with
 
 ---
 
-## 3 · `atlas_symbol`
+## 3 · `atlas_symbol` — **written and green**
 
 The first user-visible win, and it closes the gap `TOOLS.md` calls *"the gap
 worth closing first"*. No network, no spend.
 
-- [ ] `agent/tools/atlas.rs` — `atlas_symbol(query, kind?, limit?)`,
-      declarations only, FTS5-backed
-- [ ] Headline obeys the existing grammar — `<subject> — <outcome>[, <scale>]`,
-      one line, no full stop. The assertion in `tools/mod.rs` enforces it
-- [ ] Says which backend answered: `(index)` or `(language server)`
-- [ ] Added to `FLOOR` and to `SUB_TOOLS`
-- [ ] Registered in `registry()` **in a fixed position** — the order is part of
-      the cache prefix
-- [ ] Degrades out loud while indexing: `atlas_symbol: still indexing (38%) —
-      use grep for now`
-- [ ] Test: the registry stays **under 6,000 tokens** — the existing test, which
-      must not be relaxed to fit this in
-- [ ] Test: every parameter has a description, and the guard against a
-      description naming a tool that does not exist still passes
-- [ ] Test: forty `grep` hits for a name become three declarations
+**Where it stands (2026-12-05):** `cargo test --lib` is **763 passing**, 119 of
+them the atlas's own, clippy is clean, and the frontend's 2 tool tables are
+updated so the row is not drawn as a write. The index now has a caller: a
+scan starts on the first turn of a session and nothing waits for it.
 
-**Acceptance:** ask for a symbol in a 1,200-file project and get declarations,
-not mentions, with no language server running.
+- [x] `agent/atlas/terms.rs` — identifiers into words, so "refresh token"
+      finds `refreshToken`. **The piece the rest rests on**, and not in the
+      original plan: `unicode61` splits on `_` and `-` for free but cannot
+      split a case change, which is most of how code is named
+- [x] `agent/atlas/db.rs` — `symbols_fts`, an FTS5 table carrying each
+      symbol's name, the pieces of its name, its parent and its path.
+      Deletion by trigger, insertion from Rust — **asymmetric on purpose**:
+      SQL cannot split `refreshToken`, but forgetting to delete is the
+      failure that leaves an index pointing at functions that are gone
+- [x] `agent/atlas/service.rs` — the background indexer. `start()` is
+      idempotent, so a watcher, two windows and a tool call can all ask at
+      once and only one scan runs
+- [x] `Watch` replaces the bare cancel closure: cancellation and progress
+      travel together, because a progress bar with no cancel button is not a
+      thing anybody wants
+- [x] `agent/tools/atlas.rs` — `atlas_symbol(query, kind?, limit?)`,
+      declarations only, FTS5-backed
+- [x] Headline obeys the existing grammar — `<subject> — <outcome>[, <scale>]`,
+      one line, no full stop. The assertion in `tools/mod.rs` enforces it
+- [x] Says which backend answered: `(index)`, because an index can lag the
+      files where a language server cannot
+- [x] Added to `FLOOR` and to `SUB_TOOLS`
+- [x] Registered in `registry()` **in a fixed position**, after the three
+      language-server tools — the order is part of the cache prefix
+- [x] Wired into the app: one index **per project, not per window**, opened in
+      `commands/agent.rs` and shared. Keying it per window would have two
+      conversations on one repository scanning the same tree into the same
+      SQLite file and fighting for the write lock
+- [x] Degrades out loud while indexing: `still indexing (38%) — use grep for
+      now`. **The point is not politeness.** An empty result reads to a model
+      as *this does not exist*, and it acts on that
+- [x] Test: the registry stays under 6,000 tokens — **5,561, and the test was
+      not relaxed**. 439 left, and phases 7 and 9 add two more tools, so the
+      next one to be written should be costed before it is written
+- [x] Test: every parameter has a description, and the guard against a
+      description naming a tool that does not exist still passes — **it
+      caught `refreshToken` in backticks on the first run**
+- [x] Test: forty `grep` hits for a name become one declaration
+- [x] Test: an FTS5 operator in a query (`Result<T, E>`, `NOT token`) is text
+      and not syntax. Unquoted, each is a syntax error surfacing as a failed
+      tool call, which would teach the model to avoid a whole class of real
+      question
+
+**Acceptance — met, against this repository rather than a fixture.** The
+ignored test asks it four questions no text search can answer and checks the
+answers: "merkle tree" → `Tree`, "split identifier" → `split_identifier`,
+"binary extension" → `BINARY_EXTENSIONS`, "workspace id" → both definitions of
+`workspace_id`. No language server involved.
+
+**What running it against real code changed:**
+
+> **Code now outranks the tests of it**, and that rule exists because the
+> index answered a real question badly. Asking this repository for "chunk
+> file" returned five tests and no code — the house style names a test in a
+> whole sentence, so to BM25 a test is a better match for any question asked
+> in words than the function it covers. `walk::is_test_symbol` and a band in
+> the `ORDER BY` fix it; tests are ranked down, never hidden, because "where
+> is this tested" is a real question too. **A fixture would never have shown
+> this**, because a fixture does not have a house style.
 
 ---
 

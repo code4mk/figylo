@@ -85,6 +85,68 @@ pub fn is_generated(name: &str) -> bool {
         || lower == "composer.lock"
 }
 
+/// Whether a path holds tests rather than the code under test.
+///
+/// Not for skipping — tests are indexed, and "where is this tested" is a
+/// question worth answering. It is for *ranking*: a question asked in words
+/// should surface the implementation above the tests of it.
+///
+/// This matters more than it sounds, and the evidence is this repository.
+/// The house style gives tests long descriptive names —
+/// `an_empty_file_produces_no_chunks` — which is excellent prose and, to a
+/// search engine, a document matching almost any question asked in words.
+/// Asking "chunk file" here returned five tests and no code. The tests were
+/// the better *textual* match; they were not the better answer.
+///
+/// The conventions below are the ones that exist, not an invented scheme:
+/// Cargo's `tests/`, Go's `_test.go` and `TestXxx`, pytest's `test_*.py` and
+/// `test_*`, and the `.test.ts` / `.spec.ts` of every JavaScript runner.
+pub fn is_test_path(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    let name = lower.rsplit(['/', '\\']).next().unwrap_or(&lower);
+
+    lower.starts_with("tests/")
+        || lower.starts_with("test/")
+        || lower.contains("/tests/")
+        || lower.contains("/test/")
+        || lower.contains("/__tests__/")
+        || lower.contains("/spec/")
+        || name.starts_with("test_")
+        || name.ends_with("_test.rs")
+        || name.ends_with("_test.go")
+        || name.ends_with("_test.py")
+        || name.contains(".test.")
+        || name.contains(".spec.")
+        || name.ends_with("_spec.rb")
+}
+
+/// Whether a declaration is a test, from where it sits and what it is called.
+///
+/// The path is the strong signal; the other two catch the case that path
+/// alone misses and that is everywhere in Rust — a `#[cfg(test)] mod tests`
+/// at the bottom of the file it tests, which shares its path with the code
+/// completely.
+pub fn is_test_symbol(path: &str, parent: Option<&str>, name: &str) -> bool {
+    if is_test_path(path) {
+        return true;
+    }
+    if parent.is_some_and(|parent| parent == "tests" || parent == "test") {
+        return true;
+    }
+    // Go's `TestXxx` and pytest's `test_xxx`.
+    //
+    // Both are stricter than they look, and both have to be. `test` as a
+    // bare prefix is not enough — `testConnection` on a settings page is a
+    // feature — and `Test` as a bare prefix catches `Tester`, which is a
+    // noun. Go's convention is a capital straight after `Test`, so that is
+    // what is checked.
+    name.starts_with("test_")
+        || name
+            .strip_prefix("Test")
+            .and_then(|rest| rest.chars().next())
+            .is_some_and(char::is_uppercase)
+}
+
 /// Extensions that are not text and never will be.
 ///
 /// The content sniff in the scanner catches anything this misses; the list
@@ -424,5 +486,59 @@ mod tests {
         // Unknown is not a refusal: the file is still hashed for change
         // detection, and the chunker decides later.
         assert_eq!(language_of("weird.qqq"), None);
+    }
+
+    #[test]
+    fn the_test_conventions_of_five_languages_are_recognised() {
+        for path in [
+            "tests/integration.rs",
+            "src/agent/__tests__/session.ts",
+            "src/services/figycode-session.test.ts",
+            "src/services/session.spec.ts",
+            "internal/store/store_test.go",
+            "api/test_client.py",
+            "spec/models/user_spec.rb",
+            "test/helper.js",
+        ] {
+            assert!(is_test_path(path), "{path} was not recognised as a test");
+        }
+    }
+
+    #[test]
+    fn code_that_merely_mentions_testing_is_not_a_test() {
+        // The failure mode of a looser rule: everything under a directory
+        // called `latest/`, or a file about test *infrastructure*, ranked
+        // below real tests for every query.
+        for path in [
+            "src/agent/atlas/walk.rs",
+            "src/latest/version.rs",
+            "src/contest/rules.ts",
+            "src/testing-library-setup.ts",
+        ] {
+            assert!(!is_test_path(path), "{path} was mistaken for a test");
+        }
+    }
+
+    #[test]
+    fn a_rust_test_module_is_caught_by_its_parent_not_its_path() {
+        // The case that matters most in this repository: `#[cfg(test)] mod
+        // tests` sits in the same file as the code it covers, so the path
+        // says nothing at all.
+        assert!(is_test_symbol(
+            "src/agent/atlas/chunk.rs",
+            Some("tests"),
+            "an_empty_file_produces_no_chunks"
+        ));
+        assert!(!is_test_symbol("src/agent/atlas/chunk.rs", None, "windows"));
+    }
+
+    #[test]
+    fn go_and_pytest_name_their_tests_and_that_is_enough() {
+        assert!(is_test_symbol("store.go", None, "TestInsert"));
+        assert!(is_test_symbol("client.py", None, "test_connects"));
+        // `test` as a prefix of an ordinary word is not a test. A settings
+        // page's "test connection" button is a feature.
+        assert!(!is_test_symbol("settings.ts", None, "testConnection"));
+        assert!(!is_test_symbol("harness.rs", None, "Tester"));
     }
 }

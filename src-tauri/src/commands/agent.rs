@@ -28,6 +28,7 @@ use tauri::{AppHandle, Emitter, Manager, State, Window};
 use tokio::sync::oneshot;
 
 use crate::agent::ask::{Asker, Desk, Question};
+use crate::agent::atlas::service::Indexer;
 use crate::agent::code::{Ask, Bridge, Lsp};
 use crate::agent::delegate::{Delegate, SubAgent};
 use crate::agent::ledger::{Ledger, Price, Surface, Totals};
@@ -291,6 +292,18 @@ pub struct AgentState {
     /// like the sessions rather than like the shell: the card is drawn
     /// in the conversation that asked it.
     desks: Mutex<HashMap<String, Arc<Desk>>>,
+    /// One symbol index per *project*, not per window.
+    ///
+    /// Keyed by the project path rather than by the window label, which is
+    /// the one thing about this map worth reading twice. Two windows on one
+    /// repository are two conversations and one index: keying it like the
+    /// shells would have each window scanning the same tree into the same
+    /// SQLite file, fighting for the write lock and paying twice for an
+    /// answer they would both have got from the first.
+    ///
+    /// Never cleared by `forget_window` for the same reason: the index
+    /// outlives the window that happened to open it.
+    atlases: Mutex<HashMap<PathBuf, Arc<Indexer>>>,
 }
 
 pub fn forget_window(state: &AgentState, label: &str) {
@@ -1257,15 +1270,19 @@ pub async fn agent_send(
                 picker,
                 approver: &WindowApprover { state: &state },
                 ctx: &{
-                    let ctx = ToolContext::new(root)
+                    let ctx = ToolContext::new(root.clone())
                         .with_extra(extra)
                         .with_surface(surface.as_str())
                         .with_shell(shell)
                         .with_lsp(lsp)
                         .with_asker(asker)
                         .with_delegate(delegate);
-                    match web {
+                    let ctx = match web {
                         Some(web) => ctx.with_web(web),
+                        None => ctx,
+                    };
+                    match atlas(&app, &state, &root) {
+                        Some(atlas) => ctx.with_atlas(atlas),
                         None => ctx,
                     }
                 },
@@ -1854,6 +1871,38 @@ fn database(app: &AppHandle) -> Option<PathBuf> {
     let dir = app.path().app_data_dir().ok()?;
     std::fs::create_dir_all(&dir).ok()?;
     Some(dir.join("figy-agent.db"))
+}
+
+/// The symbol index for a project, opened once and scanning from then on.
+///
+/// Its own file rather than a table in `figy-agent.db`, and emphatically not
+/// in `figyman.db`: that one syncs to a user's own Postgres, and an index of
+/// their source tree is not something to put on a wire they did not ask
+/// about. `atlas/db.rs` has the argument.
+///
+/// Returns `None` when the atlas cannot be opened, and that is deliberately
+/// not an error anybody sees. A failure here costs `atlas_symbol`, which
+/// says so in its own result and names `grep`; it must not cost the turn.
+fn atlas(app: &AppHandle, state: &AgentState, root: &std::path::Path) -> Option<Arc<Indexer>> {
+    let mut guard = state.atlases.lock().ok()?;
+    if let Some(existing) = guard.get(root) {
+        // Already open. Ask for a scan anyway: it is free when one has run
+        // and is a no-op when one is running, and it is what keeps the index
+        // current across a session that has been open all day.
+        existing.start();
+        return Some(Arc::clone(existing));
+    }
+
+    let dir = app.path().app_data_dir().ok()?;
+    std::fs::create_dir_all(&dir).ok()?;
+    let indexer = Arc::new(Indexer::open(&dir.join("figy-atlas.db"), root.to_path_buf()).ok()?);
+
+    // On its own thread, from the first turn. Nothing waits on it: the first
+    // question of a session is answered while the scan is still running, and
+    // `atlas_symbol` says "still indexing" until it is not.
+    indexer.start();
+    guard.insert(root.to_path_buf(), Arc::clone(&indexer));
+    Some(indexer)
 }
 
 fn now_ms() -> u128 {

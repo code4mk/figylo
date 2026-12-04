@@ -114,12 +114,42 @@ impl Db {
                    line      INTEGER NOT NULL,
                    col       INTEGER NOT NULL,
                    parent    TEXT,
-                   signature TEXT
+                   signature TEXT,
+                   -- Whether this is a test rather than the thing tested.
+                   -- Stored rather than worked out at query time, because
+                   -- the rule reads a path and a parent and SQL would have
+                   -- to do it per candidate row on every search.
+                   is_test   INTEGER NOT NULL DEFAULT 0
                  );
                  CREATE INDEX IF NOT EXISTS symbols_by_name
                    ON symbols(workspace, name);
                  CREATE INDEX IF NOT EXISTS symbols_by_path
                    ON symbols(workspace, path);
+
+                 -- What `atlas_symbol` actually searches. One row per symbol,
+                 -- sharing its rowid, holding the words that symbol should be
+                 -- findable by — see `terms.rs`, which builds them.
+                 --
+                 -- Not an `external content` table, though the shape invites
+                 -- one. External content re-reads columns from `symbols` by
+                 -- name, and the indexed text here is *derived*: `refreshToken`
+                 -- is stored as itself and as `refresh` and `Token`, and no
+                 -- column of `symbols` holds that. The cost of owning the text
+                 -- is a second copy of a few words per symbol, which on this
+                 -- repository is well under a megabyte.
+                 CREATE VIRTUAL TABLE IF NOT EXISTS symbols_fts USING fts5(terms);
+
+                 -- Deletion is a trigger; insertion is not, and the asymmetry
+                 -- is deliberate. SQL cannot split `refreshToken`, so the rows
+                 -- have to be written from Rust — but *forgetting* to delete is
+                 -- the failure that matters, because it leaves the index
+                 -- confidently returning functions that no longer exist. A
+                 -- trigger means that cannot happen however a symbol is
+                 -- removed, including by a path nobody has written yet.
+                 CREATE TRIGGER IF NOT EXISTS symbols_fts_follows_deletes
+                   AFTER DELETE ON symbols BEGIN
+                     DELETE FROM symbols_fts WHERE rowid = old.rowid;
+                   END;
 
                  CREATE TABLE IF NOT EXISTS edges (
                    workspace TEXT NOT NULL,
@@ -257,8 +287,8 @@ impl Db {
                 transaction
                     .execute(
                         "INSERT INTO symbols
-                           (workspace, path, name, kind, line, col, parent, signature)
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                           (workspace, path, name, kind, line, col, parent, signature, is_test)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                         params![
                             workspace,
                             file.path,
@@ -267,7 +297,29 @@ impl Db {
                             symbol.line,
                             symbol.col,
                             symbol.parent,
-                            symbol.signature
+                            symbol.signature,
+                            super::walk::is_test_symbol(
+                                &file.path,
+                                symbol.parent.as_deref(),
+                                &symbol.name
+                            )
+                        ],
+                    )
+                    .map_err(|e| e.to_string())?;
+
+                // Same rowid as the row just written, which is what ties the
+                // two tables together — there is no foreign key here, only
+                // this line and the delete trigger above.
+                transaction
+                    .execute(
+                        "INSERT INTO symbols_fts (rowid, terms) VALUES (?1, ?2)",
+                        params![
+                            transaction.last_insert_rowid(),
+                            super::terms::terms_for(
+                                &symbol.name,
+                                symbol.parent.as_deref(),
+                                &file.path
+                            )
                         ],
                     )
                     .map_err(|e| e.to_string())?;
@@ -413,16 +465,118 @@ pub const ROOT_HASH: &str = "merkle.root";
 pub const GRAMMAR_VERSION_KEY: &str = "parse.grammar";
 pub const CHUNKER_VERSION_KEY: &str = "parse.chunker";
 
+/// The version of what gets *stored*, as opposed to how it was parsed.
+///
+/// The third lever, and the one that covers this file rather than
+/// `parse.rs` or `chunk.rs`. A symbol extracted by an unchanged grammar can
+/// still be stored wrongly — indexed under terms built by an older rule, or
+/// not indexed at all because the table it belongs in did not exist when it
+/// was written. Neither of the other two keys notices that, so a change to
+/// the schema or to `terms.rs` bumps this one instead of borrowing a key
+/// whose name would then be a lie.
+pub const INDEX_VERSION_KEY: &str = "index.schema";
+
+/// Bumped by: the `symbols_fts` table and its terms; then `is_test` (phase 3).
+pub const INDEX_VERSION: &str = "2";
+
 fn chunk_hash(chunk: &Chunk) -> String {
     super::merkle::leaf_hash("chunk", chunk.text.as_bytes())
 }
 
 impl Db {
-    /// Every symbol in a workspace whose name matches, for `atlas_symbol`.
+    /// What `atlas_symbol` asks: declarations matching a question in words.
     ///
-    /// Phase 3 replaces the `LIKE` with FTS5 and a ranking; this is the honest
-    /// version that works today and lets the storage be tested now rather than
-    /// taken on trust until phase 3.
+    /// ## The ordering, which is three rules and not a relevance score
+    ///
+    /// BM25 alone gets this wrong in a way that is obvious the first time you
+    /// see it. Asking for `scan` returns `rescan_everything` above `scan`,
+    /// because BM25 scores a short document higher and a symbol's indexed
+    /// text is a handful of words either way. So an exact name match is
+    /// pinned first and a prefix match second, and BM25 breaks ties inside
+    /// each band:
+    ///
+    /// 1. **The name is exactly what was asked for.** If `scan` exists, it is
+    ///    the first result for `scan`. Nothing outranks that.
+    /// 2. **The name starts with it.** `scanner` before `rescan`.
+    /// 3. **Code before tests of it**, which is the rule that was added last
+    ///    and after watching the index answer a real question badly. Asking
+    ///    this repository for "chunk file" returned five tests and no code:
+    ///    the house style names tests in a whole sentence, so to BM25 a test
+    ///    is simply a better match for any question asked in words. See
+    ///    [`super::walk::is_test_symbol`].
+    /// 4. **BM25**, then path and line, so the order is stable between runs
+    ///    and a test can assert on it.
+    ///
+    /// Both of the first two compare with `lower()` rather than SQLite's
+    /// `LIKE`, whose case-insensitivity is ASCII-only — `LIKE` would make
+    /// `TOKEN` equal `token` and leave two Bengali spellings unequal, which
+    /// is a rule with no principle behind it.
+    pub fn search_symbols(
+        &self,
+        workspace: &str,
+        query: &str,
+        kind: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<(String, Symbol)>, String> {
+        let Some(matching) = super::terms::match_query(query) else {
+            return Ok(Vec::new());
+        };
+        let folded = query.trim().to_lowercase();
+        let starting = format!("{folded}%");
+
+        let connection = self.connection.lock().map_err(|e| e.to_string())?;
+        let mut statement = connection
+            .prepare(
+                // `symbols_fts` is spelled out rather than aliased, because
+                // `bm25()` takes the FTS table's *name* and rejects an alias
+                // with "no such column".
+                "SELECT s.path, s.name, s.kind, s.line, s.col, s.parent, s.signature
+                 FROM symbols_fts
+                 JOIN symbols s ON s.rowid = symbols_fts.rowid
+                 WHERE symbols_fts.terms MATCH ?1
+                   AND s.workspace = ?2
+                   AND (?3 IS NULL OR s.kind = ?3)
+                 ORDER BY
+                   CASE
+                     WHEN lower(s.name) = ?4 THEN 0
+                     WHEN lower(s.name) LIKE ?5 THEN 1
+                     ELSE 2
+                   END,
+                   s.is_test,
+                   bm25(symbols_fts),
+                   s.path,
+                   s.line
+                 LIMIT ?6",
+            )
+            .map_err(|e| e.to_string())?;
+
+        let rows = statement
+            .query_map(
+                params![matching, workspace, kind, folded, starting, limit as i64],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        Symbol {
+                            name: row.get(1)?,
+                            kind: row.get(2)?,
+                            line: row.get(3)?,
+                            col: row.get(4)?,
+                            end_line: 0,
+                            parent: row.get(5)?,
+                            signature: row.get(6)?,
+                        },
+                    ))
+                },
+            )
+            // An FTS5 syntax error would surface here. `match_query` is what
+            // makes that unreachable, and its tests are what keep it so.
+            .map_err(|e| format!("the symbol index could not be searched: {e}"))?;
+
+        rows.map(|row| row.map_err(|e| e.to_string())).collect()
+    }
+
+    /// Symbols with exactly this name. The precise question, where
+    /// [`Self::search_symbols`] is the one asked in words.
     pub fn symbols_named(
         &self,
         workspace: &str,
@@ -630,5 +784,260 @@ mod tests {
         );
         assert_eq!(db.state("other", "embedding.model").unwrap(), None);
         assert_eq!(db.state("ws", "nothing.here").unwrap(), None);
+    }
+
+    // ---- the symbol index -------------------------------------------------
+
+    fn symbol(name: &str, kind: &str, line: u32, parent: Option<&str>) -> Symbol {
+        Symbol {
+            name: name.to_string(),
+            kind: kind.to_string(),
+            line,
+            col: 1,
+            end_line: line,
+            parent: parent.map(String::from),
+            signature: format!("fn {name}()"),
+        }
+    }
+
+    /// A workspace holding the named symbols, each in the given file.
+    fn indexed(entries: &[(&str, Symbol)]) -> Db {
+        let db = Db::in_memory().unwrap();
+        let mut rows: Vec<FileRow> = Vec::new();
+        let mut parsed: Vec<ParsedFile> = Vec::new();
+
+        for (path, symbol) in entries {
+            if !rows.iter().any(|row| row.path == *path) {
+                rows.push(row(path, "source", 1));
+                parsed.push(ParsedFile {
+                    path: (*path).to_string(),
+                    symbols: Vec::new(),
+                    imports: Vec::new(),
+                    chunks: Vec::new(),
+                });
+            }
+            let file = parsed.iter_mut().find(|file| file.path == *path).unwrap();
+            file.symbols.push(symbol.clone());
+        }
+
+        let tree = tree_of(&rows);
+        db.apply("ws", &rows, &parsed, &tree, &Changes::default(), 1)
+            .unwrap();
+        db
+    }
+
+    #[test]
+    fn a_question_in_words_finds_a_camel_case_symbol() {
+        // The whole point of the index: `grep "refresh token"` finds nothing
+        // here, because that string does not occur in the file.
+        let db = indexed(&[("src/auth.rs", symbol("refreshToken", "function", 10, None))]);
+
+        let found = db.search_symbols("ws", "refresh token", None, 10).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].1.name, "refreshToken");
+    }
+
+    #[test]
+    fn an_exact_name_outranks_a_longer_one_that_contains_it() {
+        // BM25 on its own puts `rescanEverything` first, because the indexed
+        // text is shorter by a word. This is the assertion that keeps the
+        // three-rule ordering in `search_symbols` from being "simplified"
+        // back to a bare relevance score.
+        let db = indexed(&[
+            ("src/a.rs", symbol("rescanEverything", "function", 1, None)),
+            ("src/b.rs", symbol("scanTwice", "function", 1, None)),
+            ("src/c.rs", symbol("scan", "function", 1, None)),
+        ]);
+
+        let found = db.search_symbols("ws", "scan", None, 10).unwrap();
+        assert_eq!(found[0].1.name, "scan", "got {found:#?}");
+        assert_eq!(found[1].1.name, "scanTwice", "a prefix beats a mere match");
+    }
+
+    #[test]
+    fn the_code_comes_before_the_tests_of_it() {
+        /*
+          Found by running the index against this repository rather than
+          against a fixture: asking "chunk file" returned five tests and no
+          code. The house style names a test in a whole sentence, so to BM25
+          a test is a better match for any question asked in words than the
+          function it covers — it contains more of the words.
+
+          Both are indexed, because "where is this tested" is a real
+          question. The code simply goes first.
+        */
+        let db = indexed(&[
+            (
+                "src/chunk.rs",
+                symbol("chunkTheFile", "function", 1, None),
+            ),
+            (
+                "src/chunk.rs",
+                // A `#[cfg(test)] mod tests` in the file it tests: the same
+                // path as the code, so only the parent gives it away.
+                Symbol {
+                    parent: Some("tests".into()),
+                    ..symbol("an_empty_file_produces_no_chunks", "function", 90, None)
+                },
+            ),
+            (
+                "tests/chunking.rs",
+                symbol("a_file_is_chunked_once", "function", 1, None),
+            ),
+        ]);
+
+        let found = db.search_symbols("ws", "chunk file", None, 10).unwrap();
+        let names: Vec<&str> = found.iter().map(|(_, s)| s.name.as_str()).collect();
+
+        assert_eq!(names.first(), Some(&"chunkTheFile"), "got {names:?}");
+        assert_eq!(names.len(), 3, "the tests are ranked down, not hidden");
+    }
+
+    #[test]
+    fn asking_for_a_test_by_name_still_finds_it_first() {
+        // The other half: ranking tests below code must not make them
+        // unreachable, or "where is this tested" stops working.
+        let db = indexed(&[
+            ("src/chunk.rs", symbol("chunkTheFile", "function", 1, None)),
+            (
+                "tests/chunking.rs",
+                symbol("a_file_is_chunked_once", "function", 1, None),
+            ),
+        ]);
+
+        let found = db
+            .search_symbols("ws", "a_file_is_chunked_once", None, 10)
+            .unwrap();
+        assert_eq!(found[0].1.name, "a_file_is_chunked_once");
+    }
+
+    #[test]
+    fn the_kind_filter_narrows_to_one_sort_of_declaration() {
+        let db = indexed(&[
+            ("src/a.rs", symbol("Token", "struct", 1, None)),
+            ("src/b.rs", symbol("Token", "function", 1, None)),
+        ]);
+
+        let found = db.search_symbols("ws", "token", Some("struct"), 10).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].1.kind, "struct");
+    }
+
+    #[test]
+    fn a_symbol_is_findable_by_the_type_it_hangs_off() {
+        let db = indexed(&[(
+            "src/store.rs",
+            symbol("insert", "method", 20, Some("TokenStore")),
+        )]);
+
+        let found = db.search_symbols("ws", "TokenStore insert", None, 10).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].1.parent.as_deref(), Some("TokenStore"));
+    }
+
+    #[test]
+    fn a_symbol_is_findable_by_where_it_lives() {
+        // "the atlas walker" names no symbol. The path is the only vocabulary
+        // that connects the question to the answer.
+        let db = indexed(&[("src/agent/atlas/walk.rs", symbol("candidates", "function", 1, None))]);
+
+        let found = db.search_symbols("ws", "atlas walk", None, 10).unwrap();
+        assert_eq!(found.len(), 1);
+    }
+
+    #[test]
+    fn a_deleted_file_takes_its_symbols_out_of_the_index() {
+        // The failure this prevents is the worst kind an index has: a
+        // confident answer pointing at a function that is not there. The
+        // trigger on `symbols` is what makes it impossible.
+        let db = Db::in_memory().unwrap();
+        let rows = vec![row("src/gone.rs", "fn vanishing() {}", 1)];
+        let parsed = vec![ParsedFile {
+            path: "src/gone.rs".into(),
+            symbols: vec![symbol("vanishing", "function", 1, None)],
+            imports: Vec::new(),
+            chunks: Vec::new(),
+        }];
+        db.apply("ws", &rows, &parsed, &tree_of(&rows), &Changes::default(), 1)
+            .unwrap();
+        assert_eq!(db.search_symbols("ws", "vanishing", None, 10).unwrap().len(), 1);
+
+        let removed = Changes {
+            added: Vec::new(),
+            modified: Vec::new(),
+            removed: vec!["src/gone.rs".into()],
+        };
+        db.apply("ws", &[], &[], &tree_of(&[]), &removed, 2).unwrap();
+
+        assert!(
+            db.search_symbols("ws", "vanishing", None, 10).unwrap().is_empty(),
+            "the index still answers for a file that was deleted"
+        );
+    }
+
+    #[test]
+    fn re_parsing_a_file_does_not_leave_the_old_symbols_behind() {
+        let db = Db::in_memory().unwrap();
+        let rows = vec![row("src/a.rs", "source", 1)];
+        let before = vec![ParsedFile {
+            path: "src/a.rs".into(),
+            symbols: vec![symbol("oldName", "function", 1, None)],
+            imports: Vec::new(),
+            chunks: Vec::new(),
+        }];
+        db.apply("ws", &rows, &before, &tree_of(&rows), &Changes::default(), 1)
+            .unwrap();
+
+        let after = vec![ParsedFile {
+            path: "src/a.rs".into(),
+            symbols: vec![symbol("newName", "function", 1, None)],
+            imports: Vec::new(),
+            chunks: Vec::new(),
+        }];
+        db.apply("ws", &rows, &after, &tree_of(&rows), &Changes::default(), 2)
+            .unwrap();
+
+        assert!(db.search_symbols("ws", "oldName", None, 10).unwrap().is_empty());
+        assert_eq!(db.search_symbols("ws", "newName", None, 10).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn one_workspace_does_not_answer_for_another() {
+        let db = Db::in_memory().unwrap();
+        let rows = vec![row("src/a.rs", "source", 1)];
+        let parsed = vec![ParsedFile {
+            path: "src/a.rs".into(),
+            symbols: vec![symbol("secretThing", "function", 1, None)],
+            imports: Vec::new(),
+            chunks: Vec::new(),
+        }];
+        db.apply("mine", &rows, &parsed, &tree_of(&rows), &Changes::default(), 1)
+            .unwrap();
+
+        assert_eq!(db.search_symbols("mine", "secretThing", None, 10).unwrap().len(), 1);
+        assert!(db.search_symbols("theirs", "secretThing", None, 10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_hostile_query_returns_nothing_rather_than_failing() {
+        // Every one of these is an FTS5 syntax error unquoted. A tool that
+        // returned "fts5: syntax error near ..." would be teaching the model
+        // to avoid a whole class of real question.
+        let db = indexed(&[("src/a.rs", symbol("parse", "function", 1, None))]);
+
+        for hostile in ["Result<T, E>", "NOT parse", "a AND b", "*", "\"", "()", "   "] {
+            let found = db.search_symbols("ws", hostile, None, 10);
+            assert!(found.is_ok(), "{hostile:?} failed: {:?}", found.err());
+        }
+    }
+
+    #[test]
+    fn the_limit_is_obeyed() {
+        let entries: Vec<(&str, Symbol)> = (0..20)
+            .map(|n| ("src/a.rs", symbol(&format!("parseThing{n}"), "function", n + 1, None)))
+            .collect();
+        let db = indexed(&entries);
+
+        assert_eq!(db.search_symbols("ws", "parse", None, 5).unwrap().len(), 5);
     }
 }

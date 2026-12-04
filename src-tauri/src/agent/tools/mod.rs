@@ -35,6 +35,7 @@
 //! tool when a language server came up would rewrite the cache on the turn it
 //! happened, which is a bill nobody can trace back to the cause.
 
+pub mod atlas;
 pub mod bash;
 pub mod edit;
 pub mod fsops;
@@ -182,6 +183,14 @@ pub struct ToolContext {
     pub web: Option<Arc<dyn crate::agent::web::Web>>,
     pub asker: Option<Arc<dyn crate::agent::ask::Asker>>,
     pub delegate: Option<Arc<dyn crate::agent::delegate::Delegate>>,
+    /// The project's symbol index, where one has been opened.
+    ///
+    /// A concrete type rather than a trait object, unlike the four above.
+    /// Those are seams across a boundary — a process, a window, a network —
+    /// and each has a test double. This is a SQLite file and a thread; there
+    /// is nothing on the other side of it to stand in for, and an
+    /// `Indexer::in_memory` *is* the double.
+    pub atlas: Option<Arc<crate::agent::atlas::service::Indexer>>,
     /// Where a long tool puts its output while it is still going.
     /// Bound per call by the loop, because it carries the call's id.
     pub progress: Option<Arc<dyn Progress>>,
@@ -204,6 +213,7 @@ impl ToolContext {
             web: None,
             asker: None,
             delegate: None,
+            atlas: None,
             progress: None,
             // The window unless told otherwise, which is what a test
             // and a one-off `agent_call_tool` both are.
@@ -244,6 +254,11 @@ impl ToolContext {
 
     pub fn with_delegate(mut self, delegate: Arc<dyn crate::agent::delegate::Delegate>) -> Self {
         self.delegate = Some(delegate);
+        self
+    }
+
+    pub fn with_atlas(mut self, atlas: Arc<crate::agent::atlas::service::Indexer>) -> Self {
+        self.atlas = Some(atlas);
         self
     }
 
@@ -315,6 +330,19 @@ impl ToolContext {
         self.lsp.as_deref().ok_or_else(|| {
             format!("{tool}: no language server in this session — use grep instead")
         })
+    }
+
+    /// The symbol index, or the reason there is not one.
+    ///
+    /// Phrased, like `lsp`, as a fact about this session with somewhere else
+    /// to go. The model should fall back and carry on, not retry.
+    pub fn atlas(
+        &self,
+        tool: &str,
+    ) -> Result<&Arc<crate::agent::atlas::service::Indexer>, ToolError> {
+        self.atlas
+            .as_ref()
+            .ok_or_else(|| format!("{tool}: no index in this session — use grep instead"))
     }
 
     /// The search provider, or why there is not one.
@@ -526,7 +554,20 @@ pub const PANEL_TOOLS_WAS: &[&str] = &[
 /// rather than the project. They are also the cheap ones — the floor
 /// is about a third of the registry's tokens, not a third of its
 /// power.
-pub const FLOOR: &[&str] = &["read", "grep", "glob", "ls", "todo_write", "ask_user"];
+pub const FLOOR: &[&str] = &[
+    "read",
+    "grep",
+    "glob",
+    "ls",
+    // In the floor because it is the cheapest way to answer the question a
+    // session most often opens with — *where is the thing that does X* — and
+    // because a narrowed set that could not ask it would push the model to
+    // `grep` a whole repository instead, which costs more than this tool's
+    // schema does for the entire session.
+    "atlas_symbol",
+    "todo_write",
+    "ask_user",
+];
 
 /// What a sub-agent may use.
 ///
@@ -543,6 +584,9 @@ pub const SUB_TOOLS: &[&str] = &[
     "definition",
     "references",
     "diagnostics",
+    // Read-only, local, and the one most likely to save a sub-agent from
+    // reading four files to find out which one it wanted.
+    "atlas_symbol",
 ];
 
 /// Every tool, in a fixed order.
@@ -572,6 +616,12 @@ pub fn registry() -> Vec<Box<dyn Tool>> {
         Box::new(lsp::Definition),
         Box::new(lsp::References),
         Box::new(lsp::Diagnostics),
+        // After the language-server three and before the network, because
+        // that is where it sits in the model's choice: it answers the same
+        // sort of question, without needing a server or a position. Its
+        // position here is part of the cache prefix — moving it rewrites the
+        // whole block for every session.
+        Box::new(atlas::AtlasSymbol),
         Box::new(web::SearchWeb),
         Box::new(web::FetchUrl),
         Box::new(git::Status),
@@ -816,7 +866,7 @@ mod tests {
             vec![
                 "read", "grep", "glob", "edit", "write", "ls", "move", "delete", "bash",
                 "bash_output", "bash_wait", "bash_kill", "definition", "references",
-                "diagnostics",
+                "diagnostics", "atlas_symbol",
                 "search_web", "fetch_url", "git_status", "git_diff", "git_log",
                 "git_blame", "git_show", "git_commit", "todo_write", "ask_user", "plan",
                 "task"

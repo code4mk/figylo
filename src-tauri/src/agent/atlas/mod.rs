@@ -53,6 +53,8 @@ pub mod chunk;
 pub mod db;
 pub mod merkle;
 pub mod parse;
+pub mod service;
+pub mod terms;
 pub mod walk;
 
 use std::path::Path;
@@ -78,6 +80,56 @@ const SNIFF_BYTES: usize = 8192;
 
 fn looks_binary(bytes: &[u8]) -> bool {
     bytes[..bytes.len().min(SNIFF_BYTES)].contains(&0)
+}
+
+/// Whoever is watching a scan: the one who can stop it, and the one who wants
+/// to know how far it has got.
+///
+/// The two travel together because they are the same relationship seen from
+/// both ends — somebody is waiting on this, and a scan that can report its
+/// progress but not be stopped is a progress bar with no cancel button.
+///
+/// Both halves are optional, and [`Watch::none`] is a scan nobody is watching:
+/// that is what the tests use, and what a scan started by something with no
+/// interface to report to should use. Reporting costs an `Option` check per
+/// file when there is no listener, which is the right price for not making
+/// every caller invent a do-nothing closure.
+#[derive(Clone, Copy, Default)]
+pub struct Watch<'a> {
+    cancelled: Option<&'a (dyn Fn() -> bool + Sync)>,
+    /// Called with (files read so far, files to read). **Not** a percentage:
+    /// the caller decides how to say it, and a caller that wants to print
+    /// "412 of 1,109" should not have to reverse a rounding.
+    progress: Option<&'a (dyn Fn(usize, usize) + Sync)>,
+}
+
+impl<'a> Watch<'a> {
+    /// A scan nobody is watching: it cannot be cancelled and reports to no one.
+    pub fn none() -> Self {
+        Self::default()
+    }
+
+    pub fn new(cancelled: &'a (dyn Fn() -> bool + Sync)) -> Self {
+        Self {
+            cancelled: Some(cancelled),
+            progress: None,
+        }
+    }
+
+    pub fn with_progress(mut self, progress: &'a (dyn Fn(usize, usize) + Sync)) -> Self {
+        self.progress = Some(progress);
+        self
+    }
+
+    pub fn cancelled(&self) -> bool {
+        self.cancelled.is_some_and(|ask| ask())
+    }
+
+    pub fn progress(&self, done: usize, total: usize) {
+        if let Some(report) = self.progress {
+            report(done, total);
+        }
+    }
 }
 
 /// What a scan did, in the terms the map line and the tests both want.
@@ -173,29 +225,27 @@ impl Atlas {
     /// it within a few files rather than at the end of the repository. A
     /// cancelled scan writes nothing — the atlas keeps the last complete
     /// state, which is always better than half of two of them.
-    pub fn scan(
-        &self,
-        root: &Path,
-        cancelled: &(dyn Fn() -> bool + Sync),
-    ) -> Result<ScanReport, String> {
+    pub fn scan(&self, root: &Path, watch: &Watch) -> Result<ScanReport, String> {
         let workspace = Self::workspace_id(root);
         let previous = self.db.files(&workspace)?;
         let stored_root = self.db.root_hash(&workspace)?;
 
-        // A grammar or chunker bump makes every stored symbol and chunk the
-        // output of rules that no longer exist. There is no partial version of
-        // this: the only honest response is to reparse the workspace.
+        // A grammar, chunker or index bump makes every stored symbol and chunk
+        // the output of rules that no longer exist. There is no partial version
+        // of this: the only honest response is to reparse the workspace.
         let stale_rules = self.db.state(&workspace, db::GRAMMAR_VERSION_KEY)?.as_deref()
             != Some(parse::GRAMMAR_VERSION)
             || self.db.state(&workspace, db::CHUNKER_VERSION_KEY)?.as_deref()
-                != Some(chunk::CHUNKER_VERSION);
+                != Some(chunk::CHUNKER_VERSION)
+            || self.db.state(&workspace, db::INDEX_VERSION_KEY)?.as_deref()
+                != Some(db::INDEX_VERSION);
 
         // A first index has nothing to reparse, so saying it reparsed would be
         // a true statement that means the wrong thing to whoever reads it.
         let reparsed = stale_rules && !previous.is_empty();
 
         let candidates = walk::walk(root);
-        if cancelled() {
+        if watch.cancelled() {
             return Err("atlas: scan cancelled".into());
         }
 
@@ -211,7 +261,7 @@ impl Atlas {
         }
 
         let read_count = to_read.len();
-        let (hashed, parsed) = read_all(root, to_read, cancelled)?;
+        let (hashed, parsed) = read_all(root, to_read, watch)?;
         let binary = read_count - hashed.len();
         rows.extend(hashed);
         rows.sort_by(|left, right| left.path.cmp(&right.path));
@@ -262,6 +312,8 @@ impl Atlas {
             db::CHUNKER_VERSION_KEY,
             chunk::CHUNKER_VERSION,
         )?;
+        self.db
+            .set_state(&workspace, db::INDEX_VERSION_KEY, db::INDEX_VERSION)?;
 
         Ok(ScanReport {
             workspace,
@@ -318,7 +370,7 @@ pub fn chunk_id(path: &str, chunk: &chunk::Chunk) -> String {
 fn read_all(
     root: &Path,
     candidates: Vec<Candidate>,
-    cancelled: &(dyn Fn() -> bool + Sync),
+    watch: &Watch,
 ) -> Result<(Vec<FileRow>, Vec<ParsedFile>), String> {
     if candidates.is_empty() {
         return Ok((Vec::new(), Vec::new()));
@@ -327,10 +379,16 @@ fn read_all(
     let threads = HASHING_THREADS.min(candidates.len()).max(1);
     let batch = candidates.len().div_ceil(threads);
 
+    // Shared across the pool, because progress is about the scan and not
+    // about one thread's share of it. Relaxed ordering: this counter is read
+    // by a person watching a number go up, and nothing waits on it.
+    let total = candidates.len();
+    let done = std::sync::atomic::AtomicUsize::new(0);
+
     let results: Vec<(Vec<FileRow>, Vec<ParsedFile>)> = std::thread::scope(|scope| {
         let handles: Vec<_> = candidates
             .chunks(batch)
-            .map(|slice| scope.spawn(move || read_slice(root, slice, cancelled)))
+            .map(|slice| scope.spawn(|| read_slice(root, slice, watch, &done, total)))
             .collect();
         handles
             .into_iter()
@@ -338,7 +396,7 @@ fn read_all(
             .collect()
     });
 
-    if cancelled() {
+    if watch.cancelled() {
         return Err("atlas: scan cancelled".into());
     }
 
@@ -359,17 +417,34 @@ fn read_all(
 fn read_slice(
     root: &Path,
     candidates: &[Candidate],
-    cancelled: &(dyn Fn() -> bool + Sync),
+    watch: &Watch,
+    done: &std::sync::atomic::AtomicUsize,
+    total: usize,
 ) -> (Vec<FileRow>, Vec<ParsedFile>) {
+    use std::sync::atomic::Ordering;
+
     let mut rows = Vec::with_capacity(candidates.len());
     let mut parsed = Vec::with_capacity(candidates.len());
 
     for (index, candidate) in candidates.iter().enumerate() {
         // Between files rather than between batches: a cancel during a scan
         // of a large repository should not wait for a quarter of it.
-        if index % 32 == 0 && cancelled() {
+        if index % 32 == 0 && watch.cancelled() {
             break;
         }
+
+        // Counted before the file is read rather than after, so that a file
+        // that turns out to be binary or unreadable still advances the
+        // number. Counting only successes makes a scan of a tree full of
+        // images stall at 40% and finish anyway, which reads as a bug.
+        let seen = done.fetch_add(1, Ordering::Relaxed) + 1;
+        // Every 16th, not every file: on a large repository this is a lock
+        // and a UI event per file otherwise, which costs more than the
+        // hashing does.
+        if seen.is_multiple_of(16) || seen == total {
+            watch.progress(seen, total);
+        }
+
         let Ok(bytes) = std::fs::read(root.join(&candidate.path)) else {
             continue;
         };
@@ -444,8 +519,9 @@ mod tests {
         std::fs::write(path, body).unwrap();
     }
 
-    fn never() -> impl Fn() -> bool {
-        || false
+    /// A scan nobody is watching, which is what almost every test wants.
+    fn never() -> Watch<'static> {
+        Watch::none()
     }
 
     fn sample(root: &Path) {
@@ -610,7 +686,7 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(10));
         write(&root, "src/a.rs", "fn a() -> u8 { 7 }");
 
-        let stopped = atlas.scan(&root, &|| true);
+        let stopped = atlas.scan(&root, &Watch::new(&|| true));
         assert!(stopped.is_err());
 
         assert_eq!(
@@ -848,6 +924,35 @@ mod tests {
         assert!(first.symbols > 100, "only {} symbols", first.symbols);
         assert!(second.unchanged, "a second scan of a clean tree was not clean");
         assert_eq!(second.read, 0, "a clean tree was read again");
+
+        /*
+          And the question the index exists to answer, asked of real code.
+
+          Each of these is a question in words that `grep` cannot answer,
+          because the words are not what the file says. "merkle tree" finds
+          nothing useful by text search in this repository — the type is
+          called `Tree` and lives in `merkle.rs` — and "split identifier"
+          names a function spelled `split_identifier`, which a text search
+          for the phrase misses.
+        */
+        let workspace = Atlas::workspace_id(&root);
+        for (question, expected) in [
+            ("merkle tree", "Tree"),
+            ("split identifier", "split_identifier"),
+            ("binary extension", "is_binary_extension"),
+            ("workspace id", "workspace_id"),
+        ] {
+            let found = atlas
+                .db()
+                .search_symbols(&workspace, question, None, 5)
+                .unwrap();
+            let names: Vec<&str> = found.iter().map(|(_, s)| s.name.as_str()).collect();
+            assert!(
+                names.contains(&expected),
+                "asking {question:?} did not surface {expected:?}; got {names:?}"
+            );
+            println!("  ask    {question:<20} → {}", names.join(", "));
+        }
     }
 
     #[test]
