@@ -308,7 +308,7 @@ export function resumeSession(messages: PastMessage[], spentUsd: number): Sessio
  * The two `net` tools are hollow: the glyph's question is whether the
  * project changed, and fetching a page does not change it. Leaving the
  * machine is a different fact and it gets its own colour in phase 4 of
- * `docs/figy-code-plan/TOOL-TASKS.md`; until then the permission card is
+ * `docs/figy-harness-plan/TOOL-TASKS.md`; until then the permission card is
  * where that is said, which is where it matters.
  */
 export const TOOL_CLASS: Record<string, ToolClass> = {

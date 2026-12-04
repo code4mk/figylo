@@ -2385,6 +2385,88 @@
   color: #5d636e;
 }
 
+/* Image preview */
+
+.editor-image {
+  background: #12151a;
+}
+
+.editor-image-frame {
+  /* The checkerboard, so a transparent PNG reads as transparent rather than as
+     whatever colour the pane happens to be. Dark squares here: a white board
+     under a dark UI is a lightbox in the middle of the window. */
+  background-image:
+    linear-gradient(45deg, #1b1f26 25%, transparent 25%),
+    linear-gradient(-45deg, #1b1f26 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #1b1f26 75%),
+    linear-gradient(-45deg, transparent 75%, #1b1f26 75%);
+  background-size: 16px 16px;
+  background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+  background-color: #16191f;
+}
+
+.editor-image-canvas {
+  /* A hairline, so a white image on the checkerboard still has edges. */
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08);
+  /* The size is set in pixels from the natural size; nothing here may override
+     it, or "100%" stops meaning 100%. */
+  max-width: none;
+  max-height: none;
+}
+
+.editor-image-bar {
+  background: #161a20;
+  border-top: 1px solid #262b33;
+}
+
+.editor-image-name {
+  color: #c9d1d9;
+}
+
+.editor-image-meta {
+  color: #6b7280;
+}
+
+.editor-image-divider {
+  width: 1px;
+  height: 14px;
+  background: #2a2f37;
+}
+
+.light .editor-image {
+  background: #f7f8fa;
+}
+
+.light .editor-image-frame {
+  background-image:
+    linear-gradient(45deg, #e8eaef 25%, transparent 25%),
+    linear-gradient(-45deg, #e8eaef 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #e8eaef 75%),
+    linear-gradient(-45deg, transparent 75%, #e8eaef 75%);
+  background-color: #f2f3f6;
+}
+
+.light .editor-image-canvas {
+  box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.12);
+}
+
+.light .editor-image-bar {
+  background: #fbfbfd;
+  border-top: 1px solid #e2e5eb;
+}
+
+.light .editor-image-name {
+  color: #374151;
+}
+
+.light .editor-image-meta {
+  color: #9ca3af;
+}
+
+.light .editor-image-divider {
+  background: #e2e5eb;
+}
+
 /* Divider between the editor and the side panel */
 
 .editor-divider {
@@ -18233,4 +18315,695 @@ body > .cm-api-completions .cm-completionDetail {
 .light .figy-panel-act:hover,
 .light .figy-panel-spend:hover {
   background: rgba(15, 17, 23, 0.05);
+}
+
+/* ─── The JSON viewer ─────────────────────────────────────────────────────── *
+   Two views over one buffer: a virtual tree and a graph. Both draw what
+   `src-tauri/src/json/` sends, which is only ever what is on screen.
+
+   The row height is a variable because the tree is virtual: the list's
+   height is a multiplication and the row at a scroll offset is a division,
+   so a stylesheet that disagreed with `ROW_HEIGHT` in `editor-json.ts`
+   would put every row at the wrong place — and it would look like a
+   scrolling bug rather than like a number in two places. A test in
+   `editor-json.test.ts` reads this declaration and asserts they match. */
+
+.editor-json {
+  --editor-json-row: 22px;
+  background: #0d1117;
+  border-left: 1px solid #21262d;
+  color: #c9d1d9;
+  font-size: 11px;
+}
+
+.editor-json-bar,
+.editor-json-find {
+  height: 32px;
+  border-bottom: 1px solid #21262d;
+}
+
+.editor-json-foot {
+  height: 28px;
+  border-bottom: 1px solid #21262d;
+}
+
+.editor-json-foot {
+  border-bottom: none;
+  border-top: 1px solid #21262d;
+  color: #6e7681;
+  font-size: 9.5px;
+  gap: 10px;
+}
+
+.editor-json-foot .warn {
+  color: #d29922;
+}
+
+.editor-json-name {
+  color: #8b949e;
+  font-size: 10px;
+}
+
+.editor-json-modes {
+  border: 1px solid #30363d;
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.editor-json-modes button {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  color: #8b949e;
+  font-size: 10px;
+  transition: color 0.12s ease, background 0.12s ease;
+}
+
+.editor-json-modes button:hover {
+  color: #e6edf3;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.editor-json-modes button.on {
+  color: #a5b4fc;
+  background: rgba(99, 102, 241, 0.16);
+}
+
+.editor-json-icon {
+  padding: 3px;
+  border-radius: 3px;
+  color: #6e7681;
+  transition: color 0.12s ease, background 0.12s ease;
+}
+
+.editor-json-icon:hover {
+  color: #e6edf3;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+/* The find button while the bar is open. The same lit state the view
+   switcher uses, because it is the same kind of fact: a thing is on. */
+.editor-json-icon.on {
+  color: #a5b4fc;
+  background: rgba(99, 102, 241, 0.16);
+}
+
+.editor-json-icon:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.editor-json-icon:disabled:hover {
+  color: #6e7681;
+  background: transparent;
+}
+
+.editor-json-find {
+  color: #6e7681;
+}
+
+/* The field fills the pane rather than the editor's fixed 340px: this bar has
+   no replace row and no toggles to leave room for. */
+.editor-json-find .editor-find-field {
+  max-width: none;
+}
+
+
+/* The parse failed. The tree underneath is the last one that worked, and
+   saying so is the whole point of the banner — a stale tree with nothing
+   to explain it is just a wrong tree. */
+.editor-json-broken {
+  padding: 5px 8px;
+  background: rgba(248, 81, 73, 0.1);
+  border-bottom: 1px solid rgba(248, 81, 73, 0.3);
+  color: #ff7b72;
+  font-size: 10px;
+  line-height: 1.45;
+}
+
+.editor-json-broken strong {
+  font-weight: 600;
+}
+
+.editor-json-broken em {
+  color: #8b949e;
+  font-style: normal;
+}
+
+.editor-json-broken:hover {
+  background: rgba(248, 81, 73, 0.16);
+}
+
+.editor-json-empty {
+  padding: 14px 10px;
+  color: #6e7681;
+  font-size: 10.5px;
+}
+
+/* ─── The tree ───────────────────────────────────────────────────────────── */
+
+.editor-json-tree.stale {
+  opacity: 0.45;
+}
+
+.editor-json-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: var(--editor-json-row);
+  padding-right: 6px;
+  font-family: var(--figy-mono);
+  font-size: 11px;
+  white-space: nowrap;
+  cursor: default;
+}
+
+.editor-json-row:hover {
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.editor-json-row.active {
+  background: rgba(99, 102, 241, 0.18);
+}
+
+.editor-json-row .twist {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 13px;
+  flex-shrink: 0;
+  color: #6e7681;
+}
+
+.editor-json-row .twist:hover {
+  color: #e6edf3;
+}
+
+.editor-json-row .key {
+  color: #9cdcfe;
+}
+
+.editor-json-row .sep {
+  color: #6e7681;
+}
+
+.editor-json-row .value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.editor-json-row .value.string {
+  color: #ce9178;
+}
+
+.editor-json-row .value.number {
+  color: #b5cea8;
+}
+
+.editor-json-row .value.boolean {
+  color: #569cd6;
+}
+
+.editor-json-row .value.null {
+  color: #6e7681;
+  font-style: italic;
+}
+
+.editor-json-row .value.object,
+.editor-json-row .value.array {
+  color: #6e7681;
+}
+
+.editor-json-row .cut {
+  color: #6e7681;
+  font-size: 9.5px;
+}
+
+/*
+  The row at the end of a page of children.
+
+  The same height as a row, because the list measures in rows and a taller
+  one would put every row below it at the wrong offset.
+*/
+.editor-json-more {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: var(--editor-json-row);
+  padding-right: 8px;
+  color: #6e7681;
+  font-size: 9.5px;
+  font-style: italic;
+  text-align: left;
+}
+
+.editor-json-more:hover {
+  color: #8b949e;
+  background: rgba(110, 118, 129, 0.08);
+}
+
+.editor-json-row .copy {
+  opacity: 0;
+  padding: 2px;
+  color: #6e7681;
+  flex-shrink: 0;
+}
+
+.editor-json-row:hover .copy {
+  opacity: 1;
+}
+
+.editor-json-row .copy:hover {
+  color: #e6edf3;
+}
+
+.editor-json-row .line {
+  width: 36px;
+  text-align: right;
+  flex-shrink: 0;
+  color: #484f58;
+  font-size: 9.5px;
+}
+
+/* ─── Matches ────────────────────────────────────────────────────────────── */
+
+/*
+  Only the text that matched, the way the editor's own find does it.
+
+  The row is left alone — no tint, no border. A whole line painted for a
+  three-character match says the line is the hit, and on a screen of them it
+  is one more band of colour to read past. What is marked is what matched.
+
+  The current match — the 5 of `5 of 10` — is the same highlight filled in:
+  the others are a wash, it is solid, and the text inside it goes dark so it
+  reads as the one the arrows are standing on. That it comes after `.active`
+  matters, since the two rules have the same specificity and the selection is
+  not what is moving.
+*/
+.editor-json-row mark {
+  background: rgba(210, 153, 34, 0.28);
+  color: inherit;
+  border-radius: 2px;
+}
+
+.editor-json-row.current mark {
+  background: #e3b341;
+  color: #0d1117;
+}
+
+.editor-json-crumb {
+  padding: 4px 8px;
+  border-top: 1px solid #21262d;
+  color: #8b949e;
+  font-size: 10px;
+  text-align: left;
+}
+
+.editor-json-crumb:hover {
+  color: #e6edf3;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+/* ─── The graph ──────────────────────────────────────────────────────────── */
+
+.editor-json-graph {
+  background: #0d1117;
+  /* Dragging a box across the diagram would otherwise select the text in
+     every box it passed over, and drop it looking like a half-made copy. */
+  user-select: none;
+}
+
+/*
+  The surface.
+
+  Drawn as an SVG pattern rather than as a CSS background, because this one
+  pans and zooms with the drawing. A grid that stayed still while the boxes
+  moved over it would say the opposite of what a grid is for — it is the thing
+  that makes a pan read as moving the paper rather than as the boxes sliding.
+*/
+#editor-json-grid circle {
+  fill: #1b2029;
+}
+
+/* Grabbing, not pointing: the whole surface is draggable and so is every box
+   on it, and a cursor that says so is most of what makes that discoverable. */
+.editor-json-graph .dragging,
+.editor-json-graph .dragging .editor-json-box {
+  cursor: grabbing;
+}
+
+.editor-json-edges path {
+  fill: none;
+  stroke: #30363d;
+  stroke-width: 1.3;
+  transition: stroke 0.12s ease;
+}
+
+/* The arrowhead. A graph of parents and children has a direction, and an
+   undirected line leaves you working it out from the layout every time. */
+#editor-json-arrow path {
+  fill: #30363d;
+}
+
+#editor-json-arrow-hot path {
+  fill: #6366f1;
+}
+
+/* The edges of the box under the pointer. On a wide drawing this is the
+   difference between "which of these forty lines is mine" and reading it. */
+.editor-json-edges path.hot {
+  stroke: #6366f1;
+  stroke-width: 2;
+}
+
+.editor-json-box {
+  cursor: grab;
+  transition: opacity 0.12s ease;
+}
+
+/* Everything that is not the selection nor on its line of descent. Dimming
+   rather than hiding: the shape of the whole is the reason to be in this view
+   at all, and a diagram that threw it away on a click would be answering a
+   question nobody asked. */
+.editor-json-box.dim {
+  opacity: 0.22;
+}
+
+.editor-json-box.selected > rect {
+  stroke: #6366f1;
+  stroke-width: 2;
+}
+
+/* Dragged out of place. Small and quiet — it is a footnote to the box, not a
+   warning — but without it "reset the layout" offers to undo something
+   invisible. */
+.editor-json-moved {
+  fill: #d29922;
+}
+
+.editor-json-box rect {
+  fill: #161b22;
+  stroke: #30363d;
+  stroke-width: 1;
+}
+
+.editor-json-box.hovered > rect {
+  stroke: #6366f1;
+}
+
+/* Folded: a dashed edge says there is more here without drawing it. */
+.editor-json-box.folded > rect {
+  stroke-dasharray: 4 3;
+}
+
+.editor-json-box.active rect {
+  stroke: #6366f1;
+  stroke-width: 2;
+}
+
+.editor-json-box-rule {
+  stroke: #21262d;
+  stroke-width: 1;
+}
+
+.editor-json-box-label {
+  fill: #e6edf3;
+  font-family: var(--figy-mono);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+/* `{ }` or `[ ]`, so the shape of a node is legible at a zoom where its
+   label is not. */
+.editor-json-box-kind {
+  fill: #6e7681;
+  font-family: var(--figy-mono);
+  font-size: 11px;
+}
+
+.editor-json-box.array .editor-json-box-kind {
+  fill: #d29922;
+}
+
+.editor-json-box.object .editor-json-box-kind {
+  fill: #a371f7;
+}
+
+.editor-json-fold {
+  cursor: pointer;
+}
+
+.editor-json-fold rect {
+  fill: #21262d;
+  stroke: #30363d;
+  stroke-width: 1;
+}
+
+.editor-json-fold:hover rect {
+  fill: #30363d;
+  stroke: #6366f1;
+}
+
+.editor-json-fold .chevron {
+  fill: #c9d1d9;
+  font-family: var(--figy-mono);
+  font-size: 11px;
+  font-weight: 600;
+  text-anchor: middle;
+}
+
+/*
+  "2 hidden", on the box they were hidden from.
+
+  Amber rather than grey because it is the one mark in the drawing that says
+  part of the picture is missing on purpose — and it is the way back, so it
+  has to look like something to click.
+*/
+.editor-json-tucked {
+  cursor: pointer;
+}
+
+.editor-json-tucked rect {
+  fill: rgba(210, 153, 34, 0.14);
+  stroke: rgba(210, 153, 34, 0.45);
+  stroke-width: 1;
+}
+
+.editor-json-tucked:hover rect {
+  fill: rgba(210, 153, 34, 0.3);
+  stroke: #d29922;
+}
+
+.editor-json-tucked text {
+  fill: #d29922;
+  font-family: var(--figy-mono);
+  font-size: 9px;
+}
+
+.editor-json-folded-count {
+  fill: #6e7681;
+  font-family: var(--figy-mono);
+  font-size: 9.5px;
+}
+
+.editor-json-field {
+  font-family: var(--figy-mono);
+  font-size: 11px;
+}
+
+.editor-json-field .k {
+  fill: #9cdcfe;
+}
+
+.editor-json-field .sep {
+  fill: #6e7681;
+}
+
+.editor-json-field .v.string {
+  fill: #ce9178;
+}
+
+.editor-json-field .v.number {
+  fill: #b5cea8;
+}
+
+.editor-json-field .v.boolean {
+  fill: #569cd6;
+}
+
+.editor-json-field .v.null {
+  fill: #6e7681;
+}
+
+.editor-json-field .v.object,
+.editor-json-field .v.array {
+  fill: #6e7681;
+}
+
+.editor-json-field.more {
+  fill: #484f58;
+  font-size: 10px;
+}
+
+.editor-json-hint {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 55%;
+  padding: 3px 7px;
+  background: rgba(13, 17, 23, 0.86);
+  border: 1px solid #21262d;
+  border-radius: 5px;
+  color: #6e7681;
+  font-size: 9.5px;
+  pointer-events: none;
+}
+
+.editor-json-zoom {
+  gap: 2px;
+  padding: 2px 4px;
+  background: rgba(13, 17, 23, 0.9);
+  border: 1px solid #30363d;
+  border-radius: 5px;
+  color: #8b949e;
+  font-size: 9.5px;
+}
+
+.editor-json-zoom button {
+  padding: 2px;
+  border-radius: 3px;
+  color: #8b949e;
+}
+
+.editor-json-zoom button:hover {
+  color: #e6edf3;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.editor-json-omitted {
+  max-width: 280px;
+  padding: 5px 8px;
+  background: rgba(210, 153, 34, 0.14);
+  border: 1px solid rgba(210, 153, 34, 0.35);
+  border-radius: 5px;
+  color: #d29922;
+  font-size: 9.5px;
+  line-height: 1.45;
+}
+
+/* ─── Light ──────────────────────────────────────────────────────────────── */
+
+.light .editor-json,
+.light .editor-json-graph {
+  background: #ffffff;
+  border-color: #d8dee4;
+  color: #1f2328;
+}
+
+.light .editor-json-graph {
+  background-image: radial-gradient(#e6e9ee 1px, transparent 1px);
+}
+
+.light .editor-json-bar,
+.light .editor-json-find,
+.light .editor-json-foot,
+.light .editor-json-crumb {
+  border-color: #d8dee4;
+}
+
+.light .editor-json-row:hover,
+.light .editor-json-more:hover {
+  background: rgba(15, 17, 23, 0.05);
+}
+
+.light .editor-json-more:hover {
+  color: #57606a;
+}
+
+.light .editor-json-row mark {
+  background: rgba(234, 179, 8, 0.38);
+}
+
+.light .editor-json-row.current mark {
+  background: #e3b341;
+  color: #0f1117;
+}
+
+.light .editor-json-row .key,
+.light .editor-json-field .k {
+  color: #0550ae;
+  fill: #0550ae;
+}
+
+.light .editor-json-row .value.string,
+.light .editor-json-field .v.string {
+  color: #a31515;
+  fill: #a31515;
+}
+
+.light .editor-json-row .value.number,
+.light .editor-json-field .v.number {
+  color: #098658;
+  fill: #098658;
+}
+
+.light .editor-json-row .value.boolean,
+.light .editor-json-field .v.boolean {
+  color: #0000ff;
+  fill: #0000ff;
+}
+
+.light .editor-json-box rect {
+  fill: #f6f8fa;
+  stroke: #d8dee4;
+}
+
+.light .editor-json-fold rect {
+  fill: #eaeef2;
+  stroke: #d8dee4;
+}
+
+.light .editor-json-fold .chevron {
+  fill: #1f2328;
+}
+
+.light .editor-json-box-label {
+  fill: #1f2328;
+}
+
+.light .editor-json-box-rule {
+  stroke: #e6e9ee;
+}
+
+.light .editor-json-edges path {
+  stroke: #afb8c1;
+}
+
+.light #editor-json-arrow path {
+  fill: #afb8c1;
+}
+
+.light #editor-json-grid circle {
+  fill: #dde3ea;
+}
+
+.light .editor-json-tucked rect {
+  fill: rgba(154, 103, 0, 0.12);
+  stroke: rgba(154, 103, 0, 0.4);
+}
+
+.light .editor-json-tucked text {
+  fill: #9a6700;
+}
+
+.light .editor-json-hint {
+  background: rgba(255, 255, 255, 0.92);
+  border-color: #d8dee4;
+  color: #6e7681;
+}
+
+.light .editor-json-zoom {
+  background: rgba(255, 255, 255, 0.92);
+  border-color: #d8dee4;
 }

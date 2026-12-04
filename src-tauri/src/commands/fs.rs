@@ -28,7 +28,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, State, Window};
 
 use crate::filesystem::operations::{
-    self, Encoding, FileEntry, LineEnding, OpenedFile, SearchMatch, SearchOptions,
+    self, Encoding, FileEntry, LineEnding, OpenedFile, OpenedImage, SearchMatch, SearchOptions,
 };
 
 pub const SEARCH_RESULT_EVENT: &str = "editor://search-result";
@@ -374,6 +374,21 @@ pub fn fs_stat(window: Window, state: State<FsState>, path: String) -> Result<Fi
 pub fn fs_read_text(window: Window, state: State<FsState>, path: String) -> Result<OpenedFile, String> {
     let resolved = resolve(&state, window.label(), &path)?;
     operations::read_text_file(&resolved)
+}
+
+/// An image, for the preview that stands in for the editor on one.
+///
+/// Confined to the workspace roots like every other read here. `async` because
+/// base64'ing a few megabytes is long enough to be felt on the main thread, and
+/// this is the one read in the file that is reliably megabytes.
+#[tauri::command(async)]
+pub fn fs_read_image(
+    window: Window,
+    state: State<FsState>,
+    path: String,
+) -> Result<OpenedImage, String> {
+    let resolved = resolve(&state, window.label(), &path)?;
+    operations::read_image_file(&resolved)
 }
 
 /// Saves a buffer, refusing to overwrite a file that changed underneath it.

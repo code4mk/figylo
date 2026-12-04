@@ -16,7 +16,7 @@
 //! would silently take the editor's folder away, and the bug would surface
 //! somewhere else entirely, much later.
 //!
-//! `docs/figy-code-plan/TOOLS.md` lists reconciling the two as a prerequisite
+//! `docs/figy-harness-plan/TOOLS.md` lists reconciling the two as a prerequisite
 //! for the read tool. This module is that reconciliation, done the narrow way:
 //! the agent keeps its own root, the `@` file index reads it from here rather
 //! than holding a second copy, and the editor's list is untouched. If the two

@@ -921,11 +921,16 @@ export function AppShell() {
   }, []);
 
   /**
-   * "Ask Claude about this", from the editor's file tree.
+   * A file handed to the Claude window as an `@` mention.
    *
    * Handed down as a request rather than left as an event for the window to
    * hear, because the window may never have been mounted — the same reason the
    * editor takes a clicked path this way. Opening it here is what mounts it.
+   *
+   * Nothing in the app emits this at the moment: the editor's tree used to,
+   * and now asks the editor's own agent instead. The channel is kept because
+   * it is the way *into* this window from anywhere else, and the Claude window
+   * has no other.
    */
   useEffect(() => {
     const pending = listenToSelf<{ path: string }>("claude://mention", (payload) => {

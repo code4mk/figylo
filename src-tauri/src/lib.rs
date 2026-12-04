@@ -2,6 +2,7 @@ pub mod commands;
 pub mod filesystem;
 pub mod git;
 pub mod http;
+pub mod json;
 pub mod lsp;
 pub mod menu;
 pub mod secrets;
@@ -18,6 +19,7 @@ use commands::agent::AgentState;
 use commands::browser::BrowserState;
 use commands::figy_files::FigyState;
 use commands::fs::FsState;
+use commands::json::JsonState;
 use commands::fs_watch::WatchState;
 use http::ApiState;
 use lsp::registry::LspState;
@@ -74,6 +76,7 @@ pub fn run() {
         .manage(AgentState::default())
         .manage(WatchState::default())
         .manage(LspState::default())
+        .manage(JsonState::default())
         .manage(ApiState::default())
         .manage(StoreState::default())
         .manage(SyncState::default())
@@ -134,6 +137,12 @@ pub fn run() {
             commands::figy_files::figy_find_files,
             commands::figy_files::figy_count_dir,
             commands::figy_files::figy_read_image,
+            commands::json::json_open,
+            commands::json::json_rows,
+            commands::json::json_search,
+            commands::json::json_graph,
+            commands::json::json_text,
+            commands::json::json_close,
             commands::figy_files::figy_set_extra_dirs,
             commands::agent::agent_tools,
             commands::agent::agent_call_tool,
@@ -184,6 +193,7 @@ pub fn run() {
             commands::fs::fs_list_dir,
             commands::fs::fs_stat,
             commands::fs::fs_read_text,
+            commands::fs::fs_read_image,
             commands::fs::fs_write_text,
             commands::fs::fs_create,
             commands::fs::fs_rename,

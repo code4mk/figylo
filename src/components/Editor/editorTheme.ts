@@ -211,6 +211,19 @@ export function editorTheme({
         ".cm-minimap": {
           backgroundColor: p.gutter,
           borderLeft: `1px solid ${p.border}`,
+          /*
+            The git colours, for the canvas.
+
+            Custom properties rather than arguments to the minimap, because
+            the map is one extension built once and the theme is reconfigured
+            under it — a colour passed in at construction would be whichever
+            theme happened to be on at the time. These it re-reads on every
+            redraw, which is how it follows a theme switch. Same three values
+            the gutter's bars use, so the two cannot drift apart.
+          */
+          "--minimap-added": p.gitAdded,
+          "--minimap-modified": p.gitModified,
+          "--minimap-deleted": p.gitDeleted,
         },
         /*
           The box lifts on hover and again while dragging, which is the whole

@@ -41,10 +41,7 @@ import {
   EditorState,
   Extension,
   Prec,
-  Range,
-  RangeSet,
   StateEffect,
-  StateField,
   Text,
 } from "@codemirror/state";
 import {
@@ -52,8 +49,6 @@ import {
   drawSelection,
   dropCursor,
   EditorView,
-  gutter,
-  GutterMarker,
   highlightActiveLine,
   highlightActiveLineGutter,
   highlightSpecialChars,
@@ -69,6 +64,7 @@ import { lsp, LspSession } from "../../services/lsp/manager";
 import { closePopup, lspExtension } from "./lsp";
 import { indentGuides } from "./editorIndent";
 import { minimap } from "./editorMinimap";
+import { gitChangeField, gitChangeGutter, setGitChanges } from "./editorGitChanges";
 import { gitBlameAnnotation, setBlame } from "./editorBlame";
 import { GitBlame, GitFileDiff } from "../../services/git";
 import { Remote } from "../../services/git-forge";
@@ -140,9 +136,6 @@ const COMPLETION_MAX_DOC = 200_000;
 
 /** How long a scanned word list stays good for. */
 const COMPLETION_CACHE_MS = 1500;
-
-/** Above this, an all-new file stops being marked line by line. */
-const MAX_MARKED_LINES = 20_000;
 
 export type SurfaceCommand =
   | "find"
@@ -236,93 +229,6 @@ function insertClipboard(view: EditorView, input: string) {
   });
 }
 
-// ─── Change marks ───────────────────────────────────────────────────────────
-
-/**
- * The bar beside the line number saying how a line differs from HEAD.
- *
- * A class rather than `toDOM`, so the gutter element itself carries the colour
- * and there is no node per line to build and destroy — on a file where every
- * line is new that is the difference between one stylesheet rule and twenty
- * thousand divs.
- */
-class ChangeMarker extends GutterMarker {
-  elementClass: string;
-
-  constructor(readonly kind: "added" | "modified" | "deleted") {
-    super();
-    this.elementClass = `cm-git-change cm-git-${kind}`;
-  }
-
-  eq(other: GutterMarker): boolean {
-    return other instanceof ChangeMarker && other.kind === this.kind;
-  }
-}
-
-const ADDED = new ChangeMarker("added");
-const MODIFIED = new ChangeMarker("modified");
-const DELETED = new ChangeMarker("deleted");
-
-const setGitChanges = StateEffect.define<GitFileDiff | null>();
-
-/**
- * Turns git's hunks into one marker per affected line.
- *
- * A hunk covering no lines of this file is a pure deletion: there is nothing of
- * it left to mark, so the marker goes on the line the gap is now above, which
- * is the only place a reader could look for it.
- */
-function changeMarks(doc: Text, diff: GitFileDiff | null): RangeSet<GutterMarker> {
-  if (!diff) return RangeSet.empty;
-
-  const ranges: Range<GutterMarker>[] = [];
-  const mark = (line: number, marker: ChangeMarker) => {
-    if (line < 1 || line > doc.lines || ranges.length >= MAX_MARKED_LINES) return;
-    ranges.push(marker.range(doc.line(line).from));
-  };
-
-  if (diff.untracked) {
-    for (let line = 1; line <= doc.lines; line++) mark(line, ADDED);
-    return RangeSet.of(ranges, true);
-  }
-
-  for (const hunk of diff.hunks) {
-    if (hunk.lines === 0) {
-      mark(hunk.line, DELETED);
-      continue;
-    }
-    const marker = hunk.removed > 0 ? MODIFIED : ADDED;
-    for (let line = hunk.line; line < hunk.line + hunk.lines; line++) mark(line, marker);
-  }
-
-  return RangeSet.of(ranges, true);
-}
-
-const gitChangeField = StateField.define<RangeSet<GutterMarker>>({
-  create: () => RangeSet.empty,
-  update(marks, tr) {
-    for (const effect of tr.effects) {
-      if (effect.is(setGitChanges)) return changeMarks(tr.state.doc, effect.value);
-    }
-    /*
-      Mapped through the edit rather than dropped. The marks are stale the
-      moment anything is typed — git has not seen the change — but a mark that
-      slides down with the line it was on is far closer to the truth than one
-      left anchored to a byte offset, and the next save refetches the lot.
-    */
-    return marks.map(tr.changes);
-  },
-});
-
-/** Its own column, between the line numbers and the fold arrows. */
-const gitChangeGutter = gutter({
-  class: "cm-git-gutter",
-  markers: (view) => view.state.field(gitChangeField),
-  // Reserves the width up front, so the text doesn't shift sideways the first
-  // time a file turns out to have changes.
-  initialSpacer: () => MODIFIED,
-});
-
 export interface EditorSurfaceHandle {
   /** The buffer's current text, or null if it was never opened. */
   getContent: (bufferId: string) => string | null;
@@ -360,7 +266,16 @@ export interface EditorSurfaceHandle {
    */
   refresh: () => void;
   /** Moves the cursor and scrolls it into view. `line` is 1-based. */
-  goTo: (line: number, column?: number) => void;
+  /**
+   * Puts the cursor on a line and scrolls it into view.
+   *
+   * Focus comes with it by default, because somebody who used Go to Line
+   * means to start typing there. `focus: false` is for the panes that drive
+   * the cursor while the person is working in *them* — the JSON view steps
+   * through matches as the query is typed, and an editor that took focus on
+   * each step would collect the rest of the query.
+   */
+  goTo: (line: number, column?: number, options?: { focus?: boolean }) => void;
   command: (command: SurfaceCommand) => void;
   isWrapped: () => boolean;
   /**
@@ -1069,17 +984,65 @@ export const EditorSurface = forwardRef<EditorSurfaceHandle, EditorSurfaceProps>
       [currentRecord]
     );
 
-    /** Builds a buffer's state, loading its grammar first. */
+    /**
+     * Loads a buffer's grammar and puts it in when it arrives.
+     *
+     * Separate from building the state, and after it, because a grammar is a
+     * dynamic `import()` — the first Python file opened in a session fetches
+     * one. Highlighting is worth waiting for; *the file* is not.
+     */
+    const attachGrammar = useCallback(
+      (id: string, language: string, record: BufferRecord) => {
+        void loadLanguage(language).then((extension) => {
+          if (!extension) return;
+          // Not the record we built this for: it was replaced by a reload, or
+          // the buffer was closed while the import was in the air.
+          if (records.current.get(id) !== record) return;
+          // And not a language the buffer has since stopped being: the picker
+          // can change it while this is in flight, and that choice is newer
+          // than this one.
+          if (record.languageId !== language) return;
+
+          const view = viewRef.current;
+          if (currentRef.current === id && view) {
+            view.dispatch({ effects: languageComp.reconfigure(extension) });
+            record.state = view.state;
+          } else {
+            record.state = record.state.update({
+              effects: languageComp.reconfigure(extension),
+            }).state;
+          }
+        });
+      },
+      []
+    );
+
+    /**
+     * Builds a buffer's state. Synchronously, and that is the whole point.
+     *
+     * This used to wait for the grammar before building anything, which made
+     * every part of opening a file wait on it — including the swap. The tab
+     * bar changed at once and the text did not, so for as long as the import
+     * took, the new tab sat there showing the *previous* file's contents.
+     * Intermittent by nature: fast when the grammar was already in memory,
+     * visible on the first file of a language, and worst on the one that is
+     * slowest to fetch.
+     *
+     * So the state is built now, with no language in it, and the grammar is
+     * reconfigured in when it lands. `languageComp` exists for exactly that.
+     * What somebody sees is their file immediately and the colour a moment
+     * later, which is the right way round: nobody opens a file to look at the
+     * syntax highlighting.
+     */
     const createRecord = useCallback(
-      async (
+      (
         id: string,
         content: string,
         language: string,
         readonly: boolean,
         withHighlight: boolean,
         filePath: string | null
-      ): Promise<BufferRecord> => {
-        const languageExtension = withHighlight ? await loadLanguage(language) : null;
+      ): BufferRecord => {
         const doc = Text.of(content.split("\n"));
         // The file's own indentation wins; the setting is what answers for a
         // file that has none.
@@ -1116,7 +1079,8 @@ export const EditorSurface = forwardRef<EditorSurfaceHandle, EditorSurfaceProps>
           doc,
           extensions: [
             ...baseExtensions(id),
-            languageComp.of(languageExtension ?? []),
+            // Filled in by `attachGrammar`, below, if there is one.
+            languageComp.of([]),
             readOnlyComp.of(EditorState.readOnly.of(readonly)),
             themeComp.of(editorTheme(theme)),
             wrapComp.of(wrappedRef.current ? EditorView.lineWrapping : []),
@@ -1161,9 +1125,10 @@ export const EditorSurface = forwardRef<EditorSurfaceHandle, EditorSurfaceProps>
           indent,
         };
         holder.record = record;
+        if (withHighlight) attachGrammar(id, language, record);
         return record;
       },
-      [baseExtensions]
+      [attachGrammar, baseExtensions]
     );
 
     // --- The view ------------------------------------------------------------
@@ -1250,10 +1215,18 @@ export const EditorSurface = forwardRef<EditorSurfaceHandle, EditorSurfaceProps>
 
       let cancelled = false;
 
-      const activate = async () => {
+      /*
+        Everything here runs in this tick.
+
+        It is the one property that matters: the view swaps to the new buffer
+        in the same frame the tab bar does. Anything slow that a buffer needs
+        — its grammar, its language server — arrives afterwards and is applied
+        to a record that is already on screen.
+      */
+      const activate = () => {
         let record = records.current.get(bufferId);
         if (!record) {
-          record = await createRecord(
+          record = createRecord(
             bufferId,
             initialContent,
             languageId,
@@ -1261,13 +1234,6 @@ export const EditorSurface = forwardRef<EditorSurfaceHandle, EditorSurfaceProps>
             highlight,
             props.path
           );
-          if (cancelled) {
-            // The buffer was switched away from while its grammar loaded, and
-            // this record will never be used — so its server session has to go
-            // or it holds a document open that nothing is showing.
-            record.sessions.forEach((session) => session.close());
-            return;
-          }
           records.current.set(bufferId, record);
         }
 
@@ -1335,7 +1301,7 @@ export const EditorSurface = forwardRef<EditorSurfaceHandle, EditorSurfaceProps>
       };
 
       /*
-        Caught rather than left to become an unhandled rejection.
+        Caught rather than allowed to escape.
 
         Everything that builds a buffer's state happens in here, and a throw
         anywhere in it used to leave the view holding whatever it had before —
@@ -1345,9 +1311,10 @@ export const EditorSurface = forwardRef<EditorSurfaceHandle, EditorSurfaceProps>
         config (see `completionComp` in `createRecord`). The feature that broke
         it should not be able to take the editor with it.
       */
-      void activate().catch((error) => {
+      try {
+        activate();
+      } catch (error) {
         console.error("editor: could not open the buffer", error);
-        if (cancelled || viewRef.current !== view) return;
         // A read-only view of the text, with no extensions to go wrong, is a
         // far better failure than an empty pane.
         currentRef.current = null;
@@ -1361,7 +1328,7 @@ export const EditorSurface = forwardRef<EditorSurfaceHandle, EditorSurfaceProps>
             ],
           })
         );
-      });
+      }
 
       return () => {
         cancelled = true;
@@ -1624,7 +1591,7 @@ export const EditorSurface = forwardRef<EditorSurfaceHandle, EditorSurfaceProps>
 
         topLine: () => (viewRef.current ? topVisibleLine(viewRef.current) : null),
 
-        goTo: (line, column = 1) => {
+        goTo: (line, column = 1, options) => {
           const view = viewRef.current;
           if (!view) return;
           // Outranks a queued scroll restore from a buffer that was just
@@ -1639,7 +1606,7 @@ export const EditorSurface = forwardRef<EditorSurfaceHandle, EditorSurfaceProps>
             selection: { anchor: position },
             effects: EditorView.scrollIntoView(position, { y: "center" }),
           });
-          view.focus();
+          if (options?.focus !== false) view.focus();
         },
 
         command: (command) => {

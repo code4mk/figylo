@@ -10,6 +10,7 @@ import {
   Bot,
   ChevronDown,
   ChevronRight,
+  Braces,
   CircleAlert,
   ClipboardPaste,
   Copy,
@@ -40,6 +41,8 @@ import {
   Undo2,
   Wand2,
   X,
+  ZoomIn,
+  ZoomOut,
 } from "lucide-react";
 import { open as openFolderDialog } from "@tauri-apps/plugin-dialog";
 import { OverlayPortal } from "../Overlay/OverlayPortal";
@@ -52,7 +55,11 @@ import {
 import { useFileWatcher } from "../../hooks/useFileWatcher";
 import { useOverlayRect } from "../../hooks/useOverlayRect";
 import { BASE_SLOT_Z, useBaseSlot } from "../../hooks/useBaseSlot";
-import { useEditorStore, restorableSession } from "../../stores/editorStore";
+import {
+  BufferImage,
+  useEditorStore,
+  restorableSession,
+} from "../../stores/editorStore";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { useThemeStore } from "../../stores/themeStore";
 import {
@@ -63,6 +70,7 @@ import {
   formatBytes,
   joinPath,
   LineEnding,
+  readImageFile,
   readTextFile,
   relativeTo,
   revealPath,
@@ -71,6 +79,16 @@ import {
   statPath,
   writeTextFile,
 } from "../../services/editor-fs";
+import {
+  clampZoom,
+  fitScale,
+  formatSize,
+  formatZoom,
+  imageDataUrl,
+  isImagePath,
+  nextZoom,
+  Size,
+} from "../../services/editor-image";
 import {
   clearDraft,
   listDrafts,
@@ -122,6 +140,7 @@ import { SegmentedTabs } from "../Shared/SegmentedTabs";
 import { GlobalSearch } from "./GlobalSearch";
 import { WorkspacePicker } from "./WorkspacePicker";
 import { MarkdownPreview, MarkdownPreviewHandle } from "./MarkdownPreview";
+import { JsonView } from "./JsonView";
 import { QuickOpen } from "./QuickOpen";
 import { AgentPanel } from "./AgentPanel";
 import { EditorTerminals } from "./EditorTerminals";
@@ -434,7 +453,15 @@ function sameFolder(a: string | null, b: string | null): boolean {
   return isLinux ? left === right : left.toLowerCase() === right.toLowerCase();
 }
 
-/** A file that can't be edited, shown in place of the editor. */
+/**
+ * A file that can't be edited, shown in place of the editor.
+ *
+ * Images used to be one of these and are now tabs: a picture has a path, a
+ * name, an icon and a place in the tab strip, and everything the editor does
+ * with those — follow a rename, notice a change on disk, reopen it next
+ * session — it already does for buffers. What's left here is the file nothing
+ * can be done with.
+ */
 interface Preview {
   path: string;
   kind: "binary" | "tooLarge";
@@ -478,6 +505,7 @@ export function EditorModal({
     markSaved,
     setDiskState,
     reloadBuffer,
+    reloadImage,
     pathMoved,
     setLineEnding,
     setEncoding,
@@ -623,7 +651,7 @@ export function EditorModal({
    * any text is shown, on a layout that already has to narrow its panes
    * in picture-in-picture to leave the editor anything.
    */
-  const [rightPane, setRightPane] = useState<"none" | "preview" | "agent">("none");
+  const [rightPane, setRightPane] = useState<"none" | "preview" | "agent" | "json">("none");
   /**
    * The preview, with the buffer out of the way.
    *
@@ -661,6 +689,9 @@ export function EditorModal({
       asks the question that way round. */
   const previewOpen = rightPane === "preview";
   const agentOpen = rightPane === "agent";
+  /** The third mode. Like the preview, it is about the buffer rather than
+      the folder, so it is gated on what the active tab is. */
+  const jsonPane = rightPane === "json";
   /**
    * The Markdown the preview is rendering.
    *
@@ -784,6 +815,23 @@ export function EditorModal({
     [buffers, activeBufferId]
   );
   const isMarkdown = activeBuffer?.languageId === "markdown";
+  const isJson = activeBuffer?.languageId === "json";
+
+  /**
+   * The active tab when it is a picture.
+   *
+   * Narrowed to a shape whose `image` is present, because half this file is
+   * written against "the active buffer" and only the viewer may assume there
+   * are bytes behind it. Everything that reads or writes text — save, format,
+   * find, go to line — checks `.image` and steps aside.
+   */
+  const imageBuffer = useMemo(
+    () =>
+      activeBuffer?.image
+        ? { ...activeBuffer, image: activeBuffer.image }
+        : null,
+    [activeBuffer]
+  );
 
   const {
     size: modalSize,
@@ -1073,6 +1121,23 @@ export function EditorModal({
         setPreview(null);
         if (line) queueGoTo(existing.id, line, column ?? 1);
         return existing.id;
+      }
+
+      // A picture is read as a picture rather than sniffed as text first. Both
+      // reads are the whole file, and on a 20 MB screenshot the text one is
+      // 20 MB of work to conclude there are NUL bytes in it. If this fails —
+      // too big to preview, or an extension that lies about the bytes — the
+      // ordinary read below is what says so.
+      if (isImagePath(path)) {
+        try {
+          const image = await readImageFile(path);
+          const id = state.openImage(path, image);
+          setPreview(null);
+          return id;
+        } catch {
+          /* Falls through: `readTextFile` reports missing, binary or too large
+             in the words the cards are written for. */
+        }
       }
 
       try {
@@ -1478,6 +1543,11 @@ export function EditorModal({
       const buffer = useEditorStore.getState().buffers.find((b) => b.id === bufferId);
       if (!buffer) return false;
 
+      // An image tab has nothing to save, and ⌘S on one is a reflex rather
+      // than a request — so it does nothing, quietly. Not an error: "logo.png
+      // is read-only" sounds like a permission problem with the file.
+      if (buffer.image) return false;
+
       if (!buffer.path) {
         setSaveAsFor(bufferId);
         return false;
@@ -1592,6 +1662,11 @@ export function EditorModal({
       const buffer = useEditorStore.getState().buffers.find((b) => b.id === bufferId);
       if (!buffer?.path) return;
       try {
+        if (buffer.image) {
+          reloadImage(bufferId, await readImageFile(buffer.path));
+          return;
+        }
+
         const file = await readTextFile(buffer.path);
         if (file.kind === "missing") {
           setDiskState(bufferId, "missing");
@@ -1605,7 +1680,7 @@ export function EditorModal({
         setError(String(e));
       }
     },
-    [reloadBuffer, setDiskState]
+    [reloadBuffer, reloadImage, setDiskState]
   );
 
   /**
@@ -1660,7 +1735,11 @@ export function EditorModal({
           const stat = await statPath(buffer.path);
           if (stat.mtime === buffer.mtime) continue;
 
-          if (buffer.dirty) {
+          if (buffer.image) {
+            // Never dirty and never asked about: a picture that was exported
+            // again under the same name should just be the new picture.
+            state.reloadImage(buffer.id, await readImageFile(buffer.path));
+          } else if (buffer.dirty) {
             state.setDiskState(buffer.id, "changed");
           } else {
             const file = await readTextFile(buffer.path);
@@ -1899,7 +1978,9 @@ export function EditorModal({
         // width out of the same total.
         max: paneLimit(
           MAX_EXPLORER,
-          (previewOpen && isMarkdown) || agentOpen ? previewWidth : 0
+          (previewOpen && isMarkdown) || agentOpen || (jsonPane && isJson)
+            ? previewWidth
+            : 0
         ),
         side: panelSide,
         onDrag: setDragWidth,
@@ -1913,6 +1994,8 @@ export function EditorModal({
       previewOpen,
       agentOpen,
       isMarkdown,
+      jsonPane,
+      isJson,
       previewWidth,
       panelSide,
     ]
@@ -1956,10 +2039,12 @@ export function EditorModal({
   */
   const panelShown = explorerVisible && !!root;
   const previewShown = previewOpen && isMarkdown;
+  const jsonShown = jsonPane && isJson;
   /** Whether the column opposite the explorer is taking any width. */
-  const rightShown = previewShown || agentOpen;
-  /* Only the preview expands, and only while it is the pane showing. */
-  const wide = previewShown && previewWide;
+  const rightShown = previewShown || agentOpen || jsonShown;
+  /* The two views of a document expand; the agent, which is a conversation
+     about the document, does not. */
+  const wide = (previewShown || jsonShown) && previewWide;
 
   /**
   /** Keeps a fullscreen modal the size of the window it's filling. */
@@ -2034,25 +2119,29 @@ export function EditorModal({
 
   /** Whether anything on screen is rendering the Markdown text. */
   const markdownShown = isMarkdown && previewOpen;
+  /** Whether anything on screen needs the buffer's text pulled out of
+      CodeMirror. Both views read `previewSource`. */
+  const sourceShown = markdownShown || jsonShown;
 
   // Switching tabs, or opening either view, needs a full read; typing is
   // handled by the debounce in `onEdited`.
   useEffect(() => {
-    if (!markdownShown) return;
+    if (!sourceShown) return;
     refreshPreview();
-  }, [markdownShown, activeBufferId, refreshPreview]);
+  }, [sourceShown, activeBufferId, refreshPreview]);
 
   // A preview left open is meaningless once the active tab is source code, so
   // it closes rather than showing a stale document. The agent is about
   // whatever file is in front of it, so it survives the same switch.
   useEffect(() => {
-    if (!activeBuffer || isMarkdown || !previewOpen) return;
-    setRightPane("none");
-  }, [activeBuffer, isMarkdown, previewOpen]);
+    if (!activeBuffer) return;
+    if (previewOpen && !isMarkdown) setRightPane("none");
+    if (jsonPane && !isJson) setRightPane("none");
+  }, [activeBuffer, isMarkdown, isJson, previewOpen, jsonPane]);
 
   const onEdited = useCallback(
     (bufferId: string) => {
-      if (markdownShown && bufferId === activeBufferId) {
+      if (sourceShown && bufferId === activeBufferId) {
         if (previewTimer.current) clearTimeout(previewTimer.current);
         previewTimer.current = setTimeout(refreshPreview, PREVIEW_MS);
       }
@@ -2068,7 +2157,7 @@ export function EditorModal({
         }, JOURNAL_MS)
       );
     },
-    [journalNow, markdownShown, activeBufferId, refreshPreview]
+    [journalNow, sourceShown, activeBufferId, refreshPreview]
   );
 
   const onCursorChange = useCallback((line: number, column: number) => {
@@ -2267,6 +2356,27 @@ export function EditorModal({
   );
 
   goToHeadingRef.current = goToHeading;
+
+  /**
+   * The editor's cursor, put on a line by the JSON view.
+   *
+   * Not `goToHeading`: that also moves the Markdown preview and the outline's
+   * marker, which are a different document's furniture. The shared half is
+   * `holdScroll`, which stops the sync that would bounce the pane back.
+   *
+   * Without focus, which is the whole difference between this and every other
+   * caller. The pane drives the cursor while somebody is working *in the
+   * pane* — typing a query, stepping through matches, clicking down the tree
+   * — and an editor that grabbed focus each time would swallow the rest of
+   * what they were typing into the document.
+   */
+  const goToJsonLine = useCallback(
+    (line: number) => {
+      holdScroll("editor");
+      surfaceRef.current?.goTo(line, 1, { focus: false });
+    },
+    [holdScroll]
+  );
 
   /**
    * Picks what the side column shows, opening it if it was collapsed.
@@ -2687,6 +2797,23 @@ export function EditorModal({
     setAskMention({ text: `@${path}${where} `, id: Date.now() });
   }, [lookAtEditor]);
 
+  /**
+   * The same, for a file picked in the tree rather than a selection.
+   *
+   * The mention is relative to the workspace, which is what the agent's own
+   * tools take — an absolute path is refused by the fence the moment it tries
+   * to `read` it. Nothing is sent: what to ask about the file is the user's
+   * to write, and a question we composed would be a guess.
+   */
+  const askAgentAboutFile = useCallback(
+    (path: string) => {
+      const within = root && path.startsWith(`${root}/`) ? path.slice(root.length + 1) : path;
+      setRightPane("agent");
+      setAskMention({ text: `@${within} `, id: Date.now() });
+    },
+    [root]
+  );
+
   const runSurfaceCommand = useCallback((command: SurfaceCommand) => {
     setSurfaceMenu(null);
     surfaceRef.current?.command(command);
@@ -3066,6 +3193,7 @@ export function EditorModal({
             onCollapseAll={collapseAll}
             onOpenFile={(path) => void openPath(path)}
             onOpenTerminal={openTerminalAt}
+            onAskAgent={askAgentAboutFile}
             onMoved={followMove}
             onForgetExpanded={collapse}
             onError={setError}
@@ -3358,6 +3486,28 @@ export function EditorModal({
                     <span className="text-[10px]">Preview</span>
                   </button>
                 )}
+
+                {/*
+                  The same idea for JSON, and the same gating: it is about the
+                  buffer, so it appears for a JSON tab and goes away with one.
+                  `.jsonc` and `.json5` map to this language too, which is why
+                  the parser behind it tolerates comments.
+                */}
+                {isJson && (
+                  <button
+                    className={`editor-btn-text flex items-center gap-1.5 px-2 py-1 rounded shrink-0 ${
+                      jsonPane ? "on" : ""
+                    }`}
+                    onClick={() =>
+                      setRightPane((pane) => (pane === "json" ? "none" : "json"))
+                    }
+                    title={jsonPane ? "Hide the JSON view" : "Show it as a tree or a graph"}
+                    aria-pressed={jsonPane}
+                  >
+                    <Braces size={12} />
+                    <span className="text-[10px]">JSON</span>
+                  </button>
+                )}
               </>
             )}
 
@@ -3523,6 +3673,20 @@ export function EditorModal({
                   onDismiss={() => setPreview(null)}
                   onReveal={() => void revealPath(preview.path).catch((e) => setError(String(e)))}
                 />
+              ) : imageBuffer ? (
+                /* Keyed on the tab, so the zoom, the scroll position and the
+                   measured size belong to the picture on screen: clicking
+                   through a folder of screenshots at 400% otherwise shows each
+                   new one at the last one's scale. */
+                <ImageView
+                  key={imageBuffer.id}
+                  path={imageBuffer.path ?? imageBuffer.name}
+                  image={imageBuffer.image}
+                  onReveal={() =>
+                    imageBuffer.path &&
+                    void revealPath(imageBuffer.path).catch((e) => setError(String(e)))
+                  }
+                />
               ) : !root && workspaceSettled ? (
                 <WorkspaceWelcome
                   workspaces={workspaces}
@@ -3546,14 +3710,20 @@ export function EditorModal({
               */}
               <div
                 className={
-                  diffShown || preview || !root || buffers.length === 0
+                  diffShown || preview || imageBuffer || !root || buffers.length === 0
                     ? "invisible absolute inset-0"
                     : "h-full"
                 }
               >
                 <EditorSurface
                   ref={surfaceRef}
-                  bufferId={activeBufferId}
+                  /* An image tab has no document, so the surface is told there
+                     is no buffer rather than handed one it would seed with an
+                     empty string — which is a document that `getContent` would
+                     answer `""` for, and an empty string is what overwrites a
+                     PNG with nothing. The records it holds for the other tabs
+                     survive; switching back finds them. */
+                  bufferId={imageBuffer ? null : activeBufferId}
                   path={activeBuffer?.path ?? null}
                   initialContent={activeBuffer?.initialContent ?? ""}
                   languageId={activeBuffer?.languageId ?? "plaintext"}
@@ -3616,14 +3786,30 @@ export function EditorModal({
                     onPointerDown={startPreviewResize}
                     role="separator"
                     aria-orientation="vertical"
-                    aria-label={agentOpen ? "Resize the agent panel" : "Resize the preview"}
+                    aria-label={
+                      agentOpen
+                        ? "Resize the agent panel"
+                        : jsonPane
+                          ? "Resize the JSON view"
+                          : "Resize the preview"
+                    }
                   />
                 )}
                 <div
                   className={wide ? "flex-1 min-w-0 min-h-0" : "shrink-0 min-h-0"}
                   style={wide ? undefined : { width: previewDragWidth ?? previewWidth }}
                 >
-                  {agentOpen ? (
+                  {jsonPane ? (
+                    <JsonView
+                      docId={activeBufferId ?? ""}
+                      source={previewSource}
+                      name={activeBuffer?.name ?? ""}
+                      wide={previewWide}
+                      onToggleWide={() => setPreviewWide((was) => !was)}
+                      onGoToLine={goToJsonLine}
+                      onClose={() => setRightPane("none")}
+                    />
+                  ) : agentOpen ? (
                     <AgentPanel
                       root={root}
                       look={lookAtEditor}
@@ -4336,12 +4522,14 @@ function WorkspaceWelcome({
   );
 }
 
-/** Shown for a file the editor won't load. */
+/** Shown for a file the editor won't load and can't draw either. */
 function PreviewCard({
   preview,
   onDismiss,
   onReveal,
 }: {
+  /* Not `Preview`: an image has its own view, and a card that took the whole
+     union would compile while calling a PNG "too large to open". */
   preview: Preview;
   onDismiss: () => void;
   onReveal: () => void;
@@ -4366,6 +4554,198 @@ function PreviewCard({
         </button>
         <button className="editor-btn-text px-2 py-1 rounded text-[11px]" onClick={onDismiss}>
           Dismiss
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * An image, in place of the editor.
+ *
+ * Two decisions are worth stating. The picture is sized in pixels from its own
+ * natural size rather than with `max-width: 100%`, because "fit" and "100%"
+ * have to be the same kind of thing for a zoom control to make sense — a CSS
+ * fit gives a scale nobody can name and nothing to step up from. And the frame
+ * scrolls instead of panning by drag: the scroll already works from a trackpad,
+ * a mouse wheel and a scrollbar, and a drag handler would take the same
+ * gestures away from all three to reimplement one of them.
+ */
+function ImageView({
+  path,
+  image,
+  onReveal,
+}: {
+  path: string;
+  image: BufferImage;
+  onReveal: () => void;
+}) {
+  const frameRef = useRef<HTMLDivElement>(null);
+  /** The picture's own size, known only once the webview has decoded it. */
+  const [natural, setNatural] = useState<Size | null>(null);
+  const [frame, setFrame] = useState<Size>({ width: 0, height: 0 });
+  /** Null means "whatever fits" — which changes as the pane is resized. */
+  const [zoom, setZoom] = useState<number | null>(null);
+  const [broken, setBroken] = useState(false);
+
+  const url = useMemo(() => imageDataUrl(image.mime, image.data), [image.mime, image.data]);
+
+  // The frame's size is measured rather than assumed: the explorer, the agent
+  // panel and the terminal all change it without the window changing at all,
+  // and a fit scale from a stale width is an image that overflows its pane.
+  useEffect(() => {
+    const element = frameRef.current;
+    if (!element) return;
+    const measure = () =>
+      setFrame({ width: element.clientWidth, height: element.clientHeight });
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
+  const fit = natural ? fitScale(natural, frame) : 1;
+  const scale = zoom ?? fit;
+
+  // The fit scale changes with every measurement, and both the step buttons
+  // and the wheel listener need the current one without being rebuilt each
+  // time — a listener re-bound on every resize is one that misses the gesture
+  // in progress.
+  const fitRef = useRef(fit);
+  fitRef.current = fit;
+
+  const step = useCallback((direction: 1 | -1) => {
+    setZoom((current) => nextZoom(current ?? fitRef.current, direction));
+  }, []);
+
+  // Ctrl/⌘ + wheel zooms, the way it does in every other image viewer. Bound
+  // natively rather than with `onWheel` because React's wheel listener is
+  // passive, and a passive listener cannot stop the page scrolling underneath
+  // the gesture.
+  useEffect(() => {
+    const element = frameRef.current;
+    if (!element) return;
+    const onWheel = (event: WheelEvent) => {
+      if (!event.ctrlKey && !event.metaKey) return;
+      event.preventDefault();
+      // Trackpads send fractional deltas in both directions at once; the sign
+      // of the vertical one is the only part worth reading.
+      setZoom((current) =>
+        clampZoom((current ?? fitRef.current) * (event.deltaY > 0 ? 0.9 : 1.1))
+      );
+    };
+    element.addEventListener("wheel", onWheel, { passive: false });
+    return () => element.removeEventListener("wheel", onWheel);
+  }, []);
+
+  if (broken) {
+    return (
+      <div className="editor-placeholder h-full w-full flex flex-col items-center justify-center gap-3 px-6 text-center">
+        <CircleAlert size={22} className="editor-placeholder-icon" />
+        <div className="editor-placeholder-title text-[12px]">
+          This image could not be displayed
+        </div>
+        <div className="editor-placeholder-text text-[11px]">
+          {basename(path)} · {formatBytes(image.bytes)} · the file may be
+          damaged, or not the format its name says
+        </div>
+        {/* No "dismiss": this is a tab now, and the tab's own ✕ closes it. */}
+        <div className="flex items-center gap-2 mt-1">
+          <button className="editor-btn-text px-2 py-1 rounded text-[11px]" onClick={onReveal}>
+            <span className="flex items-center gap-1.5">
+              <SquareArrowOutUpRight size={12} />
+              Show in file manager
+            </span>
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="editor-image h-full w-full flex flex-col min-h-0">
+      <div ref={frameRef} className="editor-image-frame flex-1 min-h-0 overflow-auto">
+        {/* `min-w/h-full` with centring: the picture sits in the middle while it
+            is smaller than the pane, and the box grows past it — scrolling
+            rather than clipping — once it isn't. */}
+        <div className="min-w-full min-h-full flex items-center justify-center p-4">
+          <img
+            src={url}
+            alt={basename(path)}
+            draggable={false}
+            className="editor-image-canvas"
+            style={{
+              // Before `onLoad` the natural size is unknown, so there is no
+              // honest size to draw at; hidden for that one frame beats a
+              // full-resolution flash of a 4000px photograph.
+              visibility: natural ? "visible" : "hidden",
+              width: natural ? Math.max(1, Math.round(natural.width * scale)) : undefined,
+              height: natural ? Math.max(1, Math.round(natural.height * scale)) : undefined,
+              // Nearest-neighbour past 200%: at that point the user is looking
+              // at individual pixels on purpose, and smoothing hides them.
+              imageRendering: scale >= 2 ? "pixelated" : "auto",
+            }}
+            onLoad={(event) =>
+              setNatural({
+                width: event.currentTarget.naturalWidth,
+                height: event.currentTarget.naturalHeight,
+              })
+            }
+            onError={() => setBroken(true)}
+            onDoubleClick={() => setZoom((current) => ((current ?? fit) === 1 ? null : 1))}
+          />
+        </div>
+      </div>
+
+      <div className="editor-image-bar flex items-center gap-2 px-3 py-1.5 text-[11px] shrink-0">
+        <span className="editor-image-name truncate" title={path}>
+          {basename(path)}
+        </span>
+        <span className="editor-image-meta truncate tabular-nums">
+          {natural ? `${formatSize(natural)} · ` : ""}
+          {formatBytes(image.bytes)}
+        </span>
+
+        <span className="flex-1" />
+
+        <button
+          className="editor-btn-text px-1.5 py-1 rounded"
+          title="Zoom out"
+          onClick={() => step(-1)}
+        >
+          <ZoomOut size={12} />
+        </button>
+        {/* The percentage is the button back to fit: it's where the eye already
+            is when the zoom is wrong. */}
+        <button
+          className="editor-btn-text px-1.5 py-1 rounded tabular-nums min-w-[48px]"
+          title="Fit to window"
+          onClick={() => setZoom(null)}
+        >
+          {formatZoom(scale)}
+        </button>
+        <button
+          className="editor-btn-text px-1.5 py-1 rounded"
+          title="Zoom in"
+          onClick={() => step(1)}
+        >
+          <ZoomIn size={12} />
+        </button>
+        <button
+          className={`editor-btn-text px-1.5 py-1 rounded ${zoom === 1 ? "on" : ""}`}
+          title="Actual size"
+          onClick={() => setZoom(1)}
+        >
+          1:1
+        </button>
+
+        <span className="editor-image-divider" />
+
+        <button className="editor-btn-text px-2 py-1 rounded" onClick={onReveal}>
+          <span className="flex items-center gap-1.5">
+            <SquareArrowOutUpRight size={12} />
+            Show in file manager
+          </span>
         </button>
       </div>
     </div>

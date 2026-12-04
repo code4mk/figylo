@@ -11,7 +11,13 @@
  */
 
 import assert from "node:assert/strict";
-import { lineSegments, scrollTopFor, type ColorSpan } from "./editorMinimap";
+import {
+  changeBands,
+  lineSegments,
+  scrollTopFor,
+  type ChangedLine,
+  type ColorSpan,
+} from "./editorMinimap";
 
 let failures = 0;
 function test(name: string, run: () => void) {
@@ -198,6 +204,56 @@ test("grabbing the middle of the thumb is the same as no grab", () => {
 test("a document that fits has nowhere to scroll", () => {
   assert.equal(scrollTopFor(0.5, 600, 800, null), 0);
   assert.equal(scrollTopFor(1, 800, 800, null), 0);
+});
+
+/* ─── Git's answer, as bands ─────────────────────────────────────────────── */
+
+function changed(spec: string): ChangedLine[] {
+  // "1a 2a 5m" — line number and the first letter of the kind. There is no
+  // `d`: a deletion is not a line of this file, so the map never draws one.
+  const kinds = { a: "added", m: "modified" } as const;
+  return spec.split(" ").map((item) => ({
+    line: Number(item.slice(0, -1)),
+    kind: kinds[item.slice(-1) as "a" | "m"],
+  }));
+}
+
+test("a run of changed lines is one band", () => {
+  assert.deepEqual(changeBands(changed("4a 5a 6a")), [
+    { from: 4, to: 6, kind: "added" },
+  ]);
+});
+
+test("a gap breaks the band, because the lines between it are unchanged", () => {
+  // Merging across the gap would paint four untouched lines as new, and at
+  // two pixels a line that is the difference between pointing at a hunk and
+  // pointing near it.
+  assert.deepEqual(changeBands(changed("4a 5a 10a")), [
+    { from: 4, to: 5, kind: "added" },
+    { from: 10, to: 10, kind: "added" },
+  ]);
+});
+
+test("adjacent lines of different kinds stay apart", () => {
+  assert.deepEqual(changeBands(changed("4a 5m")), [
+    { from: 4, to: 4, kind: "added" },
+    { from: 5, to: 5, kind: "modified" },
+  ]);
+});
+
+test("a single changed line is a band of one", () => {
+  assert.deepEqual(changeBands(changed("7m")), [{ from: 7, to: 7, kind: "modified" }]);
+});
+
+test("two marks on the same line do not grow the band", () => {
+  // A deletion marks the line the gap sits above, which is a line that may
+  // also be modified. Taking the later `to` rather than extending by one is
+  // what keeps that from painting the line below it as well.
+  assert.deepEqual(changeBands(changed("7m 7m")), [{ from: 7, to: 7, kind: "modified" }]);
+});
+
+test("nothing changed is no bands at all", () => {
+  assert.deepEqual(changeBands([]), []);
 });
 
 process.exit(failures === 0 ? 0 : 1);

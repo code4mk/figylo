@@ -1,5 +1,11 @@
 import { create } from "zustand";
-import { basename, FileEncoding, LineEnding, OpenedFile } from "../services/editor-fs";
+import {
+  basename,
+  FileEncoding,
+  LineEnding,
+  OpenedFile,
+  OpenedImage,
+} from "../services/editor-fs";
 import { languageFor } from "../services/editor-lang";
 import { samePath as pathsEqual, remapPath } from "../services/explorer-paths";
 import {
@@ -43,12 +49,37 @@ const MAX_BUFFERS = 12;
  */
 export type DiskState = "ok" | "changed" | "missing";
 
+/**
+ * The bytes behind an image tab.
+ *
+ * Held in the buffer rather than fetched by the viewer each time it is shown,
+ * so switching back to a tab is instant and doesn't re-read the disk. It never
+ * reaches storage: `persist` writes paths, and the picture is re-read when the
+ * session reopens them.
+ */
+export interface BufferImage {
+  mime: string;
+  /** Base64, no `data:` prefix. */
+  data: string;
+  /** The file's size on disk, for the viewer's info line. */
+  bytes: number;
+}
+
 export interface EditorBuffer {
   id: string;
   /** Null for a scratch buffer that has never been saved. */
   path: string | null;
   name: string;
   languageId: string;
+  /**
+   * Set when this tab is a picture rather than text.
+   *
+   * An image buffer has no document in CodeMirror, is never dirty and is never
+   * written; everything that reads or saves text checks this first. Keeping it
+   * a buffer is what gives it a tab, a place in the LRU and a path the explorer
+   * and the watcher already know how to follow.
+   */
+  image?: BufferImage;
   dirty: boolean;
   /** What the file's mtime was when loaded or last saved; the conflict check. */
   mtime: number | null;
@@ -150,6 +181,8 @@ interface EditorStore {
 
   /** Focuses the buffer for `path` if it's open, otherwise adds one. */
   openFile: (path: string, file: OpenedFile) => string;
+  /** The same, for a file that is a picture: a tab showing it, not editing it. */
+  openImage: (path: string, image: OpenedImage) => string;
   openScratch: (languageId?: string) => string;
   closeBuffer: (id: string) => void;
   closeAllBuffers: () => void;
@@ -161,6 +194,8 @@ interface EditorStore {
   setDiskState: (id: string, disk: DiskState) => void;
   /** After an external change was accepted: new text, new mtime, clean again. */
   reloadBuffer: (id: string, file: OpenedFile) => void;
+  /** The same for an image tab, whose file was rewritten underneath it. */
+  reloadImage: (id: string, image: OpenedImage) => void;
   setLineEnding: (id: string, lineEnding: LineEnding) => void;
   setEncoding: (id: string, encoding: FileEncoding) => void;
   setLanguage: (id: string, languageId: string) => void;
@@ -257,6 +292,79 @@ function bufferFromFile(path: string, file: OpenedFile): EditorBuffer {
     disk: "ok",
     usedAt: Date.now(),
   };
+}
+
+/**
+ * A picture's tab.
+ *
+ * Read-only and never dirty, which is not a restriction so much as a
+ * description: there is no editor behind it to make an edit with. `languageFor`
+ * still runs, because the tab's icon and the explorer's are the same function
+ * of the name and should not disagree about what a `.png` is.
+ */
+function bufferFromImage(path: string, image: OpenedImage): EditorBuffer {
+  return {
+    id: crypto.randomUUID(),
+    path,
+    name: basename(path),
+    languageId: languageFor(path),
+    image: { mime: image.mime, data: image.data, bytes: image.size },
+    dirty: false,
+    mtime: image.mtime,
+    encoding: "utf-8",
+    lineEnding: "lf",
+    readonly: true,
+    large: false,
+    initialContent: "",
+    disk: "ok",
+    usedAt: Date.now(),
+  };
+}
+
+/**
+ * Focuses the tab already open on `path`, or adds the one `build` makes.
+ *
+ * Shared by text and images so one rule decides both: a path is open once, the
+ * new tab is the active one, and the twelve-buffer ceiling evicts the least
+ * recently used *clean* buffer rather than a dirty one — closing a dirty tab to
+ * make room discards an edit to save a tab, which is never the trade.
+ */
+function adopt(
+  set: (fn: (state: EditorStore) => Partial<EditorStore>) => void,
+  get: () => EditorStore,
+  path: string,
+  build: () => EditorBuffer
+): string {
+  const existing = get().buffers.find((b) => samePath(b.path, path));
+  if (existing) {
+    set((state) => ({
+      activeBufferId: existing.id,
+      buffers: state.buffers.map((b) =>
+        b.id === existing.id ? { ...b, usedAt: Date.now() } : b
+      ),
+    }));
+    persist(get());
+    return existing.id;
+  }
+
+  const buffer = build();
+  set((state) => {
+    let buffers = [...state.buffers, buffer];
+
+    if (buffers.length > MAX_BUFFERS) {
+      const evictable = buffers
+        .filter((b) => !b.dirty && b.id !== buffer.id)
+        .sort((a, b) => a.usedAt - b.usedAt)[0];
+      if (evictable) {
+        clearDraft(evictable.id);
+        buffers = buffers.filter((b) => b.id !== evictable.id);
+      }
+    }
+
+    return { buffers, activeBufferId: buffer.id };
+  });
+  persist(get());
+  return buffer.id;
 }
 
 const initialRoot = stored.activeRoot;
@@ -425,40 +533,9 @@ export const useEditorStore = create<EditorStore>((set, get) => ({
     persist(get());
   },
 
-  openFile: (path, file) => {
-    const existing = get().buffers.find((b) => samePath(b.path, path));
-    if (existing) {
-      set((state) => ({
-        activeBufferId: existing.id,
-        buffers: state.buffers.map((b) =>
-          b.id === existing.id ? { ...b, usedAt: Date.now() } : b
-        ),
-      }));
-      persist(get());
-      return existing.id;
-    }
+  openFile: (path, file) => adopt(set, get, path, () => bufferFromFile(path, file)),
 
-    const buffer = bufferFromFile(path, file);
-    set((state) => {
-      let buffers = [...state.buffers, buffer];
-
-      // Evict the least recently used clean buffer. A dirty one is never
-      // closed to make room — that would discard an edit to save a tab.
-      if (buffers.length > MAX_BUFFERS) {
-        const evictable = buffers
-          .filter((b) => !b.dirty && b.id !== buffer.id)
-          .sort((a, b) => a.usedAt - b.usedAt)[0];
-        if (evictable) {
-          clearDraft(evictable.id);
-          buffers = buffers.filter((b) => b.id !== evictable.id);
-        }
-      }
-
-      return { buffers, activeBufferId: buffer.id };
-    });
-    persist(get());
-    return buffer.id;
-  },
+  openImage: (path, image) => adopt(set, get, path, () => bufferFromImage(path, image)),
 
   openScratch: (languageId = "plaintext") => {
     const untitled = get().buffers.filter((b) => !b.path).length + 1;
@@ -574,6 +651,22 @@ export const useEditorStore = create<EditorStore>((set, get) => ({
               readonly: file.readonly || file.large,
               large: file.large,
               initialContent: file.content,
+            }
+          : b
+      ),
+    })),
+
+  /* The new bytes and the new mtime, and nothing else: a tab that was showing
+     `logo.png` goes on showing `logo.png`, it just shows what is there now. */
+  reloadImage: (id, image) =>
+    set((state) => ({
+      buffers: state.buffers.map((b) =>
+        b.id === id
+          ? {
+              ...b,
+              disk: "ok",
+              mtime: image.mtime,
+              image: { mime: image.mime, data: image.data, bytes: image.size },
             }
           : b
       ),

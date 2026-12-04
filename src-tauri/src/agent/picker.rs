@@ -1,7 +1,7 @@
 //! Jev (typesafe.ai) choosing which tools the model is offered.
 //!
 //! **Optional, and off until somebody turns it on.** The reasoning is in
-//! `docs/figy-code-plan/TASKS.md` section 3 and is short enough to
+//! `docs/figy-harness-plan/TASKS.md` section 3 and is short enough to
 //! repeat: the window's whole tool set is about 3.8K tokens, read from
 //! cache at a tenth of a cent, and tools are the *first* bytes of the
 //! request — so a router that changes the set rewrites everything after

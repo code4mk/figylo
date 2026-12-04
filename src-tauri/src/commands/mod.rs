@@ -12,6 +12,7 @@ pub mod figy_files;
 pub mod fs;
 pub mod fs_watch;
 pub mod git;
+pub mod json;
 pub mod lsp;
 pub mod shell_exec;
 pub mod specs;
