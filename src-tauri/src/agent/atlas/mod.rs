@@ -30,6 +30,9 @@
 //!   doubles as the embedding queue.
 //! - [`parse`] and [`chunk`] — tree-sitter symbols, and the pieces that get
 //!   embedded.
+//! - [`ctags`] — symbols for the languages no grammar covers, from a
+//!   Universal Ctags if the machine has one and nothing at all if it does
+//!   not. Symbols only: it is never allowed near a chunk boundary.
 //! - [`terms`] — identifiers into words, so `refreshToken` answers to
 //!   "refresh token".
 //! - [`map`] — the project card that opens every session.
@@ -77,6 +80,7 @@
 //! thing the tests check.
 
 pub mod chunk;
+pub mod ctags;
 pub mod db;
 pub mod embed;
 pub mod eval;
@@ -520,7 +524,52 @@ fn read_slice(
         });
     }
 
+    name_what_had_no_grammar(root, &mut parsed);
     (rows, parsed)
+}
+
+/// Ask ctags about the files tree-sitter had nothing to say about.
+///
+/// Only files that came out with **no symbols at all**, which is exactly
+/// the set with no grammar: a Ruby, PHP, Java or shell file, indexed as
+/// text and invisible to `atlas_symbol` until now. A file a grammar
+/// handled is never offered, so ctags can neither contradict a grammar nor
+/// add a second symbol for something already found.
+///
+/// Chunks are not touched, and must not be — see [`super::ctags`] for what
+/// that would do to a Milvus collection shared by two machines with
+/// different tools installed.
+///
+/// Batched per slice rather than run per file: the slices already run in
+/// parallel, so this is a handful of processes for a whole scan instead of
+/// one per file. No ctags on this machine is the ordinary case and costs a
+/// single `None`.
+fn name_what_had_no_grammar(root: &Path, parsed: &mut [ParsedFile]) {
+    let Some(ctags) = ctags::available() else {
+        return;
+    };
+    let wanted: Vec<String> = parsed
+        .iter()
+        .filter(|file| {
+            // A grammar that ran and found nothing has answered. Offering
+            // its file to ctags would let a second opinion contradict the
+            // parser on a language we parse properly, which is a worse
+            // index than a file with no symbols in it.
+            let grammar = walk::language_of(&file.path).is_some_and(parse::supports);
+            file.symbols.is_empty() && !grammar && ctags.handles(&file.path)
+        })
+        .map(|file| file.path.clone())
+        .collect();
+    if wanted.is_empty() {
+        return;
+    }
+
+    let mut found = ctags.symbols(root, &wanted);
+    for file in parsed.iter_mut() {
+        if let Some(symbols) = found.remove(&file.path) {
+            file.symbols = symbols;
+        }
+    }
 }
 
 /// What one file yields: symbols, imports, chunks.

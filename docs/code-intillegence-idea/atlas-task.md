@@ -7,7 +7,8 @@ Same rule as [`../figy-harness-plan/TASKS.md`](../figy-harness-plan/TASKS.md):
 **checked means written and tested.** A task with no test is not done.
 
 **Where it stands (2026-12-05): phase 0 settled, phases 1–8 written and
-green.** `cargo test --lib` is **945 passing**, `npm test` **881**, clippy is
+green, and phase 2's one deferred item closed.** `cargo test --lib` is
+**975 passing**, `npm test` **881**, clippy is
 clean and `tsc` is clean. It indexes this repository — 497 files, 5,293
 symbols, 6,272 chunks — a second scan reads nothing, `atlas_symbol` answers
 questions asked in words, and every session opens with a 100-token card
@@ -253,13 +254,79 @@ symbols, 6,117 chunks**, 7.2s cold in a debug build, **17ms warm with zero
 files re-read**. Run it with
 `cargo test --lib agent::atlas -- --ignored --nocapture`.
 
-**Not done, and deliberately so:**
+**Done later, 2026-12-05:**
 
-- [ ] `universal-ctags` when it is on `PATH` and we have no grammar; **probe
-      `--list-languages` rather than hardcoding what it supports**. Deferred:
-      the window fallback already means no file is skipped, so this buys
-      precision on minor languages rather than coverage. Worth doing, not worth
-      blocking phase 3
+- [x] `universal-ctags` when it is on `PATH` and we have no grammar —
+      `agent/atlas/ctags.rs`, 30 tests. A Ruby, PHP, Java, C, C#, Swift,
+      Kotlin, Lua or shell project was indexed with **zero symbols** and
+      invisible to `atlas_symbol`, which is the tool somebody reaches for
+      first
+- [x] **Probed, not hardcoded** — and it turned out to need four questions
+      rather than one. See below
+- [x] **Symbols only, never chunks.** A chunk id is the primary key in
+      Milvus and is shared by everyone indexing the same repository: if
+      ctags could move a boundary, a machine with it installed and one
+      without would write rival rows into the same collection for ever.
+      Symbols are local to SQLite, so a machine without ctags simply has
+      fewer. That is a degradation; the other is corruption
+- [x] For the same reason ctags is deliberately **not** part of
+      `GRAMMAR_VERSION`: a version that varied per machine would have two
+      people on one repository invalidating each other's index on every pull
+- [x] Test: a language with no grammar gains symbols where ctags exists and
+      **loses nothing where it does not** — one test, asserting on both
+      sides, because a test that only ran where the tool happened to be
+      installed is a test nobody sees fail
+
+**`ctags` on `PATH` is usually not this program.** macOS ships BSD ctags at
+`/usr/bin/ctags`, which rejects `--version` outright — it is what is on the
+machine this was written on. Many Linux images ship Exuberant Ctags, which
+is the dangerous one: it accepts `--version`, it accepts
+`--output-format=json`, and it answers in its own unrelated format. A check
+that merely ruled out the BSD one would hand it every file and get nothing
+back, with no error anywhere.
+
+**So five questions, and the plan only knew about one of them.** The task
+said probe `--list-languages`. That is necessary and nowhere near
+sufficient:
+
+1. `--version` — is this Universal Ctags? Positive identification, not
+   elimination
+2. `--list-features` — was JSON compiled in? Universal Ctags emits it only
+   when built against libjansson, and without it `--output-format=json` is
+   a fatal error once per batch, on every scan
+3. `--list-maps` — which extensions does *this build* handle
+4. `--list-fields` — which fields can *this build* be asked for. Upstream
+   documents that the letters differ between releases and that this is how
+   to find out, so `--fields=` is assembled from the answer. An unknown
+   letter is not a field quietly omitted; it is a fatal argument error
+5. **And then the real invocation, on a file we wrote, looking for a tag we
+   know is in it.** Four right answers and one wrong flag still produce
+   silence, and silence is indistinguishable from a repository that has no
+   symbols in it
+
+**A CSS selector is not a class.** Ctags reports one with kind `class`,
+colliding exactly with Ruby's and Java's, so `styles.css` alone would file
+a thousand `.figy-*` rules as classes — a fifth of this repository's symbol
+table, matching any query containing "panel" or "row". Markdown headings
+and JSON keys are the same shape of problem with less volume. Those
+languages are excluded by name, which is a *policy* about what belongs in a
+symbol index rather than a guess about the program, and it is the one list
+here that is written down rather than asked for. Nothing is lost: those
+files are chunked and searchable as text, which is the right way to find a
+heading or a selector.
+
+**It cannot wedge a scan.** A third-party binary spawned inside the
+indexing loop runs under a watchdog that kills it after twenty seconds,
+batched 256 files at a time, capped at 2,000 symbols per file. A killed run
+keeps the lines it had already written: the alternative is throwing away
+two hundred good files because the last one was pathological.
+
+**And a grammar that found nothing has answered.** A file whose language we
+parse properly is never offered to ctags, so a second opinion can never
+contradict the parser.
+
+**Still not done, and still deliberately so:**
+
 - [ ] `test_of` inferred from imports first and path convention second, the
       result recording which it was. **Moved to phase 9**, where it belongs:
       turning `./token` into a path in this repository needs the set of files,
