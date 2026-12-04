@@ -46,12 +46,16 @@
 //!   interruption rather than an ending.
 //! - [`rules`] — the project's own instructions, read into the prefix at
 //!   session start from a file the user can review in a diff.
+//! - [`atlas`] — the repository indexed once and kept, so a new question does
+//!   not start by rediscovering the project. Phase 1 of it: the walk and the
+//!   Merkle tree, which make an unchanged repository cost one comparison.
 //!
 //! What is not written: the dirty-buffer handshake before an edit, the
 //! agent's own rules file, and the rest of the tool surface.
 //! `docs/figy-harness-plan/TASKS.md` is the order they arrive in.
 
 pub mod ask;
+pub mod atlas;
 pub mod code;
 pub mod delegate;
 pub mod ledger;

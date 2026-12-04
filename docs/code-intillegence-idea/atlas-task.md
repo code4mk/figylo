@@ -1,0 +1,478 @@
+# Figy Atlas — tasks
+
+The work in [`FIGY-ATLAS.md`](./FIGY-ATLAS.md), as things to tick off. That
+document is the argument; this one is the order and the state.
+
+Same rule as [`../figy-harness-plan/TASKS.md`](../figy-harness-plan/TASKS.md):
+**checked means written and tested.** A task with no test is not done.
+
+**Where it stands (2026-12-04): phase 0 settled, phases 1 and 2 written and
+green.** `cargo test --lib` is **714 passing**, 71 of them the atlas's own, and
+clippy is clean in `agent/atlas/`. It indexes this repository — 493 files,
+5,137 symbols, 6,117 chunks, and a second scan reads nothing. Three items in
+phase 1 and two in phase 2 stay open, each with its reason written where it
+sits; the phase 1 three all need a caller, and nothing calls `scan()` yet —
+that arrives with phase 3.
+
+Phases 1–4 are local, add no network call and (bar `sha2`, already in the lock
+file) no dependency; they are useful on their own whether or not anyone ever
+switches the rest on. Phases 5–7 are the feature a user activates. Phase 8 is
+the gate that says whether phase 7 was worth building.
+
+Each phase leaves the tree working and is shippable on its own.
+
+---
+
+## Status
+
+| Mark | Means |
+|---|---|
+| `- [ ]` | **todo** — not started |
+| `- [~]` | **ongoing** — started, not finished. One at a time where possible; two `[~]` in a phase wants a reason |
+| `- [x]` | **done** — written **and tested**, `cargo test --lib` and `npm test` green |
+| `- [!]` | **blocked** — names what it is waiting on, on the same line |
+
+Four rather than three because this plan has things that can genuinely block
+and that nothing in the tree can fix: **a Milvus 3.x server to talk to, and a
+funded OpenAI key.** Every task in phases 6 and 7 waits on both. A task sitting
+at `[ ]` for a week because of one of those is a lie about the state of the
+work — `[!]` says *we cannot start*, where `[ ]` says *nobody has*.
+
+**A task that is dropped is struck through with the reason, not deleted.** The
+next person needs to know it was considered.
+
+A phase heading carries its own state once it moves: `— **done, 2026-12-11**`,
+or `— **ongoing**`.
+
+---
+
+## The rule this file exists to enforce
+
+> **Nothing in phases 5–7 ships until phases 1–4 are useful without it.**
+
+Phases 1–4 are a walker, a Merkle tree, a symbol table and a map. They cost no
+money, send nothing anywhere, and make the harness better on their own. If the
+vector half is never built — or is built, measured, and found not to earn its
+keep — that work stands.
+
+This is deliberate insurance against the one failure this plan can have: a
+retrieval feature that is interesting to build, expensive to run, and quietly
+worse than `grep` on the questions people actually ask. Phase 8 is where that
+gets found out, and it is cheaper to find out with phases 1–4 already banked.
+
+**And the second rule, from how we work here:** one phase at a time, with a
+check-in between. A batch of approved phases is not permission to run them all
+together.
+
+---
+
+## 0 · Decisions — **settled, 2026-12-04**
+
+Kept as the record of what was decided and why, so phase 6 does not reopen it.
+
+- [x] **Atlas is part of the harness.** `src-tauri/src/agent/atlas/`, beside
+      `tools/`, `ledger.rs` and `rules.rs` — it shares the workspace root, the
+      permission classes, the cancellation channel and the ledger, and a
+      sibling module would have needed its own copy of all five. Tools in
+      `agent/tools/atlas.rs`
+- [x] **Store:** `figy-atlas.db` in `app_data_dir()` beside `figy-agent.db`.
+      Its own file, **not** `figyman.db` (which syncs to a user's own
+      Postgres) and not inside `figy-agent.db` — deleting the atlas should cost
+      a re-index, never somebody's conversations
+- [x] **Milvus 3.x**, via `milvus-sdk-rust = "3"` and `ClientV2`. The 3.x SDK
+      line targets 3.x servers, so that is what we support — checked at connect
+      time, with no second code path and no compatibility shim for 2.x clusters
+- [x] **Embedding model is the user's choice**, not ours to lock: provider base
+      URL, model name, dimensions and key are settings fields. We ship
+      `text-embedding-3-small`/1536 as the default because the cost table
+      assumes it. **`dimensions` is therefore user-settable, which makes the
+      re-normalisation task in phase 6 mandatory rather than conditional**
+- [x] **Tool names, frozen before phase 3:** `atlas_search`, `atlas_symbol`,
+      `atlas_impact`. The `atlas_` prefix groups them in the registry, in the
+      permission prompt and in the transcript, and says which feature a model
+      is reaching for. They enter the cached prefix of every request, so
+      renaming one later is a cache rewrite for every session in flight
+- [~] **The chunk token budget is deliberately not set yet.** ~500 tokens is
+      the working assumption behind the cost table and the batcher's
+      arithmetic; the real number comes out of phase 2, where the chunker
+      exists and can be measured against this repository. Setting it earlier
+      would be guessing with extra steps
+
+---
+
+## 1 · The walk and the Merkle tree — **ongoing**
+
+`sha2` is the one addition, and it was already in `Cargo.lock` several times
+over (reqwest and tauri both pull it in), so it costs no extra compile.
+`ignore` and `rusqlite` were already doing this job elsewhere in the app.
+
+**Where it stands (2026-12-04):** the module is written and green — it was
+**684 passing** when this phase closed, 40 of them the atlas's own, and clippy
+reported nothing in `agent/atlas/`. What is left is the three items that need a
+*caller*, and there is none yet: no Tauri command, no session hook, nothing
+calls `scan()` outside its tests. That is phase 3's work and it is marked
+honestly below rather than ticked on the strength of the code existing.
+
+- [x] `agent/atlas/mod.rs`, `agent/atlas/db.rs` — `figy-atlas.db`, schema for
+      `files`, `merkle`, `symbols`, `edges`, `manifest`, `state`, every table
+      keyed by `workspace`. The last four are empty until phases 2, 9 and 6;
+      they are created now because adding a table to a live database is a
+      thing to get right once
+- [x] `agent/atlas/walk.rs` — the `ignore` walker, `.gitignore` and
+      `.figyignore` layered additively
+- [x] **`require_git(false)`, and it is the one deliberate difference from the
+      editor's walker.** `ignore` honours `.gitignore` only inside a git
+      repository unless told otherwise — so a folder with a `.gitignore` and no
+      `.git` (an exported worktree, a vendored copy, a project nobody has
+      `git init`-ed) walked straight into `node_modules`. For project search
+      that costs a slow search; here it costs money and puts somebody else's
+      source in the index. **Found by a test that had no `.git` in it; in a
+      real repository it would have shipped unnoticed**
+- [ ] The root is a parameter today. **Taking it from `Workspace` rather than
+      from the caller's word** lands with the first command, in phase 3
+- [x] **The secret denylist, by name, regardless of `.gitignore`:** `.env*`,
+      `*.pem`, `*.key`, `id_rsa*`, `*.p12`, `*.pfx`, `credentials*`,
+      `*.keystore`, `id_ed25519*`. Runs before anything is opened
+- [x] Binary, minified, vendored and generated paths skipped by extension, by
+      name and by size (1 MiB), plus a NUL sniff on the bytes when they are
+      read anyway — an extension that lied is still caught
+- [x] `agent/atlas/merkle.rs` — `leaf = sha256(path ‖ 0x00 ‖ contents)`,
+      `node = sha256(sorted child hashes)`, root per workspace. Built in linear
+      time by bucketing children by parent; the obvious implementation is
+      quadratic and would be 250M comparisons on a 50,000-file monorepo
+- [x] **The fast path: mtime and size first**, contents hashed only when either
+      differs. Milliseconds, not seconds — an edit and a save inside one second
+      is ordinary, and a scan that missed it would stay wrong until something
+      else touched the file
+- [x] The root comparison short-circuits the whole scan; `changed_directories`
+      gives the subtree pruning for the watcher's single-path case in phase 10
+- [x] Resumable, in the form that matters: **one transaction per scan**, so an
+      interrupted run leaves the last complete state and the next one re-`stat`s
+      a tree it still has hashes for
+- [x] Hashing on a bounded pool — four threads, via `std::thread::scope`, no
+      new dependency. Deliberately modest: this runs while somebody is working,
+      and an indexer that makes the editor stutter is one people switch off
+- [x] Cancellable, checked every 32 files rather than every batch, so Escape
+      during a large scan stops within a few files. **A cancelled scan writes
+      nothing**
+- [ ] Open-time reconcile, and never blocking app launch or the first turn —
+      both need a caller, which arrives in phase 3
+- [x] Test: **unchanged repository → one root comparison, zero files opened.**
+      The property the whole design rests on; if it ever fails, keeping the
+      atlas current has stopped being free and everything downstream needs
+      re-costing
+- [x] Test: one character changed, same length → exactly one file re-read
+- [x] Test: renamed, deleted, moved between directories — all three reconcile,
+      and a rename is an add plus a remove because the leaf hashes its own path
+- [x] Test: a large change between two scans reconciles as a diff, not a
+      rebuild — 40 files indexed, 10 edited, 10 re-read
+- [x] Test: a `.env` whose `.gitignore` does not mention it is **absent from
+      `files`**
+- [x] Test: two workspaces keep separate atlases; the same folder reached two
+      ways is one workspace; forgetting one leaves the other alone
+- [x] Test: an empty workspace still has a root to compare against
+
+**Acceptance — met:** `cargo test --lib agent::atlas` is 40 passing, including
+an unchanged repository costing zero reads and a one-character edit costing
+exactly one.
+
+**Still open, and the reason it is not ticked:** nothing calls `scan()` yet.
+The acceptance above is a test rather than the app, and the honest version of
+"index this repository, change one character, watch the re-index touch one
+file" needs the command that phase 3 brings.
+
+---
+
+## 2 · tree-sitter — symbols, imports, chunks — **written and green**
+
+One pass gives all three. The only heavy new dependency in the plan, and it
+arrives once.
+
+**Where it stands (2026-12-04):** `cargo test --lib` is **714 passing**, 71 of
+them the atlas's own, and clippy reports nothing in `agent/atlas/`. Parsing
+happens inside `read_all`, while the file's bytes are already in hand, so
+chunking costs no second read.
+
+- [x] **Grammar set chosen and vendored, and the permanent cost measured** —
+      Rust, TypeScript, TSX, JavaScript, JSX, Python, Go, on `tree-sitter`
+      0.27.2. **9.1 MB of debug rlibs** (`typescript` 3.4 MB and the runtime
+      2.7 MB are most of it; `go` is 0.4 MB), **~30s added to a cold build**,
+      nothing on an incremental one. All six grammar crates agree on
+      `tree-sitter-language` 0.1.9, so cargo unifies them rather than building
+      two incompatible sets
+- [x] `agent/atlas/parse.rs` — symbols with `name, kind, line, col, end_line,
+      parent, signature`, by S-expression query per grammar, capture convention
+      `@name` + `@def.<kind>`
+- [x] `agent/atlas/chunk.rs` — one chunk per function, method, class, top-level
+      declaration
+- [x] **A container with chunked children gets a `header` chunk, not its whole
+      body.** Otherwise a class is embedded once as itself and again inside
+      every method — paying twice for the same text and returning the same code
+      twice in one result
+- [x] Oversized bodies split at statement boundaries, parent symbol name
+      repeated on each piece, `part 2 of 3` in the header
+- [x] Line-window fallback with overlap for files that will not parse and
+      languages with no grammar. **Degraded, never skipped**
+- [x] Symbol name and signature carried into the chunk's embedded text — the
+      most informative token in the chunk, and what makes the BM25 half work.
+      A signature spread over four lines collapses onto one, because a header
+      with a newline in it would break the format the whole thing rests on
+- [x] Grammar and chunker versions written to `state`; a bump invalidates and
+      re-chunks. Reported as `reparsed` only when there was a previous scan to
+      invalidate — a first scan is not a reparse
+- [x] Test: a 900-line file with a 300-line function — boundaries land on
+      functions, the big one splits at statements, **nothing ends
+      mid-expression**
+- [x] Test: a file with a syntax error still yields usable window chunks
+- [x] Test: a language with no grammar yields window chunks, not zero
+- [x] Test: every query compiles against its grammar. A query that fails to
+      compile is silent at runtime — the file just yields no symbols — so it
+      has to be caught here
+- [x] Test: a single statement longer than the chunk budget still terminates.
+      The generated-file case; the obvious splitter loops for ever on it
+
+**Acceptance — met, and against real code rather than fixtures.** The ignored
+test `indexing_this_repository` walks this repository: **493 files, 5,137
+symbols, 6,117 chunks**, 7.2s cold in a debug build, **17ms warm with zero
+files re-read**. Run it with
+`cargo test --lib agent::atlas -- --ignored --nocapture`.
+
+**Not done, and deliberately so:**
+
+- [ ] `universal-ctags` when it is on `PATH` and we have no grammar; **probe
+      `--list-languages` rather than hardcoding what it supports**. Deferred:
+      the window fallback already means no file is skipped, so this buys
+      precision on minor languages rather than coverage. Worth doing, not worth
+      blocking phase 3
+- [ ] `test_of` inferred from imports first and path convention second, the
+      result recording which it was. **Moved to phase 9**, where it belongs:
+      turning `./token` into a path in this repository needs the set of files,
+      which `parse.rs` does not have and should not — it parses one file at a
+      time and knows nothing about its neighbours. Import *specifiers* are
+      extracted now; resolving them is the edge-building step
+
+---
+
+## 3 · `atlas_symbol`
+
+The first user-visible win, and it closes the gap `TOOLS.md` calls *"the gap
+worth closing first"*. No network, no spend.
+
+- [ ] `agent/tools/atlas.rs` — `atlas_symbol(query, kind?, limit?)`,
+      declarations only, FTS5-backed
+- [ ] Headline obeys the existing grammar — `<subject> — <outcome>[, <scale>]`,
+      one line, no full stop. The assertion in `tools/mod.rs` enforces it
+- [ ] Says which backend answered: `(index)` or `(language server)`
+- [ ] Added to `FLOOR` and to `SUB_TOOLS`
+- [ ] Registered in `registry()` **in a fixed position** — the order is part of
+      the cache prefix
+- [ ] Degrades out loud while indexing: `atlas_symbol: still indexing (38%) —
+      use grep for now`
+- [ ] Test: the registry stays **under 6,000 tokens** — the existing test, which
+      must not be relaxed to fit this in
+- [ ] Test: every parameter has a description, and the guard against a
+      description naming a tool that does not exist still passes
+- [ ] Test: forty `grep` hits for a name become three declarations
+
+**Acceptance:** ask for a symbol in a 1,200-file project and get declarations,
+not mentions, with no language server running.
+
+---
+
+## 4 · The map seed
+
+- [ ] `agent/atlas/map.rs` — generated, never written: directory counts from the
+      walk, languages from extensions, entry points and build commands from the
+      manifests that declare them
+- [ ] **Hard cap 600 tokens**, enforced in code, not by discipline
+- [ ] Placed at cache breakpoint [2], beside `FIGY.md`, frozen for the session
+- [ ] **The git branch line rides in the first user message**, not the frozen
+      block — a map that changes mid-session rewrites the cache
+- [ ] Shows atlas state: `atlas: 1,204 files · 18,330 symbols · indexed 4 min
+      ago`, or `atlas: building, 38%`
+- [ ] Test: the cap holds on a 50,000-file monorepo
+- [ ] Test: **no volatile value in the frozen block** — the cache-prefix test,
+      and the one most likely to catch a mistake that is otherwise invisible
+- [ ] Test: cached-read hit rate across a scripted ten-turn session is
+      unchanged from before the seed existed
+
+**Acceptance:** a cold session's first turn does not call `ls`.
+
+---
+
+## 5 · Settings, keychain, connection test, cost estimate
+
+Before anything can send code anywhere. Phases 1–4 must be in; nothing here
+depends on 6 or 7, and **6 and 7 cannot start without it**.
+
+- [ ] Settings → **Atlas** pane: feature toggle, **default off**
+- [ ] Milvus URI, token, collection name
+- [ ] **Embeddings: provider base URL, model name, dimensions, key — all
+      user-settable.** Model is a text field, not a fixed list: a new model
+      should work the day it ships, and an OpenAI-compatible endpoint of
+      somebody's own should work without a release from us. Dimension count
+      and price come from the first successful call, not a table we maintain
+- [ ] **Keys in the `secrets` keychain module** — never a config file, never
+      the ledger, never a log
+- [ ] **Test connection** for Milvus, including the server-version check,
+      reporting a sentence a person can act on
+- [ ] OpenAI key validated with one cheap call before it is accepted
+- [ ] Per-project row: chunk count, indexed-at, **Index** / **Re-index** /
+      **Forget**
+- [ ] **The pre-index confirmation** — files, chunks, estimated tokens,
+      estimated dollars, and the two destinations by name. Nothing is estimated
+      after the fact: the walk and the chunker have already run
+- [ ] **Forget this project** deletes the Milvus partition and the SQLite rows
+- [ ] **Feature off ⇒ the three tools are not in `registry()` at all** —
+      decided once at session start and frozen
+- [ ] Test: feature off ⇒ zero network calls, and a tool list byte-identical to
+      today's
+- [ ] Test: no key material reaches the ledger, a log line, or an error message
+
+---
+
+## 6 · Milvus and the OpenAI embedder
+
+The engine room. `[!]` on everything here until there is a Milvus to talk to
+and a funded key.
+
+- [ ] `milvus-sdk-rust = "3"` added, using `ClientV2`
+- [ ] Server version checked at connect; a mismatch names the version found and
+      the version needed, **in settings**, not as a runtime failure on turn 9
+- [ ] Collection created: `id`, `workspace` (partition key), `path`, `symbol`,
+      `kind`, `lang`, `start_line`, `end_line`, `text` (`enable_analyzer`),
+      `text_sparse` (`SPARSE_FLOAT_VECTOR`), `dense` (`FLOAT_VECTOR`)
+- [ ] `Function { type: BM25, input: ["text"], output: ["text_sparse"] }` —
+      **Milvus builds the sparse vector; we never ship a tokeniser**
+- [ ] Indexes: `HNSW` + `COSINE` on `dense`; `SPARSE_INVERTED_INDEX` + `BM25`
+      with `DAAT_MAXSCORE` on `text_sparse`
+- [ ] **Deterministic ids** — `sha256(path ‖ symbol ‖ content_hash)` — so
+      insert is idempotent and an interrupted run leaves no orphans
+- [ ] Re-index a file: delete by filter `path == … && workspace == …`, then
+      insert
+- [ ] `agent/atlas/embed.rs` — OpenAI on the `reqwest` client already shipped
+- [ ] **Batch by token count, not item count.** 2,048 inputs *or* 300,000
+      tokens, whichever binds first — at ~500 tokens a chunk that is ~600
+      chunks, and a batcher counting items starts taking 400s on a repository
+      of large functions
+- [ ] Inputs over 8,192 tokens split, never truncated
+- [ ] 429 and 5xx retried with exponential backoff and jitter; a rate limit is
+      not a failed index
+- [ ] **Re-normalise when `dimensions` shortened the vector** — full-length v3
+      vectors are unit length, shortened ones are not, and `COSINE` assumes
+      they are. Mandatory, because the field is the user's to set: one line,
+      and retrieval is quietly wrong without it
+- [ ] Bounded, configurable concurrency — this runs while somebody is working
+- [ ] Model and dimension written to `state`; changing either forces an
+      announced rebuild with its cost shown, never a silent degradation
+- [ ] **Embedding tokens and dollars recorded in `agent/ledger.rs`** beside
+      completion tokens
+- [ ] Test: a corpus of large functions batches without exceeding either limit
+- [ ] Test: the same chunk indexed twice produces one row
+- [ ] Test: a run killed halfway resumes and converges to the same row count
+- [ ] Test: a 429 is retried and the index completes
+
+**Acceptance:** index this repository for about **$0.08**, with the ledger
+agreeing with the estimate to within 10%.
+
+---
+
+## 7 · `atlas_search`
+
+- [ ] `hybrid_search` with two `AnnSearchRequest`s — the dense vector against
+      `dense`, the raw query text against `text_sparse`
+- [ ] Fused with **`RRFRanker(k=100)`**. `WeightedRanker` only if phase 8 says
+      so, never on a hunch
+- [ ] Local re-rank over facts already in SQLite: symbol-name match up, tests
+      down unless asked for, recently-touched files up, **max two chunks per
+      file**
+- [ ] **Graded output** — bodies for the top two or three, capped at ~60 lines
+      each and elided with a marker; ranks 4–10 one line apiece
+- [ ] Rows carry age; a row whose file hash has moved is **re-read from disk
+      before it is shown, or dropped to location-only**
+- [ ] Milvus unreachable ⇒ a one-line error naming the URI, while `atlas_symbol`
+      and `atlas_impact` keep working
+- [ ] Test: a typical result is **under ~1,500 tokens**
+- [ ] Test: stale rows are marked or withheld, never quoted confidently
+- [ ] Test: stop Milvus mid-session and the session continues with one tool
+      degraded
+
+---
+
+## 8 · `evaluation/` — the gate
+
+Ship it beside phase 7, or phase 7 gets tuned by whoever complained last.
+claude-context publishes one; a retrieval system without one is a matter of
+opinion.
+
+- [ ] **Twenty real questions taken from our own transcripts**, answers known
+      in advance. Not invented questions — the point is that they are the ones
+      people actually ask
+- [ ] Measured on **answer in top 3**
+- [ ] Run three ways: dense-only, BM25-only, hybrid. **If hybrid does not beat
+      both, the fusion is wrong**
+- [ ] Checked in, runs in CI, fails the build on a regression
+- [ ] **The ledger comparison** — the same twenty real tasks with Atlas and
+      without, on `$ per completed task`, turns-to-first-edit, and cached-read
+      hit rate
+- [ ] **The failure to watch for, by name:** a model that calls `atlas_search`
+      *and then greps anyway* has paid for both. Visible in the transcript, and
+      the first thing to check if the ledger does not move
+- [ ] If the hit rate falls, the prefix is being invalidated — **a net loss
+      however good the answers look**, and it blocks the phase
+
+---
+
+## 9 · `edges` and `atlas_impact`
+
+Needs phases 1–2 and nothing else. Independent of 5–8, and can run before them.
+
+- [ ] `atlas_impact(path)` — importers, imports, and the tests that cover it, in one
+      result
+- [ ] **Barrel files detected and marked, not followed** — an edge that is true
+      and useless is still a lie about blast radius
+- [ ] Added to `SUB_TOOLS`
+- [ ] Test: a file behind a barrel re-export reports its real importers
+- [ ] Test: a project with no test naming convention still finds tests by
+      import
+
+---
+
+## 10 · The rest
+
+A day each, none on the critical path.
+
+- [ ] `notify` watcher, debounced, reusing the editor's — the walk stays the
+      mechanism, the watcher is the optimisation
+- [ ] Re-index on branch change
+- [ ] `workspace/symbol` in `src/services/lsp/` — the one request the client
+      does not implement, after which `atlas_symbol` prefers it where a server
+      is up
+- [ ] An `atlas` CLI surface for debugging, sharing the same core services
+
+---
+
+## Gates, and what each can close
+
+| Gate | Where | What it can stop |
+|---|---|---|
+| Registry stays under 6,000 tokens | phase 3 | a fourth tool, or a long description |
+| Cached-read hit rate unchanged | phase 4 | the map seed, if it invalidates the prefix |
+| Cost estimate within 10% of the ledger | phase 6 | shipping the confirmation as written |
+| Hybrid beats dense-only and BM25-only | phase 8 | the fusion, and possibly phase 7's ranking |
+| `$ per completed task` moves the right way | phase 8 | **the whole vector half** |
+
+The last row is the one to mean. Phases 1–4 stand on their own; phases 5–7 are
+a bet, and phase 8 is how we find out whether it paid. A phase whose number did
+not move gets reverted, not kept because it was reasonable.
+
+---
+
+## What this file does not cover
+
+- **The panel's use of any of it.** `atlas_search` from the editor panel, with
+  the open file as a `path` filter, is obvious and is not scoped here.
+- **Anything multi-repository or team-shared.** A different product: an auth
+  story, a tenancy model, and somebody else's source in your results.
+- **Embedding providers other than OpenAI.** The embedder sits behind a trait,
+  so a second one is a day's work; nobody has asked for one.

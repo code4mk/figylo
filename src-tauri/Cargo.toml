@@ -84,6 +84,19 @@ ignore = "0.4"
 regex = "1"
 trash = "5"
 
+# Figy Atlas's content hashing — the leaves of the Merkle tree that decides
+# which files changed. Already in the lock file several times over (reqwest and
+# tauri both pull it in), so naming it directly costs no extra compile; what it
+# buys is that "has this file changed" is answered by a digest rather than by
+# trusting a timestamp. See `agent/atlas/merkle.rs`.
+sha2 = "0.10"
+tree-sitter = "0.27.2"
+tree-sitter-rust = "0.24.2"
+tree-sitter-typescript = "0.23.2"
+tree-sitter-javascript = "0.25.0"
+tree-sitter-python = "0.25.0"
+tree-sitter-go = "0.25.0"
+
 # Job objects, so stopping a language server kills the whole tree. Every
 # Node-based server is a `.cmd` shim on Windows, which means the process we
 # spawn is `cmd.exe` and the server is a `node.exe` below it — see `lsp/job.rs`.
