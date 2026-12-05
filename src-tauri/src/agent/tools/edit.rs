@@ -30,7 +30,9 @@
 use serde_json::json;
 
 use super::output::headline_with;
-use super::{arg_bool, arg_str, arg_str_any, Class, Tool, ToolContext, ToolError, ToolOutput, ToolSpec};
+use super::{
+    arg_bool, arg_str, arg_text, Class, Tool, ToolContext, ToolError, ToolOutput, ToolSpec,
+};
 use crate::filesystem::operations::{self, FileKind};
 
 pub struct Edit;
@@ -76,7 +78,16 @@ impl Tool for Edit {
 
     fn call(&self, ctx: &ToolContext, args: &serde_json::Value) -> Result<ToolOutput, ToolError> {
         let raw = arg_str(args, "path", "edit")?;
-        let old = arg_str_any(args, &["old", "old_text", "old_string"], "edit")?;
+        // Whitespace is allowed and empty is not, and the two have
+        // different reasons — see `arg_text`. An indent is a real thing
+        // to replace; nothing is not.
+        let old = arg_text(args, &["old", "old_text", "old_string"], "edit")?;
+        if old.is_empty() {
+            return Err("edit: `old` is empty, and empty matches nothing. Give the exact \
+                        text to replace — copy it out of a `read` — or use `write` to \
+                        create the file."
+                .to_string());
+        }
         // `new` may legitimately be empty — that is a deletion — so it is read
         // directly rather than through the non-empty helper.
         let new = match args
@@ -342,6 +353,51 @@ mod tests {
         let root = fs::canonicalize(&dir).unwrap();
         let file = fs::canonicalize(&file).unwrap();
         (ToolContext::new(root), file)
+    }
+
+    #[test]
+    fn an_indent_is_something_you_are_allowed_to_replace() {
+        /*
+          `old: "    "` is a model fixing indentation, and it came back
+          as "`old` is required" — the argument was there and meant
+          exactly what it said. Three of those in the ledger, and the
+          message sent the model off to re-send the same call.
+
+          The cause was trimming before deciding whether a value is
+          present, which is right for a path and wrong for the text of
+          an edit.
+        */
+        let (ctx, file) = scratch("whitespace", "fn a() {\n        let x = 1;\n}\n");
+        Edit.call(
+            &ctx,
+            &json!({ "path": "src/main.rs", "old": "        let x", "new": "    let x" }),
+        )
+        .unwrap();
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            "fn a() {\n    let x = 1;\n}\n"
+        );
+    }
+
+    #[test]
+    fn a_tab_or_a_run_of_spaces_is_a_target_like_any_other() {
+        let (ctx, file) = scratch("tabs", "a\n\t\nb\n");
+        Edit.call(&ctx, &json!({ "path": "src/main.rs", "old": "\t", "new": "" }))
+            .unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), "a\n\nb\n");
+    }
+
+    #[test]
+    fn an_empty_old_is_refused_with_the_reason_it_is_refused() {
+        // Still an error — empty matches nothing — but it must not say
+        // "required", which describes a different problem and sends the
+        // model back with the same call.
+        let (ctx, _) = scratch("empty-old", "x\n");
+        let err = Edit
+            .call(&ctx, &json!({ "path": "src/main.rs", "old": "", "new": "y" }))
+            .unwrap_err();
+        assert!(err.contains("empty"), "{err}");
+        assert!(!err.contains("is required"), "{err}");
     }
 
     #[test]

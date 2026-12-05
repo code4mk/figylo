@@ -19,7 +19,7 @@ use std::collections::BTreeMap;
 use serde_json::json;
 
 use super::output::{clip_line, headline, truncation_note};
-use super::{arg_str, arg_usize, Class, Tool, ToolContext, ToolError, ToolOutput, ToolSpec};
+use super::{arg_text, arg_usize, Class, Tool, ToolContext, ToolError, ToolOutput, ToolSpec};
 use crate::filesystem::operations::{self, SearchOptions};
 
 const DEFAULT_LIMIT: usize = 40;
@@ -81,7 +81,14 @@ impl Tool for Grep {
     }
 
     fn call(&self, ctx: &ToolContext, args: &serde_json::Value) -> Result<ToolOutput, ToolError> {
-        let pattern = arg_str(args, "pattern", "grep")?;
+        // Whitespace is a legitimate search — trailing spaces, tabs —
+        // and `arg_str` would have called it a missing argument.
+        let pattern = arg_text(args, &["pattern"], "grep")?;
+        if pattern.is_empty() {
+            return Err("grep: `pattern` is empty, which matches every line. Say what to \
+                        look for."
+                .to_string());
+        }
         let limit = arg_usize(args, "limit", DEFAULT_LIMIT, MAX_LIMIT);
         let glob = args
             .get("glob")
@@ -270,6 +277,21 @@ fn match_segment(pattern: &str, text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_search_for_whitespace_is_a_real_search() {
+        // "find the trailing spaces" is a thing people ask for, and
+        // `pattern: " "` used to come back as a missing argument.
+        // Same cause as `edit`'s `old`: trimmed before being counted.
+        let args = json!({ "pattern": "  " });
+        assert_eq!(arg_text(&args, &["pattern"], "grep").unwrap(), "  ");
+    }
+
+    #[test]
+    fn an_empty_pattern_says_what_is_wrong_with_it() {
+        let args = json!({ "pattern": "" });
+        assert_eq!(arg_text(&args, &["pattern"], "grep").unwrap(), "");
+    }
 
     #[test]
     fn a_bare_extension_matches_anywhere_in_the_tree() {

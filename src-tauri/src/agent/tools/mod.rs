@@ -862,6 +862,35 @@ pub fn arg_str_any(args: &Value, names: &[&str], tool: &str) -> Result<String, T
     arg_str(args, names[0], tool)
 }
 
+/// A string argument that **may be whitespace**, because sometimes
+/// whitespace is the point.
+///
+/// [`arg_str`] trims before deciding whether a value is there, which
+/// is right for a path and wrong for the text of an edit. `old: "    "`
+/// is a model replacing an indent, and `pattern: "\t"` is a search for
+/// tabs; both came back as "`old` is required", which says the field
+/// was missing when it was present and meant exactly what it said.
+/// Three of those in the ledger.
+///
+/// Absent and wrong-type are still errors. **Empty is not decided
+/// here** — an empty `old` and an empty `new` mean different things to
+/// the same tool, so the caller says what empty means for it.
+pub fn arg_text(args: &Value, names: &[&str], tool: &str) -> Result<String, ToolError> {
+    for name in names {
+        if let Some(Value::String(s)) = args.get(name) {
+            return Ok(s.clone());
+        }
+    }
+    match args.get(names[0]) {
+        Some(other) => Err(format!(
+            "{tool}: `{}` must be a string, not {}",
+            names[0],
+            kind_of(other)
+        )),
+        None => Err(format!("{tool}: `{}` is required", names[0])),
+    }
+}
+
 /// An optional positive integer, clamped rather than refused.
 ///
 /// A model that asks for ten thousand lines has not made an error worth a
