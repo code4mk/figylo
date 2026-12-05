@@ -481,6 +481,31 @@ pub fn agent_configure(
     settings: AgentSettings,
 ) -> Result<AgentStatus, String> {
     let old = current(&app, &state)?.unwrap_or_default();
+    let next = merge(old, settings);
+
+    write_settings(&app, &next)?;
+    *state.settings.lock().map_err(|e| e.to_string())? = Some(next.clone());
+    Ok(status_of(&app, &next))
+}
+
+/// What the window sent, over what is stored, for the fields the window owns.
+///
+/// Pure, and separate from the command, because this is the rule that
+/// decides whether somebody's configuration survives pressing Save — and
+/// a rule that can only be exercised through a `tauri::command` with an
+/// `AppHandle` in it is a rule with no tests.
+///
+/// The principle is one line long: **a form that cannot show a value must
+/// not be able to blank it.** Three kinds of value qualify.
+///
+/// - The models' keys, Exa's and the router's. The form has a box for
+///   each and it is always empty, because a stored key never comes back
+///   out. An empty box therefore means "keep", not "delete" — otherwise
+///   renaming a model would silently unauthenticate it.
+/// - The atlas, which this form has never had a field for at all.
+/// - Nothing else. Every other field is on screen, and a window that
+///   sends an empty one means it.
+fn merge(old: AgentSettings, settings: AgentSettings) -> AgentSettings {
     let mut next = settings;
 
     let keep = |typed: Option<String>, stored: Option<String>| -> Option<String> {
@@ -501,6 +526,20 @@ pub fn agent_configure(
     next.exa_key = keep(next.exa_key, old.exa_key);
     next.router_key = keep(next.router_key, old.router_key);
 
+    /*
+      The atlas belongs to `atlas_save`. Without this line, saving the
+      model list erased it.
+
+      `AgentSettings` is `#[serde(default)]`, so a window that sends the
+      fields it knows about and no `atlas` gets a *default* atlas filled
+      in on its behalf — switch off, no URI, no database, the measured
+      dimensions gone — and the caller writes that over a working
+      configuration. Silently, which is the worst part: no error, no
+      changed field on screen, just an `atlas_search` that stops being
+      offered and a paid-for index sitting unread while the model greps.
+    */
+    next.atlas = old.atlas;
+
     // A list with nothing chosen, or pointing at a model that has been
     // deleted, picks the first that could work. The alternative is a
     // window that refuses to send with a perfectly good model in it.
@@ -510,9 +549,7 @@ pub fn agent_configure(
         next.active = Some(chosen.id.clone());
     }
 
-    write_settings(&app, &next)?;
-    *state.settings.lock().map_err(|e| e.to_string())? = Some(next.clone());
-    Ok(status_of(&app, &next))
+    next
 }
 
 /// What the agent is actually set up with, as the backend knows it.
@@ -2767,4 +2804,96 @@ mod tests {
         assert!(!settings.atlas.enabled);
         assert!(!settings.atlas.usable());
     }
+    #[test]
+    fn saving_the_model_list_does_not_erase_an_atlas_the_form_cannot_see() {
+        /*
+          The bug this test exists for, reproduced the way it happened:
+          not by constructing a cleared atlas, but by deserializing the
+          payload the settings window actually sends. Its `AgentSettings`
+          has no `atlas` field, `#[serde(default)]` invents one, and
+          before `merge` kept the stored copy that default was written
+          to disk — switch off, URI gone, dimensions gone.
+        */
+        let from_the_window: AgentSettings = serde_json::from_str(
+            r#"{"models":[{"id":"m1","baseUrl":"https://api.openai.com/v1",
+                 "model":"gpt-4o","label":"","apiKey":null}],"active":"m1","budgetUsd":5.0}"#,
+        )
+        .unwrap();
+        assert!(!from_the_window.atlas.usable(), "the payload carries no atlas");
+
+        let old = AgentSettings {
+            atlas: configured_atlas(),
+            ..Default::default()
+        };
+        let next = merge(old, from_the_window);
+
+        assert!(next.atlas.usable(), "the atlas survived a save it was not part of");
+        assert!(next.atlas.enabled);
+        assert_eq!(next.atlas.milvus_database, "db_abc");
+        assert_eq!(next.atlas.embed_dimensions, Some(1536));
+        assert_eq!(next.models.len(), 1, "and the form's own field was taken");
+    }
+
+    #[test]
+    fn an_empty_key_box_keeps_the_stored_key_and_a_typed_one_replaces_it() {
+        let model = |id: &str, key: Option<&str>| ProviderModel {
+            id: id.into(),
+            base_url: "https://api.openai.com/v1".into(),
+            model: "gpt-4o".into(),
+            api_key: key.map(Into::into),
+            ..Default::default()
+        };
+        let old = AgentSettings {
+            models: vec![model("m1", Some("stored-1")), model("m2", Some("stored-2"))],
+            exa_key: Some("stored-exa".into()),
+            router_key: Some("stored-router".into()),
+            ..Default::default()
+        };
+        let next = merge(
+            old,
+            AgentSettings {
+                // Untouched, blank, and retyped: the three states a key box
+                // can be in when Save is pressed.
+                models: vec![model("m1", None), model("m2", Some("  "))],
+                exa_key: Some("typed-exa".into()),
+                router_key: None,
+                ..Default::default()
+            },
+        );
+
+        assert_eq!(next.models[0].api_key.as_deref(), Some("stored-1"));
+        assert_eq!(next.models[1].api_key.as_deref(), Some("stored-2"));
+        assert_eq!(next.exa_key.as_deref(), Some("typed-exa"));
+        assert_eq!(next.router_key.as_deref(), Some("stored-router"));
+    }
+
+    #[test]
+    fn a_field_the_form_does_show_is_taken_as_sent_even_when_it_is_empty() {
+        // The other half of the rule. Clearing the budget must clear it,
+        // or "keep what is stored" becomes "nothing can be unset".
+        let old = AgentSettings {
+            budget_usd: Some(5.0),
+            router: true,
+            ..Default::default()
+        };
+        let next = merge(old, AgentSettings::default());
+
+        assert_eq!(next.budget_usd, None);
+        assert!(!next.router);
+    }
+
+    /// A configured atlas, as it is after somebody has filled the form in
+    /// and the embedding test has written back the width it measured.
+    fn configured_atlas() -> AtlasSettings {
+        AtlasSettings {
+            enabled: true,
+            milvus_uri: "https://in03-abc.serverless.aws-eu-central-1.cloud.zilliz.com".into(),
+            milvus_collection: "figy_atlas".into(),
+            milvus_database: "db_abc".into(),
+            milvus_username: "db_abc".into(),
+            embed_dimensions: Some(1536),
+            ..Default::default()
+        }
+    }
+
 }
