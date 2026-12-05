@@ -57,6 +57,7 @@ import {
   atlasEmbed,
   atlasForget,
   atlasIndex,
+  atlasOffered,
   atlasCreateCollection,
   atlasDraft,
   atlasSave,
@@ -208,6 +209,14 @@ function AtlasPanel({ surface }: { surface: Surface }) {
   const [progress, setProgress] = useState("");
   /** What has really been spent, as against what was quoted. */
   const [spend, setSpend] = useState<AtlasSpend | null>(null);
+  /**
+   * Whether the model is being offered the search tool at all.
+   *
+   * Four conditions gate it and every one of them is silent: the tool is
+   * absent, the model greps instead and answers well, and an index
+   * somebody just paid for looks used and is not.
+   */
+  const [offered, setOffered] = useState("");
   /** The last thing a run or a Forget said, verbatim. */
   const [said, setSaid] = useState<string | null>(null);
 
@@ -226,6 +235,9 @@ function AtlasPanel({ surface }: { surface: Surface }) {
         .catch(() => {});
       void atlasSpend(surface)
         .then((found) => alive && setSpend(found))
+        .catch(() => {});
+      void atlasOffered()
+        .then((line) => alive && setOffered(line))
         .catch(() => {});
     };
     look();
@@ -552,6 +564,19 @@ function AtlasPanel({ surface }: { surface: Surface }) {
         ) : (
           <>
             <div className="figy-dialog-note">{progress || "Not indexed yet."}</div>
+
+            {/*
+              The question this answers was asked out loud: the harness is
+              not calling any atlas tool, why? Four silent conditions gate
+              the search tool, and a model that cannot see it greps instead
+              and answers perfectly well — so a feature somebody has just
+              paid to index with looks used and is not.
+            */}
+            {offered && (
+              <div className={`figy-dialog-note ${offered.includes("not offered") ? "" : "muted"}`}>
+                {offered}
+              </div>
+            )}
 
             {estimate.chunks > 0 && (
               /*

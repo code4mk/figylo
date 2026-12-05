@@ -165,6 +165,7 @@ pub fn run() {
             commands::agent::atlas_save,
             commands::agent::atlas_test_milvus,
             commands::agent::atlas_create_collection,
+            commands::agent::atlas_offered,
             commands::agent::atlas_test_embedder,
             commands::agent::atlas_estimate,
             commands::agent::atlas_index,

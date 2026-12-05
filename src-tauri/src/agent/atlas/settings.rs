@@ -182,6 +182,40 @@ impl AtlasSettings {
         format!("{}/embeddings", self.embed_base_url.trim_end_matches('/'))
     }
 
+    /// Why `atlas_search` is not in the model's tool list, if it is not.
+    ///
+    /// Four conditions have to hold before that tool exists, each of them
+    /// a good rule on its own and each of them silent: the switch, a
+    /// filled-in form, a key in the keychain, and a project to index. Miss
+    /// one and the tool is simply absent — the model never sees it, never
+    /// mentions it, and answers with `grep` as though nothing were wrong.
+    /// Which is correct behaviour and indistinguishable from the feature
+    /// being broken.
+    ///
+    /// So the conditions answer for themselves. `None` means it is
+    /// offered; anything else is the first thing to go and fix, in the
+    /// order somebody would fix them.
+    pub fn why_not_offered(&self, has_embedding_key: bool) -> Option<String> {
+        if !self.enabled {
+            return Some(
+                "“Send code to an embedding provider” is off, so only the free \
+                 `atlas_symbol` is offered."
+                    .into(),
+            );
+        }
+        let missing = self.missing();
+        if !missing.is_empty() {
+            return Some(format!("{} is not filled in.", missing.join(", ")));
+        }
+        if !has_embedding_key {
+            return Some(
+                "no embedding API key is saved — a search has to embed the question \
+                 before it can ask Milvus anything."
+                    .into(),
+            );
+        }
+        None
+    }
 }
 
 /// What the first index of a project will cost, worked out before it starts.
@@ -433,5 +467,49 @@ mod tests {
         // rather than as empty strings.
         assert_eq!(settings.milvus_collection, DEFAULT_COLLECTION);
         assert_eq!(settings.embed_model, DEFAULT_EMBED_MODEL);
+    }
+
+    /// A configured atlas with a key says nothing, because there is
+    /// nothing to say.
+    #[test]
+    fn a_working_configuration_has_no_complaint() {
+        let mut settings = AtlasSettings {
+            enabled: true,
+            milvus_uri: "https://in03-x.serverless.cloud.zilliz.com".into(),
+            milvus_database: "db_x".into(),
+            ..AtlasSettings::default()
+        };
+        settings.embed_dimensions = Some(1536);
+        assert_eq!(settings.why_not_offered(true), None);
+    }
+
+    /// The four silences, each of which looks exactly like the feature
+    /// being broken: the tool is absent, the model greps instead, and
+    /// nothing anywhere says why.
+    #[test]
+    fn every_reason_the_tool_is_absent_says_so_in_words() {
+        let working = AtlasSettings {
+            enabled: true,
+            milvus_uri: "https://in03-x.serverless.cloud.zilliz.com".into(),
+            ..AtlasSettings::default()
+        };
+
+        let off = AtlasSettings { enabled: false, ..working.clone() };
+        assert!(off.why_not_offered(true).unwrap().contains("is off"));
+
+        let blank = AtlasSettings { milvus_uri: String::new(), ..working.clone() };
+        assert!(blank.why_not_offered(true).unwrap().contains("Milvus URI"));
+
+        let keyless = working.clone();
+        assert!(keyless.why_not_offered(false).unwrap().contains("embedding API key"));
+    }
+
+    /// The switch is reported before the empty fields, because turning it
+    /// on is what makes the fields matter and a form told to fill itself
+    /// in while the feature is off is an instruction to nowhere.
+    #[test]
+    fn the_switch_is_the_first_thing_reported_not_the_last() {
+        let nothing = AtlasSettings::default();
+        assert!(nothing.why_not_offered(false).unwrap().contains("is off"));
     }
 }

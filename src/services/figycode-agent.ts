@@ -679,6 +679,10 @@ export function atlasTestMilvus(): Promise<AtlasCheck> {
  * embedded. Rejects with a sentence until the vector width is known,
  * since the width is the schema.
  */
+export function atlasOffered(): Promise<string> {
+  return invoke<string>("atlas_offered");
+}
+
 export function atlasCreateCollection(): Promise<string> {
   return invoke<string>("atlas_create_collection");
 }

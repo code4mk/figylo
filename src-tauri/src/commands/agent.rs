@@ -776,6 +776,43 @@ pub async fn atlas_test_milvus(
     Ok(probe::milvus(&settings, token.as_deref()).await)
 }
 
+/// Whether the model is being offered `atlas_search`, and if not, why not.
+///
+/// The question this answers was asked out loud: *the harness is not
+/// calling any atlas tool, why?* Nothing could answer it. Four conditions
+/// gate that tool and all four are silent — the tool is simply absent, the
+/// model greps instead and answers perfectly well, and a feature somebody
+/// has just paid to index their repository with looks like it is working
+/// and is not being used.
+///
+/// The router is named here too, because it is the fifth way and the one
+/// that is not a misconfiguration: a tool picker that narrows the set per
+/// turn can leave the atlas out of a turn that wanted it, and somebody
+/// watching the transcript sees the same nothing.
+#[tauri::command(async)]
+pub async fn atlas_offered(
+    app: AppHandle,
+    state: State<'_, AgentState>,
+) -> Result<String, String> {
+    let all = current(&app, &state)?.unwrap_or_default();
+    let has_key = secrets::read(Credential::EmbeddingKey, ATLAS_ACCOUNT)
+        .unwrap_or_default()
+        .is_some_and(|key| !key.trim().is_empty());
+
+    if let Some(why) = all.atlas.why_not_offered(has_key) {
+        return Ok(format!("`atlas_search` is not offered: {why}"));
+    }
+    Ok(format!(
+        "`atlas_search` is offered.{}",
+        if all.router {
+            " The tool picker is on, so a turn it does not pick it for will not use \
+             it — switch the picker off under Behaviour to rule that out."
+        } else {
+            ""
+        }
+    ))
+}
+
 /// Creates the Milvus collection now, rather than waiting for a run.
 ///
 /// **Nothing has to call this.** The first embedding run creates the
