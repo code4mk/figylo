@@ -396,6 +396,13 @@ pub enum Made {
 pub struct Store {
     client: ClientV2,
     collection: String,
+    /// Which database this client is in. Empty is the server's default.
+    ///
+    /// Kept because a refusal from Milvus names the database it refused in
+    /// and never the one that would have worked, and the difference
+    /// between *you may not do this* and *you are in the wrong place* is
+    /// the whole of what somebody needs to know.
+    database: String,
     /// What the server said it was, for anything that wants to report it.
     pub version: String,
 }
@@ -449,8 +456,13 @@ impl Store {
         Ok(Self {
             client,
             collection: settings.milvus_collection.trim().to_string(),
+            database: database.to_string(),
             version,
         })
+    }
+
+    pub fn database(&self) -> &str {
+        &self.database
     }
 
     pub fn collection(&self) -> &str {
@@ -507,6 +519,88 @@ impl Store {
     /// a cluster can be replaced, a URI can be re-pointed at an empty one.
     /// Checking costs one round trip and removes the whole class of failure
     /// where the index silently writes nothing.
+    /// The other databases, for a message about a refusal in this one.
+    ///
+    /// The failure this exists for is subtle and costs money to discover.
+    /// Somebody builds the collection by hand — because their key may not
+    /// create one — in the database their credentials own. Figy Atlas,
+    /// with no database named, is in `default`. `has_collection` there is
+    /// honestly `false`, so the run tries to create it, and is refused.
+    /// The server's words are about a privilege, so it reads as a
+    /// permissions problem, and the collection that would have worked is
+    /// sitting one field away.
+    ///
+    /// So it **goes and looks**, rather than listing databases and leaving
+    /// somebody to try them. A collection of this name in another database
+    /// is not a hint, it is the answer, and `list_collections` takes the
+    /// database to ask about — so finding it costs one round trip per
+    /// database and turns a refusal into an instruction.
+    ///
+    /// Silence when the listing fails: a server may let a token use a
+    /// database it may not enumerate, and the failure being reported is
+    /// the create, not this.
+    async fn where_else_to_look(&self) -> String {
+        let Ok(names) = self.databases().await else {
+            return String::new();
+        };
+        let elsewhere: Vec<&String> = names.iter().filter(|name| *name != &self.database).collect();
+        if elsewhere.is_empty() {
+            return String::new();
+        }
+
+        if let Some(database) = self.found_elsewhere().await {
+            return format!(
+                ". `{}` already exists in `{database}` — set that as the database in \
+                 settings and nothing will need creating.",
+                self.collection
+            );
+        }
+
+        format!(
+            ". It is not in {} either. This server has {} — if your credentials belong to \
+             one of those, set it as the database in settings.",
+            if elsewhere.len() == 1 { "the other database" } else { "the other databases" },
+            elsewhere
+                .iter()
+                .map(|name| format!("`{name}`"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    }
+
+    /// Which other database holds a collection of this name, if one does.
+    ///
+    /// The question behind every version of this problem: *is it missing,
+    /// or am I in the wrong place?* Worth asking before a message says the
+    /// collection does not exist, because to somebody who built it by hand
+    /// ten minutes ago that sentence reads as the app having lost it.
+    pub async fn found_elsewhere(&self) -> Option<String> {
+        let names = self.databases().await.ok()?;
+        for database in names.iter().filter(|name| *name != &self.database) {
+            if self.collection_lives_in(database).await {
+                return Some(database.clone());
+            }
+        }
+        None
+    }
+
+    /// Whether this collection is in that database. `false` for a database
+    /// we may not read, which is the same answer as "it is not there" for
+    /// every purpose this has.
+    async fn collection_lives_in(&self, database: &str) -> bool {
+        let Ok(request) = sdk::request::collection::ListCollectionsRequest::builder()
+            .database_name(database)
+            .build()
+        else {
+            return false;
+        };
+        self.client
+            .list_collections(request)
+            .await
+            .map(|listed| listed.collection_names().contains(&self.collection))
+            .unwrap_or(false)
+    }
+
     pub async fn ensure(&self, dimensions: usize) -> Result<Made, String> {
         let exists = self
             .client
@@ -521,7 +615,8 @@ impl Store {
             .map_err(|error| format!("Milvus would not say whether the collection exists: {error}"))?;
 
         if !exists {
-            self.client
+            let made = self
+                .client
                 .create_collection(
                     sdk::request::collection::CreateCollectionRequest::builder()
                         .collection_name(&self.collection)
@@ -530,10 +625,16 @@ impl Store {
                         .build()
                         .map_err(|e| e.to_string())?,
                 )
-                .await
-                .map_err(|error| {
-                    format!("the collection {} could not be created: {error}", self.collection)
-                })?;
+                .await;
+
+            if let Err(error) = made {
+                return Err(format!(
+                    "the collection `{}` could not be created in {}: {error}{}",
+                    self.collection,
+                    super::probe::named(&self.database),
+                    self.where_else_to_look().await
+                ));
+            }
         }
 
         self.client
@@ -737,6 +838,69 @@ mod tests {
             start_line: 10,
             end_line: 24,
             text: "fn refreshToken() {}".into(),
+        }
+    }
+
+    /// The page somebody builds a collection from, by hand, once.
+    const BY_HAND: &str = include_str!(
+        "../../../../docs/code-intillegence-idea/milvus-collection-by-hand.md"
+    );
+
+    /// A collection built from a stale page is not a collection that fails
+    /// — it is one that indexes happily and answers half of every search,
+    /// because the field nobody noticed was missing is the one Milvus
+    /// fills in. The page says the code is the truth; this is what makes
+    /// that more than a sentence.
+    #[test]
+    fn the_page_for_building_this_by_hand_still_describes_this_schema() {
+        for field in [
+            ID,
+            WORKSPACE,
+            PATH,
+            SYMBOL,
+            KIND,
+            LANG,
+            START_LINE,
+            END_LINE,
+            TEXT,
+            TEXT_SPARSE,
+            DENSE,
+        ] {
+            assert!(
+                BY_HAND.contains(&format!("`{field}`")),
+                "milvus-collection-by-hand.md does not mention the field `{field}`"
+            );
+        }
+
+        for (what, bytes) in [
+            ("the id", ID_BYTES),
+            ("a path", PATH_BYTES),
+            ("a name", NAME_BYTES),
+            ("the text", TEXT_BYTES),
+        ] {
+            assert!(
+                BY_HAND.contains(&bytes.to_string()),
+                "the page does not give {what} length, {bytes}"
+            );
+        }
+
+        for detail in [
+            "atlas_bm25",
+            SPARSE_ALGORITHM,
+            "SPARSE_INVERTED_INDEX",
+            "HNSW",
+            "COSINE",
+            "enable_analyzer",
+            // The partition key is the easiest thing to leave out and the
+            // hardest to notice: without it every project's rows are read
+            // by every other project's search.
+            "partition key",
+            MINIMUM_SERVER,
+        ] {
+            assert!(
+                BY_HAND.contains(detail),
+                "the page does not mention {detail}, which a collection needs to be right"
+            );
         }
     }
 

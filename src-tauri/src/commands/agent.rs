@@ -808,31 +808,10 @@ pub async fn atlas_create_collection(
     let token = secrets::read(Credential::MilvusToken, ATLAS_ACCOUNT).unwrap_or_default();
     let store = crate::agent::atlas::store::Store::connect(&settings, token.as_deref()).await?;
 
-    let made = match store.ensure(dimensions).await {
-        Ok(made) => made,
-        // The failure somebody actually meets, and the one the server's own
-        // words cannot be acted on: a refusal names the database it refused
-        // and never the one that would have worked. Ask, and say.
-        Err(why) => {
-            let database = settings.milvus_database.trim();
-            let hint = match store.databases().await {
-                Ok(names) if !names.iter().any(|name| name == database) && !names.is_empty() => {
-                    format!(
-                        " You are in {}. This server has {} — if the token belongs to one \
-                         of those, set it as the database above.",
-                        probe::named(database),
-                        names
-                            .iter()
-                            .map(|name| format!("`{name}`"))
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    )
-                }
-                _ => String::new(),
-            };
-            return Err(format!("{why}{hint}"));
-        }
-    };
+    // `ensure` says which database it was in and what else is on the
+    // server, so this button and an embedding run fail the same way. They
+    // meet the same wall and it is not worth two explanations of it.
+    let made = store.ensure(dimensions).await?;
 
     Ok(match made {
         crate::agent::atlas::store::Made::Created => format!(

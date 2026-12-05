@@ -113,6 +113,15 @@ pub async fn milvus(settings: &AtlasSettings, token: Option<&str>) -> Check {
     let has_ours = listed.iter().any(|name| name == &settings.milvus_collection);
     let about_ours = if has_ours {
         format!("`{}` is already there.", settings.milvus_collection)
+    } else if let Some(database) = store.found_elsewhere().await {
+        // Said here rather than left to the first run, because somebody who
+        // built the collection by hand reads "does not exist" as the app
+        // having lost it, and the next thing they do costs money.
+        format!(
+            "`{}` is **not here**, but there is one in `{database}` — set that as the \
+             database above.",
+            settings.milvus_collection
+        )
     } else {
         format!(
             "`{}` does not exist yet — “Create collection” makes it, and so does the \
