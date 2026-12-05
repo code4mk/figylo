@@ -776,6 +776,78 @@ pub async fn atlas_test_milvus(
     Ok(probe::milvus(&settings, token.as_deref()).await)
 }
 
+/// Creates the Milvus collection now, rather than waiting for a run.
+///
+/// **Nothing has to call this.** The first embedding run creates the
+/// collection itself, which is what the Test button's own sentence says it
+/// will do. This exists because "will be created on the first index" asks
+/// somebody to spend money to find out whether their configuration works,
+/// and the two failures it hides — a token that can read but not write, a
+/// server that refuses the schema — both arrive mid-run, after half a
+/// repository has been embedded and paid for.
+///
+/// It needs the vector width, and the width is not a thing to guess: it
+/// decides the schema, and a collection built at the wrong width has to be
+/// dropped and rebuilt. So this refuses, in a sentence, until *Test and
+/// read dimensions* has asked the provider — rather than quietly making an
+/// embedding call of its own that nobody pressed a button for.
+#[tauri::command(async)]
+pub async fn atlas_create_collection(
+    app: AppHandle,
+    state: State<'_, AgentState>,
+) -> Result<String, String> {
+    let settings = current(&app, &state)?.unwrap_or_default().atlas;
+    let Some(dimensions) = settings.embed_dimensions else {
+        return Err(
+            "The vector width is not known yet, and it decides the collection's schema. \
+             Press “Test and read dimensions” first."
+                .to_string(),
+        );
+    };
+
+    let token = secrets::read(Credential::MilvusToken, ATLAS_ACCOUNT).unwrap_or_default();
+    let store = crate::agent::atlas::store::Store::connect(&settings, token.as_deref()).await?;
+
+    let made = match store.ensure(dimensions).await {
+        Ok(made) => made,
+        // The failure somebody actually meets, and the one the server's own
+        // words cannot be acted on: a refusal names the database it refused
+        // and never the one that would have worked. Ask, and say.
+        Err(why) => {
+            let database = settings.milvus_database.trim();
+            let hint = match store.databases().await {
+                Ok(names) if !names.iter().any(|name| name == database) && !names.is_empty() => {
+                    format!(
+                        " You are in {}. This server has {} — if the token belongs to one \
+                         of those, set it as the database above.",
+                        probe::named(database),
+                        names
+                            .iter()
+                            .map(|name| format!("`{name}`"))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )
+                }
+                _ => String::new(),
+            };
+            return Err(format!("{why}{hint}"));
+        }
+    };
+
+    Ok(match made {
+        crate::agent::atlas::store::Made::Created => format!(
+            "Created `{}` with {dimensions}-wide vectors, and loaded it. Indexing will \
+             write into it rather than make it.",
+            store.collection()
+        ),
+        crate::agent::atlas::store::Made::AlreadyThere => format!(
+            "`{}` was already there. Loaded, and left exactly as it was — this never \
+             drops or rebuilds a collection.",
+            store.collection()
+        ),
+    })
+}
+
 /// Embeds one word, and keeps the dimension count it comes back with.
 ///
 /// The saving is the point. `embed_dimensions` decides the width of the

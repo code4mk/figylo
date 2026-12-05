@@ -346,6 +346,53 @@ pub fn indexes() -> Vec<IndexParam> {
 }
 
 /// A connected Milvus, with its collection known to exist.
+/// How this server is being asked to believe us.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Credential<'a> {
+    /// A Milvus user. The password is the same secret the token box holds.
+    UserAndPassword(&'a str, &'a str),
+    /// An API key, or anything else a server takes whole.
+    Token(&'a str),
+    /// A local server with authentication switched off, which is a real
+    /// configuration and not a half-filled form.
+    None,
+}
+
+/// Which of the three a username and a stored secret add up to.
+///
+/// Its own function because the wrong branch here is invisible: every one
+/// of them connects, and the two wrong ones fail later with the server's
+/// word for *not you*. A username changes what the secret **is** — a token
+/// goes as a token, a password goes as half of a pair, and the wire
+/// encodes the two differently. That is why pasting `user:password` into
+/// the token box does not work, and why this is a field rather than a hint
+/// suggesting somebody try it.
+///
+/// A username with no password is **not** a user login: there is nothing
+/// to send as the password, so it falls through to having no credential
+/// rather than sending an empty one and getting back a refusal that blames
+/// the password.
+pub fn credential<'a>(username: &'a str, secret: Option<&'a str>) -> Credential<'a> {
+    let secret = secret.map(str::trim).filter(|secret| !secret.is_empty());
+    match (username.trim(), secret) {
+        ("", Some(token)) => Credential::Token(token),
+        ("", None) => Credential::None,
+        (user, Some(password)) => Credential::UserAndPassword(user, password),
+        (_, None) => Credential::None,
+    }
+}
+
+/// Whether [`Store::ensure`] had to make the collection or found it.
+///
+/// Carried out rather than logged, because the two are different sentences
+/// to show somebody: one says their configuration just took effect, the
+/// other says it already had.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Made {
+    Created,
+    AlreadyThere,
+}
+
 pub struct Store {
     client: ClientV2,
     collection: String,
@@ -367,8 +414,20 @@ impl Store {
         }
 
         let mut config = ConnectConfig::new().uri(uri);
-        if let Some(token) = token.filter(|token| !token.trim().is_empty()) {
-            config = config.token(token);
+
+        config = match credential(settings.milvus_username.trim(), token) {
+            Credential::UserAndPassword(user, password) => {
+                config.username_password(user, password)
+            }
+            Credential::Token(token) => config.token(token),
+            Credential::None => config,
+        };
+
+        // Empty means "whatever the server calls its default", which is
+        // what a local Milvus wants and what Zilliz Cloud mis-answers.
+        let database = settings.milvus_database.trim();
+        if !database.is_empty() {
+            config = config.database(database);
         }
 
         let client = ClientV2::new(&config)
@@ -417,6 +476,29 @@ impl Store {
         Ok(listed.collection_names().to_vec())
     }
 
+    /// The databases on this server, by name.
+    ///
+    /// Here so that nobody has to guess one. Zilliz Cloud refuses the
+    /// `default` database with a message naming a database the user never
+    /// typed, and the only way to act on it is to know what else is there.
+    /// Asking is one round trip.
+    ///
+    /// `Err` is not fatal to anything that calls this: a server may refuse
+    /// to list databases to a token that can still use one, so the caller
+    /// treats it as *nothing to add* rather than as a failed connection.
+    pub async fn databases(&self) -> Result<Vec<String>, String> {
+        let listed = self
+            .client
+            .list_databases(
+                sdk::request::database::ListDatabasesRequest::builder()
+                    .build()
+                    .map_err(|e| e.to_string())?,
+            )
+            .await
+            .map_err(|error| format!("Milvus would not list its databases: {error}"))?;
+        Ok(listed.database_names().to_vec())
+    }
+
     /// Creates the collection and its indexes if they are not there, then
     /// loads it.
     ///
@@ -425,7 +507,7 @@ impl Store {
     /// a cluster can be replaced, a URI can be re-pointed at an empty one.
     /// Checking costs one round trip and removes the whole class of failure
     /// where the index silently writes nothing.
-    pub async fn ensure(&self, dimensions: usize) -> Result<(), String> {
+    pub async fn ensure(&self, dimensions: usize) -> Result<Made, String> {
         let exists = self
             .client
             .has_collection(
@@ -466,7 +548,7 @@ impl Store {
                 format!("the collection {} could not be loaded: {error}", self.collection)
             })?;
 
-        Ok(())
+        Ok(if exists { Made::AlreadyThere } else { Made::Created })
     }
 
     /// Writes rows, replacing any that were already there.
@@ -656,6 +738,42 @@ mod tests {
             end_line: 24,
             text: "fn refreshToken() {}".into(),
         }
+    }
+
+    #[test]
+    fn an_api_key_on_its_own_goes_as_a_token() {
+        assert_eq!(credential("", Some("zilliz-api-key")), Credential::Token("zilliz-api-key"));
+    }
+
+    #[test]
+    fn a_username_makes_the_same_secret_a_password() {
+        // The same stored secret, read two ways. `user:password` pasted
+        // into the token box is a third thing and is not either of them.
+        assert_eq!(
+            credential("db_admin", Some("hunter2")),
+            Credential::UserAndPassword("db_admin", "hunter2")
+        );
+        assert_eq!(credential("", Some("db_admin:hunter2")), Credential::Token("db_admin:hunter2"));
+    }
+
+    #[test]
+    fn a_server_with_authentication_switched_off_is_a_real_configuration() {
+        assert_eq!(credential("", None), Credential::None);
+        assert_eq!(credential("", Some("   ")), Credential::None);
+    }
+
+    /// Sending an empty password gets back a refusal that blames the
+    /// password, which sends somebody looking at the one field that is not
+    /// the problem.
+    #[test]
+    fn a_username_with_nothing_to_send_is_not_a_login() {
+        assert_eq!(credential("db_admin", None), Credential::None);
+        assert_eq!(credential("db_admin", Some("")), Credential::None);
+    }
+
+    #[test]
+    fn a_pasted_credential_is_trimmed_before_it_is_believed() {
+        assert_eq!(credential("  db_admin  ", Some(" hunter2 ")), Credential::UserAndPassword("db_admin", "hunter2"));
     }
 
     #[test]

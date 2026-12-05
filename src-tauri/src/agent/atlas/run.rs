@@ -166,7 +166,12 @@ impl Run {
             }
         };
 
-        store.ensure(dimensions).await?;
+        // Created here if it is not there: the first run is what makes the
+        // collection, because the schema needs the vector width and the
+        // width comes from the provider's own answer a few lines above.
+        // The settings panel can do the same thing early; nothing depends
+        // on which of the two got there first.
+        let _made = store.ensure(dimensions).await?;
 
         // Everything stored under a different model is not stale, it is
         // meaningless. Thrown away before a single new row goes in, so a

@@ -536,6 +536,23 @@ export interface AtlasSettings {
   enabled: boolean;
   milvusUri: string;
   milvusCollection: string;
+  /**
+   * Which database on that server. Empty is the server's own default.
+   *
+   * Not optional on Zilliz Cloud: a serverless cluster's token has rights
+   * over its own database and none over `default`, and the refusal names
+   * a database nobody typed.
+   */
+  milvusDatabase: string;
+  /**
+   * A Milvus user, where the server authenticates by user rather than by
+   * API key. Empty is the ordinary case.
+   *
+   * The password goes in the same box the token does — same secret, same
+   * keychain slot. Only how it is sent changes, which is why typing
+   * `user:password` as a token does not work.
+   */
+  milvusUsername: string;
   embedBaseUrl: string;
   embedModel: string;
   /**
@@ -587,6 +604,49 @@ export interface AtlasEstimate {
   model: string;
 }
 
+/**
+ * Every settable field, in one list.
+ *
+ * The panel edits an `AtlasView` — the settings plus three read-only facts
+ * about the keychain — and has to hand `atlasSave` the settings alone.
+ * That was written out by hand, which is a field silently dropped the day
+ * somebody adds one: the box takes a value, the Save button reports
+ * success, and the value is gone on the next read.
+ *
+ * `missingAtlasKey` below turns that into a compile error instead.
+ */
+export const ATLAS_SETTING_KEYS = [
+  "enabled",
+  "milvusUri",
+  "milvusCollection",
+  "milvusDatabase",
+  "milvusUsername",
+  "embedBaseUrl",
+  "embedModel",
+  "embedDimensions",
+  "embedPricePerMillion",
+  "embedConcurrency",
+] as const;
+
+/**
+ * `never` while the list above is complete.
+ *
+ * Add a field to `AtlasSettings` and forget the list, and this becomes
+ * that field's name — which does not satisfy `never`, so `tsc` names it.
+ */
+type MissingAtlasKey = Exclude<keyof AtlasSettings, (typeof ATLAS_SETTING_KEYS)[number]>;
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+type AssertNoAtlasKeyMissing = [MissingAtlasKey] extends [never] ? true : MissingAtlasKey;
+const _everyAtlasKeyIsListed: AssertNoAtlasKeyMissing = true;
+void _everyAtlasKeyIsListed;
+
+/** The settings out of a view, with the keychain facts left behind. */
+export function atlasDraft(view: AtlasView): AtlasSettings {
+  const draft = {} as Record<string, unknown>;
+  for (const key of ATLAS_SETTING_KEYS) draft[key] = view[key];
+  return draft as unknown as AtlasSettings;
+}
+
 export function atlasSettings(): Promise<AtlasView> {
   return invoke<AtlasView>("atlas_settings");
 }
@@ -608,6 +668,19 @@ export function atlasSave(
 
 export function atlasTestMilvus(): Promise<AtlasCheck> {
   return invoke<AtlasCheck>("atlas_test_milvus");
+}
+
+/**
+ * Creates the Milvus collection now instead of on the first index.
+ *
+ * Optional: a run makes it anyway. What this buys is finding out before
+ * paying — a token that can read but not write, or a server that refuses
+ * the schema, otherwise surfaces mid-run with half a repository already
+ * embedded. Rejects with a sentence until the vector width is known,
+ * since the width is the schema.
+ */
+export function atlasCreateCollection(): Promise<string> {
+  return invoke<string>("atlas_create_collection");
 }
 
 /** Embeds one word. Keeps the dimension count it answers with. */

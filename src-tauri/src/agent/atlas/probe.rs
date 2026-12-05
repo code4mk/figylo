@@ -115,17 +115,60 @@ pub async fn milvus(settings: &AtlasSettings, token: Option<&str>) -> Check {
         format!("`{}` is already there.", settings.milvus_collection)
     } else {
         format!(
-            "`{}` does not exist yet and will be created on the first index.",
+            "`{}` does not exist yet — “Create collection” makes it, and so does the \
+             first index.",
             settings.milvus_collection
         )
     };
 
     Check::ok(format!(
-        "Connected to Milvus {}. {} collection{} on this server — {about_ours}",
+        "Connected to Milvus {} in {}. {} collection{} here — {about_ours}{}",
         store.version,
+        named(settings.milvus_database.trim()),
         listed.len(),
         if listed.len() == 1 { "" } else { "s" },
+        elsewhere(&store, settings.milvus_database.trim()).await,
     ))
+}
+
+/// How to say which database, including the one nobody typed.
+pub fn named(database: &str) -> String {
+    if database.is_empty() {
+        "the server's default database".to_string()
+    } else {
+        format!("`{database}`")
+    }
+}
+
+/// The other databases on the server, where that is worth saying.
+///
+/// This exists because of one error message. Zilliz Cloud answers the
+/// first write to `default` with *"permission deny to db_… in the
+/// `default` database"* — which names a database the user never chose,
+/// does not say that the right one exists, and leaves somebody looking at
+/// a settings panel with no field to put it in and no idea what to put
+/// there.
+///
+/// So when no database has been named, the Test button says what is
+/// actually on the server. A failure to list is silence rather than an
+/// error: plenty of servers let a token use a database it may not
+/// enumerate, and a connection that works is not worth calling broken
+/// over a sentence that would have been a nicety.
+async fn elsewhere(store: &Store, database: &str) -> String {
+    if !database.is_empty() {
+        return String::new();
+    }
+    match store.databases().await {
+        Ok(names) if names.len() > 1 => format!(
+            " This server has {}. If a write is refused here, name the right one above.",
+            names
+                .iter()
+                .map(|name| format!("`{name}`"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        _ => String::new(),
+    }
 }
 
 /// Embeds one short string, to find out three things at once.
@@ -382,5 +425,13 @@ mod tests {
                 check.message
             );
         }
+    }
+
+    /// The database somebody never typed still has to be nameable, or the
+    /// sentence reads "connected to Milvus 2.5 in ``".
+    #[test]
+    fn the_unnamed_database_is_described_rather_than_left_blank() {
+        assert_eq!(named(""), "the server's default database");
+        assert_eq!(named("db_d0209902631e849"), "`db_d0209902631e849`");
     }
 }

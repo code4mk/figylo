@@ -57,6 +57,8 @@ import {
   atlasEmbed,
   atlasForget,
   atlasIndex,
+  atlasCreateCollection,
+  atlasDraft,
   atlasSave,
   atlasSettings,
   atlasSpend,
@@ -181,9 +183,14 @@ function NumberField({
  * already the resting state. Deleting is its own button, so that it is a
  * thing somebody decided rather than a thing that happened.
  *
- * The two Test buttons act immediately rather than on save, because what
- * they test is what is stored, and testing a draft nobody has written yet
- * would answer a question about a configuration that does not exist.
+ * **A Test button writes the form before it asks anything.** What it tests
+ * is what is stored — the token it needs is in the keychain and never
+ * comes back to the window, so there is no second configuration it could
+ * test instead. That used to mean a Test on a form nobody had saved tested
+ * the empty settings underneath it, and answered a freshly typed Zilliz
+ * URI with *"No Milvus URI is set."* — a sentence that reads as a broken
+ * account rather than as an unsaved form. Saving first keeps the rule and
+ * removes the only way it could lie.
  */
 function AtlasPanel({ surface }: { surface: Surface }) {
   const [view, setView] = useState<AtlasView | null>(null);
@@ -191,7 +198,9 @@ function AtlasPanel({ surface }: { surface: Surface }) {
   const [embeddingKey, setEmbeddingKey] = useState("");
   const [milvusCheck, setMilvusCheck] = useState<AtlasCheck | null>(null);
   const [embedCheck, setEmbedCheck] = useState<AtlasCheck | null>(null);
-  const [busy, setBusy] = useState<"milvus" | "embed" | "save" | "run" | null>(null);
+  const [busy, setBusy] = useState<
+    "milvus" | "embed" | "save" | "run" | "collection" | null
+  >(null);
   /** `undefined` while it is still being asked for; `null` means no folder. */
   const [estimate, setEstimate] = useState<AtlasEstimate | null | undefined>(undefined);
   const [failure, setFailure] = useState<string | null>(null);
@@ -244,27 +253,29 @@ function AtlasPanel({ surface }: { surface: Surface }) {
 
   const patch = (change: Partial<AtlasView>) => setView({ ...view, ...change });
 
+  /**
+   * Writes the form, and the typed credentials with it.
+   *
+   * Shared by Save and by both Test buttons. The field list comes from
+   * `atlasDraft` rather than being written out here, so a setting added
+   * later cannot be left out of the one place that sends it.
+   */
+  const persist = async () => {
+    const saved = await atlasSave(
+      atlasDraft(view),
+      // Left out entirely when untouched, which is what means "keep".
+      milvusToken.trim() ? milvusToken : undefined,
+      embeddingKey.trim() ? embeddingKey : undefined,
+    );
+    setView(saved);
+    setMilvusToken("");
+    setEmbeddingKey("");
+  };
+
   const save = async () => {
     setBusy("save");
     try {
-      const saved = await atlasSave(
-        {
-          enabled: view.enabled,
-          milvusUri: view.milvusUri,
-          milvusCollection: view.milvusCollection,
-          embedBaseUrl: view.embedBaseUrl,
-          embedModel: view.embedModel,
-          embedDimensions: view.embedDimensions,
-          embedPricePerMillion: view.embedPricePerMillion,
-          embedConcurrency: view.embedConcurrency,
-        },
-        // Left out entirely when untouched, which is what means "keep".
-        milvusToken.trim() ? milvusToken : undefined,
-        embeddingKey.trim() ? embeddingKey : undefined,
-      );
-      setView(saved);
-      setMilvusToken("");
-      setEmbeddingKey("");
+      await persist();
     } catch (error) {
       setFailure(String(error));
     } finally {
@@ -275,6 +286,9 @@ function AtlasPanel({ surface }: { surface: Surface }) {
   const test = async (which: "milvus" | "embed") => {
     setBusy(which);
     try {
+      // Before asking, not after: the backend tests what is stored, and
+      // what is on screen is what somebody means by "this".
+      await persist();
       if (which === "milvus") setMilvusCheck(await atlasTestMilvus());
       else {
         const check = await atlasTestEmbedder();
@@ -284,6 +298,26 @@ function AtlasPanel({ surface }: { surface: Surface }) {
       }
     } catch (error) {
       setFailure(String(error));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  /**
+   * Makes the collection early, which no run requires.
+   *
+   * It reports into the same place the Test button does, because it
+   * answers the same question — *is this configuration real* — and two
+   * answers to one question in two different places is how somebody comes
+   * to read a stale one.
+   */
+  const createCollection = async () => {
+    setBusy("collection");
+    try {
+      await persist();
+      setMilvusCheck({ ok: true, message: await atlasCreateCollection(), dimensions: null });
+    } catch (error) {
+      setMilvusCheck({ ok: false, message: String(error), dimensions: null });
     } finally {
       setBusy(null);
     }
@@ -388,7 +422,23 @@ function AtlasPanel({ surface }: { surface: Surface }) {
             "Self-hosted or Zilliz Cloud — both speak the same API.",
           )}
           {text(
-            "Token",
+            "Database",
+            view.milvusDatabase,
+            (milvusDatabase) => patch({ milvusDatabase }),
+            "the server's default",
+            // Zilliz refuses `default` with a message naming a database
+            // nobody typed, so Test lists what is actually there.
+            "Zilliz Cloud needs the cluster's own database here — Test connection names them.",
+          )}
+          {text(
+            "Username",
+            view.milvusUsername,
+            (milvusUsername) => patch({ milvusUsername }),
+            "blank for an API key",
+            "Only for a server that authenticates by user. The password goes in the box below.",
+          )}
+          {text(
+            view.milvusUsername.trim() ? "Password" : "Token or API key",
             milvusToken,
             setMilvusToken,
             view.hasMilvusToken ? "•••••••• — stored. Type to replace it." : "optional on a local server",
@@ -399,17 +449,32 @@ function AtlasPanel({ surface }: { surface: Surface }) {
             view.milvusCollection,
             (milvusCollection) => patch({ milvusCollection }),
             "figy_atlas",
-            "Created on the first index if it is not there.",
+            "Made by the button below, or by the first index if it is not there.",
           )}
         </div>
-        <button
-          type="button"
-          className="figy-button"
-          disabled={busy !== null}
-          onClick={() => test("milvus")}
-        >
-          {busy === "milvus" ? "Asking…" : "Test connection"}
-        </button>
+        <div className="figy-dialog-row">
+          <button
+            type="button"
+            className="figy-button"
+            disabled={busy !== null}
+            onClick={() => test("milvus")}
+          >
+            {busy === "milvus" ? "Asking…" : "Test connection"}
+          </button>
+          <button
+            type="button"
+            className="figy-button"
+            disabled={busy !== null}
+            onClick={createCollection}
+            title={
+              view.embedDimensions === null
+                ? "The vector width decides the schema — read it first, under Embeddings."
+                : `Creates ${view.milvusCollection || "the collection"} now, with ${view.embedDimensions}-wide vectors.`
+            }
+          >
+            {busy === "collection" ? "Creating…" : "Create collection"}
+          </button>
+        </div>
         {result(milvusCheck)}
       </div>
 

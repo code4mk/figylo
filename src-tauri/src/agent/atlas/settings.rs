@@ -75,6 +75,30 @@ pub struct AtlasSettings {
     /// `http://localhost:19530`.
     pub milvus_uri: String,
     pub milvus_collection: String,
+    /// Which database on that server. Empty means the server's own default.
+    ///
+    /// Not optional on Zilliz Cloud, whatever the quickstart implies. A
+    /// serverless cluster gives its token rights over *its* database and
+    /// none over `default`, and connecting without naming one lands in
+    /// `default` — where the first thing anybody does fails with
+    /// *"PrivilegeCreateCollection: permission deny to db_… in the
+    /// `default` database"*. That sentence names a database the user never
+    /// chose and does not say the right one exists, so there was no way to
+    /// act on it from here. [`super::probe::milvus`] now lists what is
+    /// actually there.
+    pub milvus_database: String,
+    /// A Milvus user, where the server authenticates by user rather than by
+    /// API key. Empty is the ordinary case: Zilliz Cloud issues a key, and
+    /// a key is a token on its own.
+    ///
+    /// The *password* is not here — it is in the keychain, in the same slot
+    /// the token uses, because they are the same secret playing the same
+    /// part. What changes is how it is sent: a token goes as a token, and a
+    /// username and password go as a pair, which the wire format encodes
+    /// differently. Typing `user:password` into the token box does not work
+    /// and never will, which is exactly why this field exists rather than a
+    /// hint telling somebody to try it.
+    pub milvus_username: String,
     /// An OpenAI-compatible base URL, ending before `/embeddings`.
     pub embed_base_url: String,
     pub embed_model: String,
@@ -100,6 +124,8 @@ impl Default for AtlasSettings {
             enabled: false,
             milvus_uri: String::new(),
             milvus_collection: DEFAULT_COLLECTION.to_string(),
+            milvus_database: String::new(),
+            milvus_username: String::new(),
             embed_base_url: DEFAULT_EMBED_BASE_URL.to_string(),
             embed_model: DEFAULT_EMBED_MODEL.to_string(),
             embed_dimensions: None,
