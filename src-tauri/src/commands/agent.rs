@@ -1596,6 +1596,28 @@ pub async fn agent_send(
     */
     let indexer = atlas(&app, &state, &root);
 
+    /*
+      Whether `atlas_search` is offered this turn — decided here, once,
+      because two separate things need the same answer and they must not
+      be able to differ.
+
+      The prefix below has to say the index exists, or the model keeps
+      grepping; the `Searcher` further down is what the tool actually
+      calls. Deriving them separately is how you get a prompt that
+      promises a tool the request does not carry — which is worse than
+      either failure alone, because the model then spends turns reaching
+      for something that is not there.
+
+      The key is read rather than assumed. `usable()` covers the form;
+      it cannot know whether the keychain still has the key in it.
+    */
+    let embedding_key = secrets::read(Credential::EmbeddingKey, ATLAS_ACCOUNT)
+        .unwrap_or_default()
+        .filter(|key| !key.trim().is_empty());
+    let atlas_search =
+        indexer.is_some() && settings.atlas.usable() && embedding_key.is_some();
+
+
     let mut session = state
         .sessions
         .lock()
@@ -1615,6 +1637,15 @@ pub async fn agent_send(
             let system = match rules::folders(&extra_names) {
                 Some(said) => format!("{system}\n\n{said}"),
                 None => system.clone(),
+            };
+            // Above the project's rules, because it describes the tools
+            // this agent has — which is the surface's half of the
+            // prefix — and below the preamble it refines. A project
+            // that wants its own search convention still gets the last
+            // word, which is what `attach` is for.
+            let system = match rules::searching(atlas_search) {
+                Some(said) => format!("{system}\n\n{said}"),
+                None => system,
             };
             let system = rules::attach(&system, rules::read(&root).as_ref());
             /*
@@ -1788,19 +1819,18 @@ pub async fn agent_send(
       `atlas/settings.rs`: that distinction is made in one place and this is
       one of the places that reads it.
     */
-    let searcher: Option<Arc<dyn crate::agent::atlas::search::Searcher>> = atlas(&app, &state, &root)
-        .filter(|_| settings.atlas.usable())
-        .and_then(|indexer| {
-            let key = secrets::read(Credential::EmbeddingKey, ATLAS_ACCOUNT)
-                .unwrap_or_default()
-                .filter(|key| !key.trim().is_empty())?;
-            Some(Arc::new(crate::agent::atlas::search::Remote::new(
+    let searcher: Option<Arc<dyn crate::agent::atlas::search::Searcher>> = atlas_search
+        .then_some(indexer.as_ref())
+        .flatten()
+        .zip(embedding_key)
+        .map(|(indexer, key)| {
+            Arc::new(crate::agent::atlas::search::Remote::new(
                 settings.atlas.clone(),
                 secrets::read(Credential::MilvusToken, ATLAS_ACCOUNT).unwrap_or_default(),
                 key,
                 indexer.workspace().to_string(),
                 tokio::runtime::Handle::current(),
-            )) as Arc<dyn crate::agent::atlas::search::Searcher>)
+            )) as Arc<dyn crate::agent::atlas::search::Searcher>
         });
     /*
       Once a turn, and it settles the tool list for the request about to go

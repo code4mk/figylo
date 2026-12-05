@@ -115,6 +115,49 @@ name:\n{listed}\n\nA path beginning with one of those names resolves there — \
     ))
 }
 
+/// How to search, for a session that has the index.
+///
+/// `None` when `atlas_search` is not offered, and that is the whole
+/// reason this is a function rather than a line in the preamble: a
+/// sentence about a tool somebody does not have is a different prefix
+/// for every session that lacks it, and a model told to reach for a
+/// tool that is absent reaches for it anyway. Same rule as [`folders`].
+///
+/// ## Why it has to be said at all
+///
+/// The surface preamble says *"Prefer `grep` to find where something is"*,
+/// which was true when `grep` was the only way to find anything. A tool
+/// description alone does not undo it: descriptions are read once, the
+/// preamble is read every turn, and the model does what the preamble
+/// says. So the index was built, paid for, switched on — and the model
+/// went on grepping, correctly, because nobody had told it otherwise.
+///
+/// Written as a refinement rather than a contradiction. Two instructions
+/// in one prefix that disagree is how a model starts picking one at
+/// random; the text below says *when* each tool is the right one, which
+/// is a rule it can follow rather than a preference it has to weigh.
+pub fn searching(atlas_search: bool) -> Option<String> {
+    if !atlas_search {
+        return None;
+    }
+    Some(
+        "This project is indexed, so you have `atlas_search` as well. Reach for it \
+first when you are looking for code whose name you do not already know — \"where do \
+we refresh tokens\", \"what handles a failed payment\" — and it answers from the \
+whole repository in one call, with the bodies, rather than from whichever file you \
+guessed at.
+
+That refines the advice above about `grep` rather than replacing it, because the \
+three tools fail in different directions. `grep` is still right for a string you can \
+spell exactly: a literal, an error message, a config key, an import path. It cannot \
+find code whose words you do not know. `atlas_search` cannot find a literal. And \
+`atlas_symbol` is for when you have the name already and want the declaration.
+
+One good question beats four guesses at a filename."
+            .to_string(),
+    )
+}
+
 /// The preamble with the project's rules under it.
 ///
 /// Under, not over. The surface's preamble says what this agent *is* —
@@ -164,6 +207,35 @@ mod tests {
         // It is the cache prefix: a sentence about an empty list is a
         // different prefix for every session that does not have one.
         assert_eq!(folders(&[]), None);
+    }
+
+    #[test]
+    fn a_session_without_the_index_is_told_nothing_about_searching_it() {
+        // The same cache-prefix rule as the folders above, and a second
+        // reason on top of it: a model told to reach for `atlas_search`
+        // reaches for it whether or not the request carries the tool.
+        assert_eq!(searching(false), None);
+    }
+
+    #[test]
+    fn the_indexed_session_is_told_which_tool_answers_which_question() {
+        /*
+          Not "prefer atlas_search". The preamble already says to prefer
+          `grep`, and a prefix holding two bare preferences that disagree
+          is one the model resolves by guessing.
+
+          What makes this followable is that each of the three is tied to
+          a kind of question, so there is nothing to weigh.
+        */
+        let said = searching(true).expect("offered");
+
+        for tool in ["atlas_search", "atlas_symbol", "grep"] {
+            assert!(said.contains(tool), "{tool} is not placed against the others");
+        }
+        assert!(
+            said.contains("exactly") || said.contains("literal"),
+            "grep's remaining job is not stated, so the advice reads as a contradiction"
+        );
     }
 
     #[test]
