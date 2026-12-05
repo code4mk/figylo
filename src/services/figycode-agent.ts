@@ -385,6 +385,21 @@ export function agentCancel(surface: Surface): Promise<void> {
   return invoke("agent_cancel", { surface });
 }
 
+/**
+ * Lets go of the command this surface is running, leaving it running.
+ *
+ * Not a cancel. The command keeps going, in the background, under the
+ * id this returns — and the agent gets its turn back rather than
+ * spending four minutes of it watching a build.
+ *
+ * Rejects when nothing is running, which is the window's cue to say
+ * nothing rather than to report an error: a key pressed at the wrong
+ * moment should do nothing visible.
+ */
+export function agentBackgroundRunning(surface: Surface): Promise<string> {
+  return invoke<string>("agent_background_running", { surface });
+}
+
 /** Forgets the conversation. The folder, the key and the model stay. */
 export function agentClear(surface: Surface): Promise<void> {
   return invoke("agent_clear", { surface });

@@ -333,6 +333,7 @@ export function FigyCodeModal({
     send,
     answer,
     interrupt,
+    backgroundRunning,
     newConversation: clearConversation,
     resume: resumeConversation,
     forgetConversation,
@@ -598,6 +599,19 @@ export function FigyCodeModal({
     completion.slashing,
   ]);
 
+  /**
+   * Whether a shell command is in flight right now.
+   *
+   * The same condition the row's `ctrl+b` hint is drawn on, so the key
+   * works exactly when the window says it does — the alternative being
+   * a hint that appears a second before or after the key starts
+   * working, which is how a shortcut earns a reputation for being
+   * unreliable.
+   */
+  const commandRunning = session.blocks.some(
+    (block) => block.kind === "tool" && block.tool.running && block.tool.tool === "bash"
+  );
+
   const onKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
       const stop = () => {
@@ -622,6 +636,27 @@ export function FigyCodeModal({
       if (e.key === "Escape") {
         stop();
         escape();
+        return;
+      }
+
+      /*
+        Ctrl-B: let go of the running command, keep the turn.
+
+        Beside Escape because it is the other answer to the same
+        moment — a command taking longer than it is worth watching.
+        Escape stops everything; this stops only the waiting.
+
+        **Only while a `bash` is actually running**, and that
+        condition is doing real work rather than being tidy. On macOS
+        Ctrl-B is the emacs binding for "back one character" in every
+        text field, including this composer. Claiming it whenever the
+        backend might have something to detach would take the cursor
+        key away from somebody typing, to do nothing, for the whole
+        session.
+      */
+      if (e.key === "b" && e.ctrlKey && !e.metaKey && !e.altKey && commandRunning) {
+        stop();
+        backgroundRunning();
         return;
       }
 
@@ -684,6 +719,8 @@ export function FigyCodeModal({
     },
     [
       answer,
+      backgroundRunning,
+      commandRunning,
       choice,
       complete,
       interrupt,

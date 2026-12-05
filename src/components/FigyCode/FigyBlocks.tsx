@@ -407,6 +407,23 @@ export function ToolCall({ tool }: { tool: ToolRow }) {
       </button>
 
       {/*
+        The way out of a long command, said where somebody is waiting.
+
+        The key exists whether or not this is on screen, and a key
+        nobody knows about is a key nobody presses — so it is offered
+        at the moment the question arises, which is a few seconds into
+        a command rather than at the start of one. Before that it is
+        an answer to a question nobody has asked yet, flickering on
+        every `ls`.
+
+        `bash` only. The other long tools cannot be let go of: there
+        is no process to hand anywhere.
+      */}
+      {state === "running" && tool.tool === "bash" && seconds >= 4 && (
+        <div className="figy-tool-escape">ctrl+b to leave it running in the background</div>
+      )}
+
+      {/*
         The one row with nothing to do about it, given something.
 
         A failed call is what somebody looks at longest, and until now

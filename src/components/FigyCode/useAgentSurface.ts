@@ -56,6 +56,7 @@ import {
   agentBackgroundKill,
   agentBackgroundOutput,
   agentCallTool,
+  agentBackgroundRunning,
   agentCancel,
   agentClear,
   agentConfigure,
@@ -780,6 +781,29 @@ export function useAgentSurface(options: AgentSurfaceOptions) {
   }, [surface]);
 
   /**
+   * Hands the running command to the background, and leaves it running.
+   *
+   * The opposite of `interrupt` in the one way that matters: the turn
+   * carries on and so does the command. What the person gets back is
+   * the agent, not the machine.
+   *
+   * A failure here means nothing was running, and the key did nothing
+   * — which is the right outcome for a key pressed a moment too late,
+   * and not worth a notice saying so.
+   */
+  const backgroundRunning = useCallback(() => {
+    void agentBackgroundRunning(surface)
+      .then((id) =>
+        notice({
+          tone: "info",
+          title: `Moved to the background as ${id}`,
+          body: "It is still running. The agent has its turn back.",
+        })
+      )
+      .catch(() => {});
+  }, [surface, notice]);
+
+  /**
    * Whatever is waiting goes the moment the turn ends.
    *
    * Two things can be waiting and they are handled by **one** effect,
@@ -1198,6 +1222,7 @@ export function useAgentSurface(options: AgentSurfaceOptions) {
     log,
     command,
     send,
+    backgroundRunning,
     answer,
     interrupt,
     newConversation,

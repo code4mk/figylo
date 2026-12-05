@@ -14129,6 +14129,21 @@ body > .cm-api-completions .cm-completionDetail {
   color: var(--ft-text-secondary);
 }
 
+/* ─── The way out of a long command ──────────────────────────────────────────
+
+  Under the running row, and only after a few seconds — see `ToolCall`.
+  Quiet enough to ignore while a command is going well, which is most
+  of them, and present at the one moment somebody starts wondering how
+  long this is going to take.
+*/
+.figy-tool-escape {
+  margin: 1px 0 3px 26px;
+  color: var(--ft-text-muted);
+  font-family: var(--figy-mono);
+  font-size: 10px;
+  opacity: 0.8;
+}
+
 /* ─── A thought, shut ────────────────────────────────────────────────────────
 
   A reasoning model writes its working into the same stream as its
