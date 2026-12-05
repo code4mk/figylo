@@ -146,6 +146,7 @@ export function AgentPanel({ root, look, mention, onClose }: AgentPanelProps) {
     setPopupIndex,
     complete,
     insert,
+    enter,
     notice,
     running,
     stopJob,
@@ -368,11 +369,16 @@ export function AgentPanel({ root, look, mention, onClose }: AgentPanelProps) {
         return;
       }
 
+      /*
+        The same four meanings as the window's, from the same place.
+
+        These were two copies that agreed on a bug: with a card up,
+        Enter confirmed the selected option — `Yes` — however much had
+        been typed into the box underneath it.
+      */
       if (e.key === "Enter" && !e.shiftKey && bare) {
         stop();
-        if (items.length) complete(completion.at);
-        else if (session.live) answer(choice);
-        else ask(text);
+        enter(ask);
         return;
       }
 
@@ -395,6 +401,7 @@ export function AgentPanel({ root, look, mention, onClose }: AgentPanelProps) {
       completion.at,
       completion.empty,
       completion.items,
+      enter,
       interrupt,
       session.live,
       session.running,
@@ -464,7 +471,8 @@ export function AgentPanel({ root, look, mention, onClose }: AgentPanelProps) {
       : !configured
         ? "No model set up"
         : session.live
-          ? "Answer above, or say something else"
+          ? // Typing is saying no, and the box says which key does it.
+            "Answer above — or type and ↵ to say no"
           : "Ask about this file";
 
   return (

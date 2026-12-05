@@ -92,6 +92,7 @@ import {
   answerOf,
   applyEvent,
   emptySession,
+  enterMeans,
   NONE_OF_THESE,
   pushUser,
   resumeSession,
@@ -1099,6 +1100,47 @@ export function useAgentSurface(options: AgentSurfaceOptions) {
     [focusAt, shellAllowed, text]
   );
 
+  /**
+   * Enter, for whichever surface is asking.
+   *
+   * The decision is `enterMeans` and it is tested there; this is the
+   * half that has to touch the window — complete, answer, or hand the
+   * text to the surface's own sender, which is `send` in the window and
+   * `ask` in the panel because only one of them puts the open file in
+   * front of the first message.
+   *
+   * The denial goes first and the sentence follows it. `send` holds a
+   * message while a turn is running and lets it go when the turn ends,
+   * so the model is told no, carries on, and then reads what to do
+   * instead — in that order, and without this having to know the queue
+   * exists.
+   */
+  const enter = useCallback(
+    (submit: (value: string) => void) => {
+      const means = enterMeans({
+        completing: completion.items.length > 0,
+        live: session.live,
+        text,
+        choice,
+      });
+      switch (means.kind) {
+        case "complete":
+          complete(completion.at);
+          return;
+        case "confirm":
+          answer(means.option);
+          return;
+        case "deny":
+          answer(means.option);
+          submit(text);
+          return;
+        case "send":
+          submit(text);
+      }
+    },
+    [answer, choice, complete, completion.at, completion.items.length, session.live, text]
+  );
+
   /* ─── Settings ─────────────────────────────────────────────────────────── */
 
   /**
@@ -1208,6 +1250,8 @@ export function useAgentSurface(options: AgentSurfaceOptions) {
     setPopupIndex,
     complete,
     insert,
+    /** What Enter means here, including "no, and here is why". */
+    enter,
     /* The project */
     index,
     indexError,

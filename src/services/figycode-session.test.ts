@@ -21,10 +21,12 @@ import {
   answerOf,
   applyEvent,
   ASKING_TOOLS,
+  enterMeans,
   groupRuns,
   emptySession,
   NONE_OF_THESE,
   promptFor,
+  questionFrom,
   pushUser,
   resumeSession,
   subjectOf,
@@ -1516,6 +1518,71 @@ test("the card wears the icon of the tool it is about", () => {
   assert.equal(promptFor("c1", "edit", { path: "x" }).prompt.tool, "edit");
   assert.equal(promptFor("c2", "bash", { cmd: "ls" }).prompt.tool, "bash");
   assert.equal(promptFor("c3", "git_commit", {}).prompt.tool, "git_commit");
+});
+
+/* ─── What Enter means ────────────────────────────────────────────────────── */
+
+/** The state the key is pressed in, with the boring parts filled in. */
+function pressed(over: Partial<Parameters<typeof enterMeans>[0]> = {}) {
+  return enterMeans({
+    completing: false,
+    live: null,
+    text: "",
+    choice: 0,
+    ...over,
+  });
+}
+
+test("Enter with nothing in the way sends", () => {
+  assert.deepEqual(pressed({ text: "run the tests" }), { kind: "send" });
+});
+
+test("Enter confirms the option the arrows are on, with an empty box", () => {
+  const live = promptFor("c1", "bash", { cmd: "npm test" });
+  assert.deepEqual(pressed({ live, choice: 0 }), { kind: "confirm", option: 0 });
+  assert.deepEqual(pressed({ live, choice: 1 }), { kind: "confirm", option: 1 });
+});
+
+test("typing an objection and pressing Enter says no, it does not say yes", () => {
+  /*
+    The bug this exists for. Both surfaces ran `answer(choice)` the
+    moment a card was up, `choice` is 0, and option 0 is `Yes` on
+    every approval card — so typing "no, use the staging config" and
+    pressing Enter ran the command.
+  */
+  const live = promptFor("c1", "bash", { cmd: "rm -rf build" });
+  assert.equal(live.prompt.options[0]?.label, "Yes", "option 0 is still the yes");
+  assert.deepEqual(pressed({ live, text: "no — the staging one" }), {
+    kind: "deny",
+    option: live.prompt.denyIndex,
+  });
+});
+
+test("whitespace is not an objection", () => {
+  const live = promptFor("c1", "edit", { path: "src/x.ts" });
+  assert.deepEqual(pressed({ live, text: "   \n " }), { kind: "confirm", option: 0 });
+});
+
+test("a question of the model's own denies to its own last option", () => {
+  /*
+    One rule for both kinds of card. A question has no "no", so its
+    way out is the option the window adds — and a plan's is the "not
+    yet" the tool wrote itself.
+  */
+  const question = questionFrom("c1", "Which database?", ["Postgres", "SQLite"]);
+  assert.deepEqual(pressed({ live: question, text: "neither, use the one in docker" }), {
+    kind: "deny",
+    option: 2,
+  });
+  assert.equal(question.prompt.options[2]?.label, NONE_OF_THESE);
+
+  const plan = questionFrom("c2", "Go ahead?", [PLAN_GO_AHEAD, PLAN_NOT_YET], ["one", "two"]);
+  assert.deepEqual(pressed({ live: plan, text: "not like that" }), { kind: "deny", option: 1 });
+});
+
+test("a completion list wins over everything, because it is the innermost thing", () => {
+  const live = promptFor("c1", "bash", { cmd: "npm test" });
+  assert.deepEqual(pressed({ completing: true, live, text: "@src/x" }), { kind: "complete" });
 });
 
 process.exit(failures ? 1 : 0);

@@ -322,6 +322,7 @@ export function FigyCodeModal({
     setPopupIndex,
     complete,
     insert,
+    enter,
     index,
     notice,
     running,
@@ -689,17 +690,19 @@ export function FigyCodeModal({
         return;
       }
 
+      /*
+        One key, four meanings, and the one that matters is the fourth.
+
+        This used to confirm the selected option whenever a card was up
+        — and the selected option is `Yes`. So the placeholder invited
+        you to type while the composer said "answer above, or tell
+        FigyCode something else", and Enter ran the command you were
+        typing an objection to. `enterMeans` is where that is decided
+        now, and it is decided for the panel at the same time.
+      */
       if (e.key === "Enter" && !e.shiftKey && bare) {
         stop();
-        if (completion.items.length) {
-          complete(completion.at);
-          return;
-        }
-        if (session.live) {
-          answer(choice);
-          return;
-        }
-        send(text);
+        enter((value) => send(value));
         return;
       }
 
@@ -723,6 +726,7 @@ export function FigyCodeModal({
       commandRunning,
       choice,
       complete,
+      enter,
       interrupt,
       completion.mention,
       onClose,
@@ -891,7 +895,14 @@ export function FigyCodeModal({
   const placeholder = shell
     ? "Run a command — shown here, not sent to the model"
     : session.live
-      ? "Answer above, or type to tell FigyCode something else"
+      ? /*
+          What the key actually does, now that it does the right thing.
+
+          The old line — "answer above, or type to tell FigyCode
+          something else" — described two things and the key only did
+          one of them. Typing is saying no, and the box says so.
+        */
+        "Answer above — or type and press ↵ to say no and give a reason"
       : configured
         ? "Ask FigyCode to change something, or explain it"
         : "Add a model in /model first";

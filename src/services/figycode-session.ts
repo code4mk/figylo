@@ -1544,3 +1544,62 @@ export function answerOf(
     acceptEdits: effect === "acceptEdits",
   };
 }
+
+/* ─── What Enter means ────────────────────────────────────────────────────── */
+
+/**
+ * The four things Enter can do, as a value rather than as a branch.
+ *
+ * - `complete` — a `/` or `@` list is open and this takes the highlighted one.
+ * - `confirm` — a card is up and the box is empty: the selected option.
+ * - `deny` — a card is up and **something has been typed**: say no, and then
+ *   send what was typed.
+ * - `send` — the ordinary meaning.
+ */
+export type EnterMeans =
+  | { kind: "complete" }
+  | { kind: "confirm"; option: number }
+  | { kind: "deny"; option: number }
+  | { kind: "send" };
+
+/**
+ * Enter, decided once for both surfaces.
+ *
+ * It had two copies — `FigyCodeModal.tsx` and `AgentPanel.tsx` — and they
+ * agreed on something that was wrong in both: with a permission card up,
+ * Enter confirmed the selected option and never looked at the composer.
+ * The selected option is index 0, which is `Yes` on every approval card.
+ *
+ * So typing *"no, use the staging config"* and pressing Enter ran the
+ * command. The placeholder under the card invites you to type, which is
+ * what makes this a trap rather than a slip: the window asks for a
+ * sentence and reads the key as consent.
+ *
+ * **Something typed is never consent.** It is the one state where the two
+ * possible readings — "confirm the highlighted option" and "send what I
+ * wrote" — do not resolve to the same thing, and only one of them can be
+ * undone. So text in the box means no: deny the card, and the sentence
+ * goes as the next message, which is what the person meant by writing it.
+ *
+ * Confirming still takes one key with an empty box, which is how it is
+ * answered forty times a session.
+ */
+export function enterMeans(state: {
+  /** A completion popup is open with something in it. */
+  completing: boolean;
+  live: LivePrompt | null;
+  /** What is in the composer right now. */
+  text: string;
+  /** Which option the arrows are on. */
+  choice: number;
+}): EnterMeans {
+  if (state.completing) return { kind: "complete" };
+  if (!state.live) return { kind: "send" };
+  /*
+    A question of the model's own denies to its own last option —
+    "none of these", or a plan's "not yet" — so this one rule covers
+    both kinds of card without either needing to know about it.
+  */
+  if (state.text.trim()) return { kind: "deny", option: state.live.prompt.denyIndex };
+  return { kind: "confirm", option: state.choice };
+}

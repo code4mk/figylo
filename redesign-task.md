@@ -1,0 +1,288 @@
+# Figy harness redesign — tasks
+
+The work in [`redesign-idea.md`](./redesign-idea.md), as things to tick off. That
+document is the argument and the evidence; this one is the order and the state.
+
+Same rule as `docs/figy-harness-plan/TASKS.md`: **checked means written and tested.**
+A task with no test is not done.
+
+**Where it stands (2026-12-05): nothing is started.** Baseline on this branch is
+`npm test` green — `fail 0`. Every phase leaves the tree working and is shippable on
+its own.
+
+**How this gets built:** one phase at a time, committed straight to `main`, and I stop
+and check in with you between phases even if you have approved the batch. Verification
+is `npm test` plus `npx tsc --noEmit`; I do not run `npm run dev` or a build — you
+drive the app.
+
+**Gates.** Phase 1 cannot start until the five questions at the foot of
+`redesign-idea.md` are answered; they are repeated as `◇` lines in the phase that
+needs them. Everything in phase 0 is answerable from the tree and starts immediately.
+
+---
+
+## 0 · The three bugs — *not started*
+
+Bugs, not taste. No design decisions in this phase. One of them is a consent defect
+and is the reason this phase is first.
+
+### 0.1 Enter stops approving what you were objecting to
+
+- [ ] **The defect.** `FigyCodeModal.tsx:692` and `AgentPanel.tsx:371` both run
+      `if (session.live) answer(choice)` on Enter, ignoring the composer. `choice`
+      is `0`, which is `Yes` on all four approval cards. The placeholder at
+      `FigyCodeModal.tsx:894` invites you to type, and Enter then approves
+- [ ] One rule, lifted into `useAgentSurface` so the two surfaces cannot drift:
+      card up and composer **empty** → confirm the selected option; card up and
+      composer **has text** → `answer(denyIndex)` and then send the text; no card →
+      send. Both key handlers call the one function
+- [ ] The text goes through the existing queue (`useAgentSurface.ts:641`), which
+      already holds a message while a turn runs and sends it when the turn ends — so
+      the denial and the instruction arrive in the right order with no backend change
+- [ ] The placeholder stops lying: `"Answer above — or type and press ↵ to say no and
+      tell FigyCode what to do instead"`
+- [ ] Test: with a live prompt and text in the box, Enter denies and queues; with an
+      empty box it confirms `choice`; the digit shortcuts stay empty-box-only
+      (`FigyCodeModal.tsx:706`), which is already right
+- [ ] Test: the same three cases through the panel's handler, so a fix in one surface
+      is a fix in both
+
+### 0.2 A turn that ends with the plan unfinished says so
+
+- [ ] **The defect.** `session.rs:1165` ends the turn the moment the model asks for no
+      tools, and nothing looks at the plan. The model answers "done" over a list that
+      says `2 of 5`, and neither side notices the contradiction
+- [ ] The session observes the last `todo_write` payload as it routes it. The tool
+      stays stateless — this is a read of something already passing through, not a
+      second source of truth
+- [ ] New `TurnEvent::PlanOpen { open: usize, first: String }`, emitted at
+      `session.rs:1165` only when the turn is about to finish with items not `done`.
+      Mirrored in `figycode-agent.ts` beside the other events
+- [ ] The reducer marks the plan rather than pushing a notice: a notice per unfinished
+      turn is four notices on a long task, and the fact belongs on the list it is about
+- [ ] Two chips on the marked plan — **finish them** sends `"carry on with the plan"`
+      as an ordinary message, **looks done** marks the rest done locally. Neither
+      happens by itself: an automatic extra model call on every turn is the one thing
+      this project's cost argument rules out
+- [ ] The free half: while a plan has open items, the next message carries a one-line
+      suffix — `(plan still open: run npm test, update the docs)` — through the
+      `decorate` parameter the panel already uses (`useAgentSurface.ts:560`). No extra
+      request, and it is what actually stops the model forgetting
+- [ ] Rust test: a turn whose last plan has open items emits `PlanOpen`; a turn whose
+      plan is complete does not; a turn with no plan at all does not
+- [ ] Reducer test: `PlanOpen` marks the plan without adding a block; **looks done**
+      leaves every item `done`; the suffix is appended once and only while items are open
+
+### 0.3 A plan update is never lost to a validation error
+
+- [ ] **The defect.** `tools/todo.rs:100` refuses the whole call when two items are
+      `running` — a common model slip — so the step that *was* finished never gets
+      marked. `:197` does the same for more than 20 items. This is the likeliest cause
+      of "task done, to-do not updated"
+- [ ] Repair instead of refuse: keep the **first** `running` and demote the rest to
+      `pending`; keep the first `MAX_ITEMS` and drop the tail. One line in the result
+      text says what was changed, so the model still reads the correction and still
+      learns the rule
+- [ ] An empty list stays an error. An empty plan is a mistake worth saying, and there
+      is nothing to repair it into
+- [ ] The repair note is one line. This result is re-sent on every remaining turn, and
+      `todo.rs:108` is explicit about why that matters
+- [ ] Rust tests: the two refusal tests (`todo.rs:283`, `:319`) invert into repair
+      tests — the detail carries one `running`, the note names what moved, and the
+      count is right. The empty-list test stays as it is
+
+### 0.4 An interrupted turn stops pretending
+
+- [ ] `interrupt()` (`useAgentSurface.ts:779`) leaves a `running` step marked as work
+      in flight, for ever. The reducer renders it `paused` — hollow mark, muted — on
+      interrupt. UI only
+- [ ] Test: interrupting with a running item leaves no item in `running`; resuming does
+      not resurrect it
+
+---
+
+## 1 · The consent card — *blocked on a decision*
+
+The thing that disturbs you most, and it is self-contained. Nothing here changes what
+is being asked — only how much room it takes and where the detail lives.
+
+- ◇ **Decision:** pinned overlay above the composer (recommended — nothing moves), or
+      inline at the end of the transcript?
+- ◇ **Decision:** `⌘D` for the details modal, or `tab`, or click only?
+- [ ] The card becomes fixed-height: headline, at most **three lines** of proposal, the
+      options, the keyboard line. The proposal's `max-height: 34vh`
+      (`styles.css:15015`) goes
+- [ ] Anything longer — a 40-line diff, a heredoc, a file list — collapses to a
+      one-line summary with a `details` affordance
+- [ ] `details` opens the existing `Dialog` (`FigyDialog.tsx`) holding the whole diff or
+      command, scrollable, **with the same numbered options at its foot** so a decision
+      can be made from inside it. Escape returns to the card, not to a decision
+- [ ] The card stops resizing the conversation. `.figy-bottom` is `flex-shrink: 0`
+      (`styles.css:15450`) over a `flex-1 min-h-0` body, so today every question shrinks
+      the transcript and every answer grows it back. Either a reserved minimum height or
+      an absolutely positioned lift — one layout change per session, not one per question
+- [ ] A `a decision is waiting ↓` pill when a question arrives while you are scrolled
+      away, reusing the `figy-to-bottom` mechanism that already works
+- [ ] Both surfaces: the panel mounts the same `PromptCard` (`AgentPanel.tsx:632`), and
+      at 320px the three-line cap matters more, not less
+- [ ] Test: a 200-line diff and a 30-line heredoc both produce a card under the height
+      cap; the modal gets the whole thing; answering from the modal answers the card
+- [ ] `styles.test.ts` keeps passing — every new `figy-` class has a rule, and no rule
+      is left behind for a class that went
+
+---
+
+## 2 · The consent types — *blocked on phase 1*
+
+Pure functions with tests; no UI risk. Four branches
+(`figycode-session.ts:1339–1452`) become the nine-row table in `redesign-idea.md` §1.3.
+
+- [ ] **edit** (`edit`, `write`) — path, `+n −m`, the first three changed lines.
+      Options unchanged
+- [ ] **destructive** (`delete`, `move`) — what disappears or moves, and its size. Its
+      own card: today `delete` shares the `edit` card, so trashing a file is drawn like
+      inserting three lines. **No "stop asking"**
+- [ ] **command** (`bash`) — one line of command, computed facts, scoped remember key
+- [ ] **background command** — the same, plus "keeps running after the turn"
+- [ ] **stop a job** (`bash_kill`) — job id, its command, how long it has run. Already
+      has its own branch (`:1355`); it gains the command and the runtime
+- [ ] **network** (`search_web`, `fetch_url`) — query or host, and the cost where it is
+      known. Remember key is the **host**, not the tool
+- [ ] **history** (`git_commit`) — message, branch, files. **No "stop asking"**: today
+      `:1438` offers *"don't ask again for Git commit"*, a session-long blanket grant on
+      the record other people read
+- [ ] **question** (`ask_user`) and **plan** — unchanged, listed so the table is the
+      whole truth
+- [ ] Scoped remember keys. `policy.rs:122` takes the first two words, so approving
+      `npm run tauri build` stores `bash:npm run` and lets `npm run deploy` through.
+      Runners — `npm run`, `npx`, `pnpm run`, `yarn`, `make`, `docker run`, `git` —
+      take three words; everything else keeps two. The key is shown on the option
+      exactly as it will be stored
+- [ ] New `figycode-risk.ts`: facts (what it writes, whether it leaves the machine,
+      whether it is long-running) and flags (`rm -rf`, `sudo`, `git push --force`,
+      `curl`/`wget` into a shell, `chmod -R`, a write outside the project root, a
+      delete of many files). It replaces the hardcoded `in the project folder`
+      at `figycode-session.ts:1392`, which says the same thing for every command
+- [ ] A flagged card gets a red edge and selects **No** by default. The one place the
+      default answer must not be Yes
+- [ ] Test: a test per flag, and one asserting a plain `npm test` raises none
+- [ ] Test: all nine types have a written sentence — none reaches `questionFor`'s
+      fallback (`:1464`), which is the branch that shows somebody a registry name
+- [ ] Test: no destructive or history type offers an option whose effect is `remember`
+
+---
+
+## 3 · Permissions you can see and take back — *blocked on phase 2*
+
+- [ ] Grants become **per project**. `remembered: Mutex<Vec<String>>`
+      (`commands/agent.rs:309`) is app state today, so a yes in one project is a yes in
+      every project and in the editor panel
+- [ ] `/permissions`, and Settings → Permissions: what has been granted, what each one
+      covers in plain words, and an `✕` per row
+- [ ] A row allowed by a remembered grant carries a quiet `allowed by you` badge with
+      the rule in its tooltip and `revoke` in its menu. Today a silently allowed call
+      and a call nobody was ever asked about look identical
+- [ ] The badge needs the backend to say which key allowed a call — one optional field
+      on the event that already announces the call
+- [ ] Rust test: a key granted under project A does not allow the same call under
+      project B; revoking removes it for the session
+- [ ] Reducer test: the badge appears only for a call a grant allowed
+
+---
+
+## 4 · The plan, pinned — *blocked on phase 0*
+
+Finishes what 0.2 and 0.3 start. The list stops moving.
+
+- [ ] The plan leaves the block list and becomes a strip under the turn header: one
+      line shut — `Plan 3 of 5 · wiring the stash list` — opening to the full list.
+      Today it is re-appended to the end on every update
+      (`figycode-session.ts:548`), so it drifts up the scroll and is off screen exactly
+      when it is wanted
+- [ ] `ctrl+t` toggles it, as `docs/figycode-design/FigyCode — To-dos + background
+      task@1x.png` has always said
+- [ ] **`updated N steps ago`** on the strip. The window cannot know the model finished
+      a step, but it can always say how long since the model last said anything about
+      the plan — staleness becomes visible instead of silent
+- [ ] The inline block stays where the plan was *first* written, so the transcript still
+      records when the planning happened
+- [ ] `resumeSession` (`figycode-session.ts:231`) keeps working: the plan is recovered
+      from the text the model reads, and pinning must not change which copy survives
+- [ ] The panel gets the same strip at 320px — one line, no count, opening over the
+      transcript
+- [ ] Test: ten `todo_write` calls leave one plan; the strip survives a resume; the
+      freshness counter counts tool calls since the last update and resets on it
+
+---
+
+## 5 · Turns become objects — *blocked on phase 4*
+
+The biggest change to how the transcript feels, and the one I want to show you as a
+sketch before writing it.
+
+- [ ] A `turn` marker block pushed on `pushUser`, carrying the cost from the `turn`
+      event the reducer already handles (`figycode-session.ts:740`)
+- [ ] A sticky header for the turn you are inside: the request, elapsed, cost, step
+      count. After forty rows there is no other way to answer "what is it working on"
+- [ ] Click to collapse a whole turn to one line
+- [ ] One quiet line when a turn ends well — `done · 2m 14s · 3 files changed`. Today
+      `Finished { reason: "stop" }` draws nothing, so a finished turn and a turn about
+      to produce more look the same once the spinner goes. `budget` and `step_limit`
+      keep today's notice
+- [ ] Copy on an assistant turn and on a user turn. Code blocks, diffs and output have
+      had it since `FigyBlocks.tsx:107`; prose is what gets pasted into a PR description
+- [ ] A `compact` density toggle for the docked window — about 30% less vertical rhythm
+- [ ] `.figy-tool-spinner` (`styles.css:13304`) finally respects
+      `prefers-reduced-motion`, as `.figy-spinner` does at `:14295`. A transcript can
+      have a dozen turning at once
+- [ ] The conditional auto-scroll (`FigyCodeModal.tsx:866`) is **not** touched. It is
+      already right
+- [ ] Test: a turn block per user message; collapse hides every block of that turn and
+      nothing from the next; the end line appears once, only on `stop`
+
+---
+
+## 6 · Results, where they are needed — *independent of 4 and 5*
+
+Additive. Each view ships on its own behind the existing blob fallback.
+
+- [ ] `shouldOpen(tool)`, one function with a test per case, replacing
+      `toggled ?? !!tool.diff` (`FigyBlocks.tsx:303`): a diff opens as it does today;
+      a **failed** row opens, because the output is the explanation and it is the row
+      people look at longest; a **small** result opens (≤6 lines, one match, one file)
+      — a caret over one line is a tax; everything else stays shut
+- [ ] `file` view for `read`: a source block with the range in the header. The one view
+      `TOOL-PRESENTATION.md` §F argues against highlighting, and it is right — numbered
+      monospace with a header is the whole job
+- [ ] `page` view for `fetch_url`: title, host, link, body
+- [ ] `locations` view for `definition` and `references`: one line each
+- [ ] `task` view for the sub-agent: the answer as Markdown, with its cost
+- [ ] Test per view, each asserting the blob fallback when `view` is unknown — the
+      pattern the seven existing views already follow
+
+---
+
+## 7 · `path:line` opens the editor — *last, and it crosses surfaces*
+
+- [ ] A `requestOpen(path, line)` callback passed down from each surface: the panel
+      opens the buffer it already owns; the window raises the editor and asks it to.
+      `FigyToolViews.tsx:36` explains why this is not a span with an `onClick`
+- [ ] Every `matches`, `problems`, `locations` and `files` view links its numbers
+- [ ] The largest single improvement to "a transcript you can act on", and the only
+      item here that touches code outside the harness
+
+---
+
+## What is deliberately not in this list
+
+- **A card per tool call.** The row stays a row — `TOOL-PRESENTATION.md` §F
+- **A second renderer for the panel.** One `BlockView`, both surfaces; the panel's
+  narrowness is a container query, not a fork
+- **A new vocabulary of glyphs.** The icons and the class colours are settled; every
+  new thing borrows them
+- **More tokens to the model.** The only additions are 0.2's one-line plan suffix and
+  0.3's one-line repair note, both on turns that already happen
+- **Edit-and-rerun of a past message.** It needs the backend to rewrite history and
+  deserves its own proposal
+- **An automatic model call to tidy a stale plan.** A round trip you did not ask for,
+  on every turn
