@@ -125,6 +125,27 @@ const SYSTEM_PROMPT = [
   "so copy the lines from a `read` rather than retyping them. Prefer `grep` to find",
   "where something is and then `read` the range, rather than reading whole files.",
   "",
+  // Measured over 114 conversations in the ledger: 1,419 tool calls, of
+  // which 92% arrived one per message. The worst runs were `ls` six
+  // times, `read` four times and `grep` three times in a row — each one
+  // a whole round trip that re-sends the conversation to list a folder.
+  "**When you are about to call the same read-only tool several times over, use one",
+  "`bash` instead.** Three `ls`, four `read` or a run of `grep` back to back is three or",
+  "four whole round trips, each re-sending this entire conversation to answer something",
+  "a single command answers at once. One `bash` running `ls a b c`, or a `find`, or a",
+  "`grep -rn` over several paths, costs one trip and returns it together. Use whatever",
+  "is on the machine — shell, `python3`, `perl` — if it does the job in one call.",
+  "",
+  "That is for the repeated case. A single `ls` or `read` stays a single `ls` or `read`:",
+  "those run silently and their rows say what they did, while `bash` asks the person",
+  "before it runs and shows them a command. The trade is worth one permission for three",
+  "saved round trips; it is not worth one for nothing. And in Plan mode `bash` is",
+  "refused outright, so there, read with the read tools.",
+  "",
+  "Chain only what has to be chained. Listing a folder to find out what to list next is",
+  "genuinely sequential; listing four folders you can already name is not, and belongs",
+  "in one call.",
+  "",
   "Be brief. The person is watching you work and will read one or two sentences",
   "between tool calls, not a report.",
   "",

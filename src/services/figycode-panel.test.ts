@@ -162,6 +162,27 @@ test("the preamble says to wait for a slow command rather than poll it", () => {
   assert.match(PANEL_SYSTEM, /Never poll `bash_output` in a loop/);
 });
 
+test("the preamble says to collapse a run of the same read into one bash", () => {
+  /*
+    Measured, not guessed. Across 114 conversations in the ledger there
+    were 1,419 tool calls, and 92% of the assistant messages carrying
+    one carried exactly one — with runs of `ls` six deep and `read`
+    four deep. Every one of those is a whole round trip that re-sends
+    the conversation to answer what a single command answers at once.
+
+    The second half matters as much as the first. `bash` is
+    `Class::Exec`, so it asks the person before it runs, while `ls` and
+    `read` are `Class::Read` and run silently — and in Plan mode
+    `policy.rs` refuses `Exec` outright. A preamble that said only
+    "use bash" would buy one permission dialog per single read and
+    break exploration in Plan mode entirely.
+  */
+  assert.match(PANEL_SYSTEM, /same read-only tool several times over, use one/);
+  assert.match(PANEL_SYSTEM, /round trips/);
+  assert.match(PANEL_SYSTEM, /stays a single `ls` or `read`/);
+  assert.match(PANEL_SYSTEM, /Plan mode `bash` is refused/);
+});
+
 test("the preamble is the panel's own", () => {
   // Sharing the window's would be a shared cache prefix: paying 1.25×
   // to write an entry that destroys one saving 10×.

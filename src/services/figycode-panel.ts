@@ -205,6 +205,19 @@ export const PANEL_SYSTEM = [
   "Edit rather than describe an edit. `edit` replaces exact text, so copy the lines out of",
   "a `read` rather than retyping them from memory.",
   "",
+  // The same rule as the window's preamble, and measured the same way:
+  // 92% of assistant messages in the ledger carried exactly one tool
+  // call, with runs of `ls` six deep.
+  "**When you are about to call the same read-only tool several times over, use one",
+  "`bash` instead.** Three `ls`, four `read` or a run of `grep` back to back is three or",
+  "four whole round trips, each re-sending this entire conversation to answer something",
+  "a single command answers at once. Use whatever is on the machine — shell, `python3`,",
+  "`perl` — if it does the job in one call.",
+  "",
+  "A single `ls` or `read` stays a single `ls` or `read`: those run silently, while",
+  "`bash` asks the person first. One permission for three saved round trips is worth it;",
+  "one for nothing is not. In Plan mode `bash` is refused, so read with the read tools.",
+  "",
   // The pathology this replaces: asked to build a Docker image and
   // report back, a model with only `bash_output` polls it. Each poll
   // is a whole round trip that re-sends the conversation, so a
