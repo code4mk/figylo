@@ -27,6 +27,28 @@
 //! is the whole value of the list: a plan where four things are in progress
 //! is a plan that has stopped being a sequence, and a model that is allowed
 //! to say so will do it rather than choose.
+//!
+//! ## A broken rule repairs the call rather than losing it
+//!
+//! It used to refuse. Two items marked `running` — the commonest slip there
+//! is, and usually the step just finished plus the one being started — threw
+//! the **whole** payload away, including the item that had moved to `done`.
+//! So the window kept showing a step as unfinished that the model had
+//! already finished and already told us about, and the model, having read an
+//! error about something else entirely, carried on without retrying. That is
+//! the "the task is done and the to-do list did not update" bug, and the rule
+//! was not the problem: refusing the payload to enforce it was.
+//!
+//! So the list is repaired to the nearest legal one, and one line of the
+//! result says what moved. The model still reads the correction and still
+//! learns the rule; the difference is that the plan on screen is now the one
+//! it meant.
+//!
+//! What is **not** repaired: an item with no `text`, no `status`, or a status
+//! nobody recognises. Those have no nearest legal version — anything this
+//! did with them would be a guess about what a step's state is, and a plan
+//! that quietly says the wrong thing is worse than one that fails loudly.
+//! An empty list is refused for the same reason.
 
 use serde_json::{json, Value};
 
@@ -93,17 +115,9 @@ impl Tool for TodoWrite {
     }
 
     fn call(&self, _ctx: &ToolContext, args: &Value) -> Result<ToolOutput, ToolError> {
-        let items = parse(args)?;
+        let Plan { items, notes } = parse(args)?;
 
         let done = items.iter().filter(|i| i.status == Status::Done).count();
-        let running = items.iter().filter(|i| i.status == Status::Running).count();
-        if running > 1 {
-            return Err(
-                "todo_write: only one item can be `running`. Pick the one you are \
-                 working on now and leave the rest `pending`."
-                    .into(),
-            );
-        }
 
         /*
           What the model reads back.
@@ -114,10 +128,19 @@ impl Tool for TodoWrite {
           at one line each that is affordable and worth it, and at a
           paragraph each it is the most expensive thing in the session.
         */
-        let lines: Vec<String> = items
+        let mut lines: Vec<String> = items
             .iter()
             .map(|item| format!("{} {}", item.status.glyph(), item.text))
             .collect();
+        /*
+          What was repaired, under the list it was repaired into.
+
+          One line, and only when something moved. This result is in the
+          conversation for the rest of the session like every other, so a
+          paragraph of explanation here is a paragraph re-sent on every
+          remaining turn — and the correction is only worth reading once.
+        */
+        lines.extend(notes.iter().cloned());
         Ok(ToolOutput::new(
             headline("the plan", &format!("{} of {} done", done, items.len())),
             format!("{}\n", lines.join("\n")),
@@ -183,7 +206,15 @@ struct Item {
     status: Status,
 }
 
-fn parse(args: &Value) -> Result<Vec<Item>, ToolError> {
+/// A legal plan, and what had to be changed to make it one.
+struct Plan {
+    items: Vec<Item>,
+    /// One line per repair, for the model to read under its own list.
+    /// Empty almost always, which is the point.
+    notes: Vec<String>,
+}
+
+fn parse(args: &Value) -> Result<Plan, ToolError> {
     let raw = args
         .get("items")
         .and_then(Value::as_array)
@@ -194,13 +225,18 @@ fn parse(args: &Value) -> Result<Vec<Item>, ToolError> {
                     tool."
             .into());
     }
-    if raw.len() > MAX_ITEMS {
-        return Err(format!(
-            "todo_write: {} items is a backlog rather than a plan. Send at most \
-             {MAX_ITEMS}, and write the next ones when these are done.",
-            raw.len()
-        ));
-    }
+
+    let mut notes = Vec::new();
+
+    /*
+      A backlog is cut down to a plan instead of being refused.
+
+      The front of the list is the part that is being worked on; the
+      tail is what the model can write again when these are done, which
+      is what the note tells it.
+    */
+    let over = raw.len().saturating_sub(MAX_ITEMS);
+    let raw = if over > 0 { &raw[..MAX_ITEMS] } else { &raw[..] };
 
     let mut items = Vec::with_capacity(raw.len());
     for (index, value) in raw.iter().enumerate() {
@@ -228,7 +264,44 @@ fn parse(args: &Value) -> Result<Vec<Item>, ToolError> {
             status,
         });
     }
-    Ok(items)
+
+    /*
+      One `running`, kept rather than argued about.
+
+      The first one wins because the list is a sequence and the earliest
+      marked step is the one furthest along; the rest go back to
+      `pending`, which is what they were a moment ago and what they will
+      be again when this is read.
+    */
+    let mut keeping: Option<String> = None;
+    let mut demoted = 0usize;
+    for item in items.iter_mut() {
+        if item.status != Status::Running {
+            continue;
+        }
+        match keeping {
+            None => keeping = Some(item.text.clone()),
+            Some(_) => {
+                item.status = Status::Pending;
+                demoted += 1;
+            }
+        }
+    }
+    if let (Some(kept), true) = (keeping, demoted > 0) {
+        notes.push(format!(
+            "— one step runs at a time: kept `{kept}` running, the other \
+             {demoted} are pending again."
+        ));
+    }
+
+    if over > 0 {
+        notes.push(format!(
+            "— a plan is at most {MAX_ITEMS} steps: kept the first {MAX_ITEMS}, \
+             dropped {over}. Write those down when these are done."
+        ));
+    }
+
+    Ok(Plan { items, notes })
 }
 
 /// One line, cut on a character boundary.
@@ -278,16 +351,72 @@ mod tests {
         assert_eq!(detail["done"], 1);
     }
 
-    /// The whole value of a list is that it is a sequence.
+    /// The whole value of a list is that it is a sequence — but losing the
+    /// list is a worse way to say so than fixing it.
     #[test]
-    fn two_things_at_once_is_refused_with_the_fix_in_the_message() {
-        let error = call(json!({ "items": [
+    fn two_things_at_once_keeps_the_first_rather_than_losing_the_plan() {
+        let out = call(json!({ "items": [
+            { "text": "read the handler", "status": "done" },
+            { "text": "add the timeout", "status": "running" },
+            { "text": "test it", "status": "running" },
+        ] }))
+        .unwrap();
+
+        let detail = out.detail.clone().unwrap();
+        assert_eq!(detail["items"][1]["status"], "running");
+        assert_eq!(detail["items"][2]["status"], "pending");
+        // The reason this matters: the step that had *finished* is still
+        // recorded. Refusing the call used to throw it away with the rest.
+        assert_eq!(detail["items"][0]["status"], "done");
+        assert_eq!(detail["done"], 1);
+
+        // And the model is told, in one line, so it learns the rule.
+        let text = out.text();
+        assert!(text.contains("one step runs at a time"), "{text}");
+        assert!(text.contains("add the timeout"), "{text}");
+        assert_eq!(
+            text.lines().filter(|line| line.starts_with('—')).count(),
+            1,
+            "one line of correction, not a paragraph: {text}"
+        );
+    }
+
+    /// Three marked running, one kept, two put back.
+    #[test]
+    fn however_many_are_marked_running_exactly_one_survives() {
+        let out = call(json!({ "items": [
             { "text": "one", "status": "running" },
             { "text": "two", "status": "running" },
+            { "text": "three", "status": "running" },
         ] }))
-        .unwrap_err();
-        assert!(error.contains("only one item can be `running`"));
-        assert!(error.contains("Pick the one"));
+        .unwrap();
+        let detail = out.detail.unwrap();
+        let running = detail["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|item| item["status"] == "running")
+            .count();
+        assert_eq!(running, 1);
+    }
+
+    /// A list that was already legal says nothing extra, because there is
+    /// nothing to say and every byte here is re-sent for the rest of the
+    /// session.
+    #[test]
+    fn a_plan_that_breaks_no_rules_carries_no_correction() {
+        let out = call(json!({ "items": [
+            { "text": "one", "status": "running" },
+            { "text": "two", "status": "pending" },
+        ] }))
+        .unwrap();
+        // The headline has an em dash of its own; a correction is a line
+        // that opens with one.
+        let text = out.text();
+        assert!(
+            !text.lines().any(|line| line.starts_with('—')),
+            "{text}"
+        );
     }
 
     #[test]
@@ -316,13 +445,20 @@ mod tests {
     }
 
     #[test]
-    fn a_backlog_is_refused_with_a_number_in_the_message() {
-        let items: Vec<Value> = (0..MAX_ITEMS + 1)
+    fn a_backlog_is_cut_to_a_plan_rather_than_refused() {
+        let items: Vec<Value> = (0..MAX_ITEMS + 3)
             .map(|n| json!({ "text": format!("step {n}"), "status": "pending" }))
             .collect();
-        let error = call(json!({ "items": items })).unwrap_err();
-        assert!(error.contains("backlog"));
-        assert!(error.contains(&MAX_ITEMS.to_string()));
+        let out = call(json!({ "items": items })).unwrap();
+
+        let detail = out.detail.clone().unwrap();
+        assert_eq!(detail["items"].as_array().unwrap().len(), MAX_ITEMS);
+        // The front of the list, not the back: it is the part being worked on.
+        assert_eq!(detail["items"][0]["text"], "step 0");
+
+        let text = out.text();
+        assert!(text.contains(&MAX_ITEMS.to_string()), "{text}");
+        assert!(text.contains("dropped 3"), "{text}");
     }
 
     #[test]
