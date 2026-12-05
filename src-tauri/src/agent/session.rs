@@ -1304,6 +1304,76 @@ impl Session {
         Ok(())
     }
 
+    /// The real tool a made-up name was probably reaching for.
+    ///
+    /// Asked of the registry rather than of a table, so a tool added
+    /// tomorrow is a candidate tomorrow and nothing here has to know
+    /// its name.
+    ///
+    /// The ledger's misses are all one of two shapes: a stem of a real
+    /// name (`globbing` for `glob`), or a plain synonym (`search` for
+    /// `grep`, `browse` for `fetch_url`). So both are tried — prefix
+    /// either way first, then a single edit — and anything further off
+    /// than that gets no guess at all. A confident wrong suggestion
+    /// sends the model somewhere worse than no suggestion does.
+    fn nearest(name: &str) -> Option<&'static str> {
+        let want = name.trim().to_ascii_lowercase();
+        if want.is_empty() {
+            return None;
+        }
+        let names: Vec<&'static str> = tools::specs().into_iter().map(|s| s.name).collect();
+
+        // One is a stem of the other, in whichever direction.
+        if let Some(hit) = names
+            .iter()
+            .filter(|real| real.starts_with(&want) || want.starts_with(**real))
+            .min_by_key(|real| real.len().abs_diff(want.len()))
+        {
+            return Some(hit);
+        }
+
+        // Or one typo away. Beyond one it is guessing, so it stops.
+        names
+            .into_iter()
+            .find(|real| Self::within_one_edit(&want, real))
+    }
+
+    /// Whether one insertion, deletion or substitution turns `a` into `b`.
+    ///
+    /// Not a full edit distance, because the answer is only ever used as
+    /// a yes or a no at a threshold of one, and the whole table is work
+    /// to compute a number that is then thrown away.
+    fn within_one_edit(a: &str, b: &str) -> bool {
+        let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+        if a.len().abs_diff(b.len()) > 1 {
+            return false;
+        }
+        let (mut i, mut j, mut slipped) = (0usize, 0usize, false);
+        while i < a.len() && j < b.len() {
+            if a[i] == b[j] {
+                i += 1;
+                j += 1;
+                continue;
+            }
+            if slipped {
+                return false;
+            }
+            slipped = true;
+            // Substitution if they are the same length, otherwise step
+            // the longer one on and try to line them up again.
+            match a.len().cmp(&b.len()) {
+                std::cmp::Ordering::Equal => {
+                    i += 1;
+                    j += 1;
+                }
+                std::cmp::Ordering::Greater => i += 1,
+                std::cmp::Ordering::Less => j += 1,
+            }
+        }
+        // Whatever is left over is the one edit, if one is still going.
+        !slipped || (i >= a.len() && j >= b.len())
+    }
+
     /// One tool call: the policy, then the tool, then the event.
     ///
     /// Every path returns a string for the history, including the refusals
@@ -1317,6 +1387,38 @@ impl Session {
         ctx: &ToolContext,
         events: &UnboundedSender<TurnEvent>,
     ) -> Ran {
+        /*
+          Which tool, before whether its arguments parse.
+
+          The other order was the obvious one and it was wrong. A model
+          that asks for a tool that does not exist usually sends
+          arguments to match, and those did not parse either — so the
+          turn reported `browse: the arguments were not valid JSON`,
+          which sends the model off to fix its JSON for a tool it is
+          never going to be allowed to call. The name is the error; the
+          arguments are a detail of an error that has already happened.
+        */
+        let Some(spec) = tools::specs().into_iter().find(|s| s.name == call.name) else {
+            let error = match Self::nearest(&call.name) {
+                Some(near) => format!(
+                    "no tool called `{}` — did you mean `{near}`? Call one of the tools you \
+                     were given; there are no others.",
+                    call.name
+                ),
+                None => format!(
+                    "no tool called `{}`. Call one of the tools you were given; there are \
+                     no others.",
+                    call.name
+                ),
+            };
+            let _ = events.send(TurnEvent::ToolFailed {
+                id: call.id.clone(),
+                name: call.name.clone(),
+                error: error.clone(),
+            });
+            return Ran::said(error);
+        };
+
         let arguments = match call.parsed() {
             Ok(value) => value,
             Err(error) => {
@@ -1327,16 +1429,6 @@ impl Session {
                 });
                 return Ran::said(error);
             }
-        };
-
-        let Some(spec) = tools::specs().into_iter().find(|s| s.name == call.name) else {
-            let error = format!("no tool called `{}`", call.name);
-            let _ = events.send(TurnEvent::ToolFailed {
-                id: call.id.clone(),
-                name: call.name.clone(),
-                error: error.clone(),
-            });
-            return Ran::said(error);
         };
 
         let command = arguments.get("cmd").and_then(Value::as_str);
@@ -1519,6 +1611,46 @@ mod tests {
     use crate::agent::message::Usage;
     use crate::agent::provider::Completion;
     use serde_json::json;
+
+    #[test]
+    fn a_stem_of_a_real_name_is_pointed_at_the_real_one() {
+        // From the ledger: the model asked for `globbing`.
+        assert_eq!(Session::nearest("globbing"), Some("glob"));
+        assert_eq!(Session::nearest("read_file"), Some("read"));
+    }
+
+    #[test]
+    fn one_typo_away_is_still_a_guess_worth_making() {
+        assert_eq!(Session::nearest("grap"), Some("grep"));
+        assert_eq!(Session::nearest("wrte"), Some("write"));
+    }
+
+    #[test]
+    fn something_nothing_like_a_tool_gets_no_guess() {
+        /*
+          `browse` was a real one, and there is no honest suggestion
+          for it — `fetch_url` is three quarters of a different word.
+          A confident wrong suggestion sends the model somewhere worse
+          than no suggestion does, so past one edit it stops.
+        */
+        assert_eq!(Session::nearest("browse"), None);
+        assert_eq!(Session::nearest("teleport"), None);
+        assert_eq!(Session::nearest(""), None);
+    }
+
+    #[test]
+    fn the_suggestion_comes_from_the_registry_and_not_from_a_list() {
+        // A tool added tomorrow is a candidate tomorrow, with nothing
+        // here needing to learn its name.
+        let real: Vec<&str> = crate::agent::tools::specs().into_iter().map(|s| s.name).collect();
+        for name in real {
+            assert_eq!(
+                Session::nearest(name),
+                Some(name),
+                "{name} does not find itself"
+            );
+        }
+    }
     use std::path::PathBuf;
 
     /// The row's colour, answered where it is declared.

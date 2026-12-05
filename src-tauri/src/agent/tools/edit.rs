@@ -30,7 +30,7 @@
 use serde_json::json;
 
 use super::output::headline_with;
-use super::{arg_bool, arg_str, Class, Tool, ToolContext, ToolError, ToolOutput, ToolSpec};
+use super::{arg_bool, arg_str, arg_str_any, Class, Tool, ToolContext, ToolError, ToolOutput, ToolSpec};
 use crate::filesystem::operations::{self, FileKind};
 
 pub struct Edit;
@@ -76,10 +76,14 @@ impl Tool for Edit {
 
     fn call(&self, ctx: &ToolContext, args: &serde_json::Value) -> Result<ToolOutput, ToolError> {
         let raw = arg_str(args, "path", "edit")?;
-        let old = arg_str(args, "old", "edit")?;
+        let old = arg_str_any(args, &["old", "old_text", "old_string"], "edit")?;
         // `new` may legitimately be empty — that is a deletion — so it is read
         // directly rather than through the non-empty helper.
-        let new = match args.get("new") {
+        let new = match args
+            .get("new")
+            .or_else(|| args.get("new_text"))
+            .or_else(|| args.get("new_string"))
+        {
             Some(serde_json::Value::String(s)) => s.clone(),
             Some(other) => return Err(format!("edit: `new` must be a string, not {other}")),
             None => return Err("edit: `new` is required".into()),
@@ -338,6 +342,21 @@ mod tests {
         let root = fs::canonicalize(&dir).unwrap();
         let file = fs::canonicalize(&file).unwrap();
         (ToolContext::new(root), file)
+    }
+
+    #[test]
+    fn the_old_and_new_text_may_arrive_under_their_longer_names() {
+        // 11 `edit` calls in the ledger failed on "`old` is required"
+        // when the model had sent `old_text`. Same reason as `bash`'s
+        // `command`: the schema is unchanged and so is the error, but
+        // the obvious synonym no longer costs a round trip.
+        let (ctx, file) = scratch("aliases", "let a = 1;\n");
+        Edit.call(
+            &ctx,
+            &json!({ "path": "src/main.rs", "old_text": "let a = 1;", "new_text": "let a = 2;" }),
+        )
+        .unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), "let a = 2;\n");
     }
 
     #[test]

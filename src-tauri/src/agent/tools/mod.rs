@@ -835,6 +835,33 @@ pub fn arg_str(args: &Value, key: &str, tool: &str) -> Result<String, ToolError>
     }
 }
 
+/// The same, under the first of several names the model might use.
+///
+/// Liberal in what it accepts, and only where the ledger says it has to
+/// be. A model that sends `command` for `bash` has not made a mistake
+/// worth a round trip — it has used the obvious synonym for the field,
+/// and the round trip costs a whole re-send of the conversation to say
+/// "call it `cmd`". In 115 conversations that happened **38 times** for
+/// `bash` alone, and 11 more between `edit`'s two fields.
+///
+/// The first name is the real one and the only one in the schema. The
+/// rest are what turned up. Adding one is cheap; what is not cheap is
+/// adding one on a hunch, so a name goes in this list when a transcript
+/// shows a model using it, and not before.
+pub fn arg_str_any(args: &Value, names: &[&str], tool: &str) -> Result<String, ToolError> {
+    for name in names {
+        if let Some(Value::String(s)) = args.get(name) {
+            if !s.trim().is_empty() {
+                return Ok(s.clone());
+            }
+        }
+    }
+    // Reported under the real name, never the alias it was asked by:
+    // the model has to end up at the schema, not at whichever synonym
+    // it happened to try.
+    arg_str(args, names[0], tool)
+}
+
 /// An optional positive integer, clamped rather than refused.
 ///
 /// A model that asks for ten thousand lines has not made an error worth a
@@ -878,6 +905,42 @@ fn kind_of(value: &Value) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_name_in_the_schema_is_tried_first() {
+        let args = serde_json::json!({ "cmd": "ls", "command": "rm -rf /" });
+        // Both present is not a real case, and if it ever happens the
+        // schema wins — never the alias.
+        assert_eq!(arg_str_any(&args, &["cmd", "command"], "bash").unwrap(), "ls");
+    }
+
+    #[test]
+    fn the_synonym_a_model_reaches_for_is_accepted() {
+        /*
+          Measured, not supposed: 38 `bash` calls in the ledger failed
+          with "`cmd` is required" because the model had sent
+          `command`. Each one is a whole round trip that re-sends the
+          conversation to say "call the field something else".
+        */
+        let args = serde_json::json!({ "command": "npm test", "why": "running the suite" });
+        assert_eq!(arg_str_any(&args, &["cmd", "command"], "bash").unwrap(), "npm test");
+    }
+
+    #[test]
+    fn a_missing_argument_is_reported_under_its_real_name() {
+        // Not under whichever synonym was tried. The model has to end
+        // up at the schema, or it learns the alias instead.
+        let err = arg_str_any(&serde_json::json!({ "why": "x" }), &["cmd", "command"], "bash")
+            .unwrap_err();
+        assert!(err.contains("`cmd`"), "{err}");
+        assert!(!err.contains("command"), "{err}");
+    }
+
+    #[test]
+    fn an_empty_synonym_falls_through_to_the_next_name() {
+        let args = serde_json::json!({ "cmd": "   ", "command": "ls" });
+        assert_eq!(arg_str_any(&args, &["cmd", "command"], "bash").unwrap(), "ls");
+    }
 
     #[test]
     fn every_tool_is_described_well_enough_to_be_picked() {

@@ -24,7 +24,10 @@ use std::time::Duration;
 use serde_json::json;
 
 use super::output::{clip_line, clip_part, headline, headline_with, truncation_note};
-use super::{arg_bool, arg_str, arg_usize, Class, Tool, ToolContext, ToolError, ToolOutput, ToolSpec};
+use super::{
+    arg_bool, arg_str, arg_str_any, arg_usize, Class, Tool, ToolContext, ToolError, ToolOutput,
+    ToolSpec,
+};
 
 /// Seconds, when the caller does not say.
 const DEFAULT_TIMEOUT: usize = 120;
@@ -78,7 +81,9 @@ impl Tool for Bash {
     }
 
     fn call(&self, ctx: &ToolContext, args: &serde_json::Value) -> Result<ToolOutput, ToolError> {
-        let command = arg_str(args, "cmd", "bash")?;
+        // `command` is the synonym models reach for, and it cost 38 failed
+        // calls in the ledger before it was accepted here.
+        let command = arg_str_any(args, &["cmd", "command"], "bash")?;
         let why = arg_str(args, "why", "bash").unwrap_or_default();
         let shell = ctx.shell("bash")?;
 
@@ -679,6 +684,27 @@ mod tests {
             .call(&ctx_with(shell), &json!({ "id": "nope", "seconds": 30 }))
             .unwrap_err();
         assert!(error.contains("no background task"), "{error}");
+    }
+
+    #[test]
+    fn the_command_may_arrive_under_the_name_the_model_reached_for() {
+        /*
+          38 `bash` calls in the ledger failed with "`cmd` is required"
+          because the model had sent `command`. The schema still says
+          `cmd` and the error still says `cmd`; this only stops a
+          wasted round trip when the model uses the obvious synonym.
+        */
+        let shell = Arc::new(FakeShell::default());
+        *shell.finished.lock().unwrap() = Some(Finished {
+            output: vec!["ok".into()],
+            status: 0,
+            timed_out: false,
+            ms: 12,
+        });
+        let out = Bash
+            .call(&ctx_with(shell), &json!({ "command": "npm test", "why": "the suite" }))
+            .unwrap();
+        assert!(out.headline.contains("npm test"), "{}", out.headline);
     }
 
     #[test]

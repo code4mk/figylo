@@ -509,7 +509,7 @@ impl StreamAssembler {
                 } else {
                     call.id
                 },
-                name: call.name,
+                name: clean_name(&call.name),
                 arguments: call.arguments,
             })
             .collect::<Vec<_>>();
@@ -529,12 +529,88 @@ impl StreamAssembler {
     }
 }
 
+/// A tool name, with the model's own control tokens taken off it.
+///
+/// Harmony-style models (`gpt-oss` and the rest) mark which channel a
+/// message belongs to with `<|channel|>commentary`, and some providers
+/// hand that through inside the function *name* rather than beside it.
+/// What arrives is `ls<|channel|>commentary`, which matches no tool, so
+/// the turn dies on "no tool called `ls<|channel|>commentary`" — which
+/// reads like the model inventing a tool when it did nothing of the
+/// kind. Nine of those in the ledger, across four different tools.
+///
+/// Cut at the first `<|` rather than matched against a list of known
+/// tokens: the set of them is per-model and grows, and everything after
+/// the marker is the marker's business. Whitespace and a stray trailing
+/// `:` go too, which is the other shape this arrives in.
+///
+/// A name with nothing wrong with it is returned unchanged, which is
+/// almost every name.
+fn clean_name(name: &str) -> String {
+    let cut = match name.find("<|") {
+        Some(at) => &name[..at],
+        None => name,
+    };
+    cut.trim().trim_end_matches([':', ',']).trim().to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn frame(delta: Value) -> String {
         format!("data: {}\n\n", json!({ "choices": [{ "delta": delta }] }))
+    }
+
+    #[test]
+    fn a_models_channel_marker_is_not_part_of_the_tool_name() {
+        /*
+          Harmony-style models mark the channel a message belongs to
+          with `<|channel|>commentary`, and some providers hand it
+          through inside the function name. What arrived was
+          `ls<|channel|>commentary`, which matches no tool, so the turn
+          died on "no tool called ..." — reading exactly like a model
+          inventing tools when it had done nothing of the kind.
+
+          Nine of these in the ledger, across four different tools.
+        */
+        assert_eq!(clean_name("ls<|channel|>commentary"), "ls");
+        assert_eq!(clean_name("read<|channel|>commentary"), "read");
+        assert_eq!(clean_name("grep<|channel|>json"), "grep");
+    }
+
+    #[test]
+    fn a_name_with_nothing_wrong_with_it_is_left_alone() {
+        // Which is almost every name, and the path that must not change.
+        for name in ["read", "atlas_search", "bash_output", "todo_write"] {
+            assert_eq!(clean_name(name), name);
+        }
+    }
+
+    #[test]
+    fn whitespace_and_a_trailing_separator_come_off_too() {
+        // The other shapes this arrives in.
+        assert_eq!(clean_name("  grep \n"), "grep");
+        assert_eq!(clean_name("read:"), "read");
+        assert_eq!(clean_name("glob,"), "glob");
+    }
+
+    #[test]
+    fn a_name_that_is_only_a_marker_cleans_to_nothing_and_is_dropped() {
+        // `finish` filters empty names, so this must become empty
+        // rather than become some other tool.
+        assert_eq!(clean_name("<|channel|>commentary"), "");
+    }
+
+    #[test]
+    fn the_cleaned_name_is_what_reaches_the_tool_call() {
+        // Through `finish`, which is where it is applied.
+        let mut a = StreamAssembler::default();
+        a.push(&frame(json!({
+            "tool_calls": [{ "index": 0, "id": "c1",
+                "function": { "name": "ls<|channel|>commentary", "arguments": "{}" } }]
+        })));
+        assert_eq!(a.finish().tool_calls[0].name, "ls");
     }
 
     #[test]
