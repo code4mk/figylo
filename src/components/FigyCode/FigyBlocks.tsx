@@ -38,12 +38,14 @@ import {
   PenLine,
   Search,
   ShieldOff,
+  Sparkles,
   Square,
   Terminal,
   Trash2,
   type LucideIcon,
 } from "lucide-react";
 import { Markdown } from "../Updates/Markdown";
+import { splitReasoning, gist } from "../../services/figycode-reasoning";
 import { ToolViewBody, viewAsText } from "./FigyToolViews";
 import { groupRuns, type Rendered } from "../../services/figycode-session";
 import {
@@ -659,7 +661,85 @@ export function UserTurn({
  * every token and the ones above it have not changed. Without this, a
  * long answer re-parses the whole transcript per token.
  */
+/**
+ * A thought, shut.
+ *
+ * Shut by default, like a tool run and for the same reason: it is the
+ * working, not the answer. Somebody reading the transcript wants to
+ * know what the agent *did*; the thinking matters on the turn where it
+ * did something strange, and then they open it.
+ *
+ * The row carries the opening clause rather than just the word
+ * "Thought", because a column of identical shut rows makes somebody
+ * open every one to find the interesting one.
+ *
+ * While it is still arriving there is nothing to summarise and nothing
+ * to open — a caret that appears, then moves as the text grows, is a
+ * control that cannot be hit. So it says it is thinking, and becomes a
+ * button when the thought is complete.
+ */
+function Thought({ text, open: streaming }: { text: string; open: boolean }) {
+  const [open, setOpen] = useState(false);
+
+  if (streaming) {
+    return (
+      <div className="figy-thought thinking">
+        <span className="figy-thought-icon" aria-hidden>
+          <Sparkles size={12} strokeWidth={1.75} />
+        </span>
+        <span className="figy-thought-gist">Thinking…</span>
+      </div>
+    );
+  }
+
+  return (
+    <div className={`figy-thought${open ? " open" : ""}`}>
+      <button
+        type="button"
+        className="figy-thought-head"
+        onClick={() => setOpen(!open)}
+        aria-expanded={open}
+      >
+        <span className="figy-thought-icon" aria-hidden>
+          <Sparkles size={12} strokeWidth={1.75} />
+        </span>
+        <span className="figy-thought-gist">{open ? "Thought" : gist(text)}</span>
+        <span className="figy-caret">{open ? "▾" : "▸"}</span>
+      </button>
+      {open && <div className="figy-thought-body">{text}</div>}
+    </div>
+  );
+}
+
 export const AssistantTurn = memo(function AssistantTurn({ text }: { text: string }) {
+  /*
+    A reasoning model writes its working into the same stream as its
+    prose, fenced in `<reasoning>`. Nothing used to know that, so the
+    tags arrived in the transcript as literal text wrapped around
+    half-sentences. `figycode-reasoning.ts` has the splitting and the
+    edge cases; this draws what it returns.
+
+    The overwhelmingly common case is one prose segment and no tags at
+    all — 110 of 115 conversations in the ledger — and that path is
+    exactly what it was before.
+  */
+  const segments = splitReasoning(text);
+  if (segments.length > 1 || segments[0]?.kind === "reasoning") {
+    return (
+      <div className="figy-assistant">
+        {segments.map((seg, i) =>
+          seg.kind === "reasoning" ? (
+            <Thought key={i} text={seg.text} open={seg.open} />
+          ) : (
+            <div className="figy-assistant-text" key={i}>
+              <Markdown source={seg.text} variant="compact" />
+            </div>
+          )
+        )}
+      </div>
+    );
+  }
+
   return (
     /*
       No mark at all.
