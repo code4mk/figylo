@@ -686,7 +686,30 @@ fn read_settings(app: &AppHandle) -> Option<AgentSettings> {
         .or(Some(settings))
 }
 
+/// Writes the settings, and points the tool registry at what was written.
+///
+/// The second half is here rather than in each caller because leaving it
+/// to the callers is what broke: `atlas_save` wrote a complete, working
+/// configuration to the file and to the cache, and `atlas_search` stayed
+/// out of the registry. Only `status_of` and `agent_send` ever set that
+/// switch, and the Tools screen calls neither — it calls `agent_tools`,
+/// which reads the registry directly. So the feature was on in the file,
+/// on in the form, and absent from the one list that decides whether the
+/// model is ever shown the tool: 28 tools, no `atlas_search`, nothing
+/// wrong on screen anywhere.
+///
+/// Settling it here makes that unreachable. Every path that changes the
+/// configuration goes through this function, so no future command can
+/// save an atlas and forget to offer it.
+///
+/// `usable()` rather than `enabled`, as everywhere else: a half-filled
+/// form must behave exactly like a switch that is off. The stricter test
+/// — whether a `Searcher` can really be built, which also needs the
+/// embedding key — stays in `agent_send`, which is the only place that
+/// can answer it and the last word before a request goes out.
 fn write_settings(app: &AppHandle, settings: &AgentSettings) -> Result<(), String> {
+    tools::offer_atlas_search(settings.atlas.usable());
+
     let path = settings_path(app).ok_or_else(|| "No application data directory".to_string())?;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -2894,6 +2917,45 @@ mod tests {
             embed_dimensions: Some(1536),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn every_write_of_the_settings_points_the_tool_registry_at_them() {
+        /*
+          A source check, which is unusual, and is the shape this bug has.
+
+          The defect was an omission rather than a wrong value. `atlas_save`
+          wrote a complete, working configuration to the file and to the
+          cache and never told the registry, so the Tools screen listed 28
+          tools with no `atlas_search` among them while the file, the form
+          and the keychain all agreed the feature was on. Nothing about the
+          written settings is wrong in that state, so no assertion about
+          values can see it.
+
+          Nor can a test that exercises it: the switch is a process global
+          that `tools::tests` reads twice to assert the default, so a test
+          that stored into it would race them and break those.
+
+          What is left is the property that actually holds the bug shut —
+          every path that changes the configuration goes through
+          `write_settings`, so the call belongs in `write_settings` and
+          has to stay there. Move it back out to the callers and this
+          fails, which is the whole point.
+        */
+        let source = include_str!("agent.rs");
+        let body = source
+            .split_once("fn write_settings(")
+            .expect("write_settings is still the one place the settings are written")
+            .1;
+        // To the end of the function: the next item at the left margin.
+        let body = &body[..body.find("\n}").map(|end| end + 2).unwrap_or(body.len())];
+
+        assert!(
+            body.contains("offer_atlas_search"),
+            "write_settings no longer tells the tool registry what it wrote. \
+             A saved atlas configuration would be absent from the model's \
+             tool list, with nothing wrong on screen to say so."
+        );
     }
 
 }
