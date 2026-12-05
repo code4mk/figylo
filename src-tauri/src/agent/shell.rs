@@ -48,6 +48,16 @@ pub struct Finished {
     pub ms: u64,
 }
 
+/// How a watched command ended: on its own, or by being let go.
+#[derive(Debug, Clone)]
+pub enum Watched {
+    /// It finished, failed or timed out — the ordinary ending.
+    Done(Finished),
+    /// Somebody moved it to the background while it ran. **It is still
+    /// running**, under this id, and nothing has been waited for.
+    Moved { id: String, lines: usize },
+}
+
 /// One background job, as the window reports it.
 ///
 /// Includes jobs that have **finished**, which is the difference from
@@ -96,9 +106,27 @@ pub trait Shell: Send + Sync {
         command: &str,
         cwd: &Path,
         timeout: Duration,
+        _owner: &str,
         _on_line: &(dyn Fn(&str) + Sync),
-    ) -> Result<Finished, String> {
-        self.run(command, cwd, timeout)
+    ) -> Result<Watched, String> {
+        self.run(command, cwd, timeout).map(Watched::Done)
+    }
+
+    /// Let go of what `owner` is running now, leaving it running.
+    ///
+    /// The person watching a command decides it is going to take a
+    /// while and would rather have the agent back. The alternatives
+    /// without this are both bad: wait, or kill it and lose the work
+    /// it has already done.
+    ///
+    /// Returns the id it will be found under. The id is minted here,
+    /// not by the wait loop, because the keypress is owed an answer
+    /// immediately and the loop notices on its next tick.
+    ///
+    /// Default: not supported, which is the honest answer for a shell
+    /// that does not run anything in the background either.
+    fn detach(&self, _owner: &str) -> Result<String, String> {
+        Err("this shell cannot move a command to the background".into())
     }
     /// Starts something that keeps going, and returns its id.
     ///
@@ -219,6 +247,15 @@ pub trait Shell: Send + Sync {
 pub struct SystemShell {
     jobs: Mutex<HashMap<String, Job>>,
     next: AtomicU64,
+    /// Owners who have asked for their running command to be moved to
+    /// the background, each holding the id it will get.
+    ///
+    /// The id is minted by [`Shell::detach`] rather than by the wait
+    /// loop that uses it, because the person who pressed the key is
+    /// owed an answer now — "moved to bg_3" — and the loop may be up
+    /// to fifteen milliseconds from noticing. One id, allocated once,
+    /// told to both.
+    detaching: Mutex<HashMap<String, String>>,
 }
 
 struct Job {
@@ -236,6 +273,72 @@ struct Job {
 impl SystemShell {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Whether this owner has asked to let go of what it is running.
+    ///
+    /// Takes the request as it reads it: a detach is for the command
+    /// that was running when the key was pressed, and leaving the
+    /// flag set would move the *next* command too.
+    fn wanted_detached(&self, owner: &str) -> Option<String> {
+        if owner.is_empty() {
+            return None;
+        }
+        self.detaching.lock().ok()?.remove(owner)
+    }
+
+    /// Takes a command that is already running into the background.
+    ///
+    /// The same `Job` a `start` would have made, from a child that is
+    /// mid-flight. The one difference is `started`: it is set to now,
+    /// which slightly understates how long the thing has been going.
+    /// The alternative is threading the original instant through, and
+    /// a clock that is a few seconds generous on a job somebody has
+    /// been watching anyway is not worth the plumbing.
+    fn adopt(
+        &self,
+        id: String,
+        command: &str,
+        owner: &str,
+        child: Child,
+        lines: Arc<Mutex<Vec<String>>>,
+    ) -> Result<(), String> {
+        let child = Arc::new(Mutex::new(child));
+        let done = Arc::new(AtomicBool::new(false));
+        let status = Arc::new(Mutex::new(None));
+
+        // The same waiter a `start` gets, for the same reason: without
+        // it a job nobody polls stays a zombie until the session ends.
+        {
+            let child = Arc::clone(&child);
+            let done = Arc::clone(&done);
+            let status = Arc::clone(&status);
+            std::thread::spawn(move || loop {
+                let finished = child.lock().ok().and_then(|mut c| c.try_wait().ok().flatten());
+                if let Some(code) = finished {
+                    if let Ok(mut status) = status.lock() {
+                        *status = Some(code.code().unwrap_or(-1));
+                    }
+                    done.store(true, Ordering::SeqCst);
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            });
+        }
+
+        self.jobs.lock().map_err(|e| e.to_string())?.insert(
+            id,
+            Job {
+                command: command.to_string(),
+                owner: owner.to_string(),
+                child,
+                lines,
+                done,
+                status,
+                started: Instant::now(),
+            },
+        );
+        Ok(())
     }
 
     /// `sh -c` on POSIX, `cmd /C` on Windows.
@@ -307,7 +410,14 @@ enum Readable {
 
 impl Shell for SystemShell {
     fn run(&self, command: &str, cwd: &Path, timeout: Duration) -> Result<Finished, String> {
-        self.watch(command, cwd, timeout, &|_| {})
+        // No owner, so nothing can ask for it to be let go, so the
+        // `Moved` arm is unreachable rather than merely unlikely.
+        match self.watch(command, cwd, timeout, "", &|_| {})? {
+            Watched::Done(done) => Ok(done),
+            Watched::Moved { id, .. } => {
+                Err(format!("`{command}` was moved to the background as {id}"))
+            }
+        }
     }
 
     fn watch(
@@ -315,8 +425,9 @@ impl Shell for SystemShell {
         command: &str,
         cwd: &Path,
         timeout: Duration,
+        owner: &str,
         on_line: &(dyn Fn(&str) + Sync),
-    ) -> Result<Finished, String> {
+    ) -> Result<Watched, String> {
         let started = Instant::now();
         let mut child = Self::spawn(command, cwd)?;
         let lines = Self::drain(&mut child);
@@ -340,6 +451,24 @@ impl Shell for SystemShell {
                 Err(e) => return Err(format!("`{command}` could not be waited for: {e}")),
             }
             flush(&lines, &mut reported);
+
+            /*
+              Asked to let go of it.
+
+              Everything the background registry needs is already in
+              hand — the child and the buffer its reader threads are
+              filling — so this is a handoff rather than a restart.
+              The command keeps running, the same reader threads keep
+              draining it, and the output already collected goes with
+              it, so `bash_output` shows the whole thing rather than
+              only what arrived after the key was pressed.
+            */
+            if let Some(id) = self.wanted_detached(owner) {
+                let seen = lines.lock().map(|held| held.len()).unwrap_or(0);
+                self.adopt(id.clone(), command, owner, child, lines)?;
+                return Ok(Watched::Moved { id, lines: seen });
+            }
+
             if started.elapsed() >= timeout {
                 // Killed, not merely abandoned: a command left running after
                 // its timeout is how an agent ends the afternoon with eleven
@@ -357,12 +486,24 @@ impl Shell for SystemShell {
         flush(&lines, &mut reported);
         let output = lines.lock().map_err(|e| e.to_string())?.clone();
 
-        Ok(Finished {
+        Ok(Watched::Done(Finished {
             output,
             status,
             timed_out,
             ms: started.elapsed().as_millis() as u64,
-        })
+        }))
+    }
+
+    fn detach(&self, owner: &str) -> Result<String, String> {
+        if owner.is_empty() {
+            return Err("nothing is running here to move".into());
+        }
+        let id = format!("bg_{}", self.next.fetch_add(1, Ordering::SeqCst) + 1);
+        self.detaching
+            .lock()
+            .map_err(|e| e.to_string())?
+            .insert(owner.to_string(), id.clone());
+        Ok(id)
     }
 
     fn start(&self, command: &str, cwd: &Path, owner: &str) -> Result<String, String> {
@@ -563,6 +704,93 @@ mod tests {
                 .unwrap();
             assert!(done.timed_out);
             assert!(done.ms < 5_000, "it waited the whole 30 seconds");
+        }
+
+        #[test]
+        fn a_running_command_can_be_let_go_of_and_keeps_running() {
+            /*
+              The whole point: the person watching a long command
+              decides it is going to be a while and wants the agent
+              back. Killing it would lose the work already done, and
+              waiting is what they are trying not to do.
+
+              So the command is handed to the background registry
+              mid-flight — the same child, the same reader threads —
+              and the output collected before the handoff goes with
+              it. `first` was printed while it was still in the
+              foreground, and a poll afterwards must still see it.
+            */
+            let shell = SystemShell::new();
+            let id = shell.detach("window").unwrap();
+
+            let watched = shell
+                .watch(
+                    "echo first; sleep 30",
+                    &cwd(),
+                    Duration::from_secs(30),
+                    "window",
+                    &|_| {},
+                )
+                .unwrap();
+
+            match watched {
+                Watched::Moved { id: got, .. } => assert_eq!(got, id),
+                Watched::Done(_) => panic!("it waited instead of letting go"),
+            }
+
+            /*
+              The buffer is shared, not copied: the reader threads that
+              were draining this child in the foreground are the same
+              ones filling it now. So `first` arrives whether it had
+              been flushed at the moment of the handoff or not — which
+              is the property worth asserting, and the reason the
+              handoff passes the `Arc` rather than the lines.
+            */
+            std::thread::sleep(Duration::from_millis(300));
+            let seen = shell.poll(&id, 0).unwrap();
+            assert!(!seen.finished, "it was killed rather than let go");
+            assert_eq!(seen.lines, vec!["first"], "the output before the handoff was lost");
+
+            shell.kill(&id).unwrap();
+        }
+
+        #[test]
+        fn letting_go_once_does_not_let_go_of_the_next_command_too() {
+            // The request is for the command that was running when the
+            // key was pressed. A flag left set would move the next one.
+            let shell = SystemShell::new();
+            let id = shell.detach("window").unwrap();
+
+            let first = shell
+                .watch("sleep 30", &cwd(), Duration::from_secs(30), "window", &|_| {})
+                .unwrap();
+            assert!(matches!(first, Watched::Moved { .. }));
+
+            let second = shell
+                .watch("echo done", &cwd(), Duration::from_secs(5), "window", &|_| {})
+                .unwrap();
+            match second {
+                Watched::Done(done) => assert_eq!(done.output, vec!["done"]),
+                Watched::Moved { .. } => panic!("the next command was moved as well"),
+            }
+            shell.kill(&id).unwrap();
+        }
+
+        #[test]
+        fn a_command_nobody_asked_about_finishes_the_ordinary_way() {
+            // The path every other command takes, which must not have
+            // changed at all.
+            let shell = SystemShell::new();
+            let watched = shell
+                .watch("echo hi", &cwd(), Duration::from_secs(5), "window", &|_| {})
+                .unwrap();
+            match watched {
+                Watched::Done(done) => {
+                    assert_eq!(done.status, 0);
+                    assert_eq!(done.output, vec!["hi"]);
+                }
+                Watched::Moved { .. } => panic!("it was moved without being asked"),
+            }
         }
 
         #[test]

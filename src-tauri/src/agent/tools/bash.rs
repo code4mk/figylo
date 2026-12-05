@@ -23,6 +23,7 @@ use std::time::Duration;
 
 use serde_json::json;
 
+use crate::agent::shell::Watched;
 use super::output::{clip_line, clip_part, headline, headline_with, truncation_note};
 use super::{
     arg_bool, arg_str, arg_str_any, arg_usize, Class, Tool, ToolContext, ToolError, ToolOutput,
@@ -125,14 +126,48 @@ impl Tool for Bash {
           every turn after it, which is the opposite of what the
           trimming below is for.
         */
-        let done = shell
+        let watched = shell
             .watch(
                 &command,
                 ctx.root(),
                 Duration::from_secs(seconds as u64),
+                &ctx.surface,
                 &|line| ctx.progress(line),
             )
             .map_err(|e| format!("bash: {e}"))?;
+
+        /*
+          Let go of while it ran, because somebody decided it was
+          going to be a while and wanted the agent back.
+
+          Reported in the same shape as `background: true`, which the
+          model already knows: an id, and the three tools that take
+          one. It is not an error and it is not a result — the command
+          is still going — so saying "exit 0" or "failed" would both
+          be lies.
+        */
+        let done = match watched {
+            Watched::Done(done) => done,
+            Watched::Moved { id, lines } => {
+                return Ok(ToolOutput::new(
+                    headline(
+                        &clip_part(&command, 48),
+                        &format!("moved to the background as {id}"),
+                    ),
+                    format!(
+                        "The user moved this to the background; it is still running, with                          {lines} line{} of output so far. Do not start it again. Wait for                          it with bash_wait(id: \"{id}\"), glance at it with bash_output,                          stop it with bash_kill.\n",
+                        if lines == 1 { "" } else { "s" }
+                    ),
+                )
+                .with_detail(json!({
+                    "id": id,
+                    "cmd": command,
+                    "why": why,
+                    "background": true,
+                    "moved": true
+                })));
+            }
+        };
 
         let total = done.output.len();
         let (kept, dropped) = head_and_tail(&done.output, HEAD, TAIL);

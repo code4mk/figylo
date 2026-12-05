@@ -879,6 +879,35 @@ pub async fn atlas_test_milvus(
     Ok(probe::milvus(&settings, token.as_deref()).await)
 }
 
+/// Lets go of the command this surface is running, leaving it running.
+///
+/// The person watching a long build decides it is going to be a while
+/// and wants the agent back. Both alternatives without this are bad:
+/// wait for it, or kill it and lose what it has already done.
+///
+/// Returns the id it will be found under, which is minted now rather
+/// than by the wait loop that performs the handoff — the keypress is
+/// owed an answer immediately, and the loop notices on its next tick
+/// fifteen milliseconds later.
+///
+/// The tool call does not fail. It returns the same shape
+/// `bash(background: true)` returns, which the model already knows, so
+/// the turn carries on with the id in hand.
+#[tauri::command]
+pub fn agent_background_running(
+    window: tauri::Window,
+    state: State<AgentState>,
+    surface: Surface,
+) -> Result<String, String> {
+    let shell = {
+        let shells = state.shells.lock().map_err(|e| e.to_string())?;
+        shells.get(window.label()).map(Arc::clone)
+    }
+    .ok_or_else(|| "Nothing has run in this window yet".to_string())?;
+
+    shell.detach(surface.as_str())
+}
+
 /// Whether the model is being offered `atlas_search`, and if not, why not.
 ///
 /// The question this answers was asked out loud: *the harness is not
