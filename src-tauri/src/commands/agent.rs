@@ -272,6 +272,24 @@ pub fn key(label: &str, surface: Surface) -> String {
 #[derive(Default)]
 pub struct AgentState {
     settings: Mutex<Option<AgentSettings>>,
+    /// Whether the two atlas credentials exist — asked once, then kept.
+    ///
+    /// **Whether, never what.** No key is held here; these are the two
+    /// booleans the window is told so a form can draw "Saved — replace?"
+    /// instead of an empty box.
+    ///
+    /// Cached because reading the keychain is not free on macOS and is
+    /// not silent. A binary that has been rebuilt is a *different
+    /// application* as far as the Keychain is concerned, so each access
+    /// can raise the system's "allow access" dialog — and under
+    /// `tauri dev`, where the binary is rebuilt all day, "Always Allow"
+    /// is undone by the next build. The settings panel polls every two
+    /// seconds, which turned one dialog into a dialog that would not go
+    /// away.
+    ///
+    /// Cleared by `atlas_save`, which is the only thing that can change
+    /// the answer.
+    keys: Mutex<Option<(bool, bool, Option<String>)>>,
     /// Per window *and surface* — see `key`. Two windows are two
     /// conversations, and so are the window and the panel inside one.
     sessions: Mutex<HashMap<String, Session>>,
@@ -757,7 +775,7 @@ pub async fn atlas_settings(
     state: State<'_, AgentState>,
 ) -> Result<AtlasView, String> {
     let settings = current(&app, &state)?.unwrap_or_default();
-    let (milvus, embedding, error) = stored_keys();
+    let (milvus, embedding, error) = stored_keys_cached(&state);
 
     Ok(AtlasView {
         settings: settings.atlas,
@@ -768,6 +786,28 @@ pub async fn atlas_settings(
 }
 
 /// Whether each credential is there, and why we could not tell if we could not.
+/// The same answer, from memory after the first time.
+///
+/// Every caller that only wants to *know* should use this one. The
+/// uncached [`stored_keys`] stays for the one place that has just
+/// written a credential and so has to go and look.
+fn stored_keys_cached(state: &AgentState) -> (bool, bool, Option<String>) {
+    let mut cache = match state.keys.lock() {
+        Ok(cache) => cache,
+        // A poisoned lock is not a reason to refuse an answer about
+        // whether a key exists. Ask the keychain and move on.
+        Err(_) => return stored_keys(),
+    };
+    cache.get_or_insert_with(stored_keys).clone()
+}
+
+/// Forgets the cached answer, because something has just changed it.
+fn forget_stored_keys(state: &AgentState) {
+    if let Ok(mut cache) = state.keys.lock() {
+        *cache = None;
+    }
+}
+
 fn stored_keys() -> (bool, bool, Option<String>) {
     let milvus = secrets::read(Credential::MilvusToken, ATLAS_ACCOUNT);
     let embedding = secrets::read(Credential::EmbeddingKey, ATLAS_ACCOUNT);
@@ -816,7 +856,10 @@ pub async fn atlas_save(
     write_settings(&app, &all)?;
     *state.settings.lock().map_err(|e| e.to_string())? = Some(all.clone());
 
-    let (milvus, embedding, error) = stored_keys();
+    // It may have just stored or forgotten one, so the cached answer is
+    // the stale one. This is the only call that has to ask the keychain.
+    forget_stored_keys(&state);
+    let (milvus, embedding, error) = stored_keys_cached(&state);
     Ok(AtlasView {
         settings: all.atlas,
         has_milvus_token: milvus,
@@ -855,9 +898,9 @@ pub async fn atlas_offered(
     state: State<'_, AgentState>,
 ) -> Result<String, String> {
     let all = current(&app, &state)?.unwrap_or_default();
-    let has_key = secrets::read(Credential::EmbeddingKey, ATLAS_ACCOUNT)
-        .unwrap_or_default()
-        .is_some_and(|key| !key.trim().is_empty());
+    // Cached: the Atlas panel asks this every two seconds while it is
+    // open, and an uncached read is a keychain dialog every two seconds.
+    let (_, has_key, _) = stored_keys_cached(&state);
 
     if let Some(why) = all.atlas.why_not_offered(has_key) {
         return Ok(format!("`atlas_search` is not offered: {why}"));
@@ -1611,11 +1654,16 @@ pub async fn agent_send(
       The key is read rather than assumed. `usable()` covers the form;
       it cannot know whether the keychain still has the key in it.
     */
-    let embedding_key = secrets::read(Credential::EmbeddingKey, ATLAS_ACCOUNT)
-        .unwrap_or_default()
-        .filter(|key| !key.trim().is_empty());
-    let atlas_search =
-        indexer.is_some() && settings.atlas.usable() && embedding_key.is_some();
+    let embedding_key = settings
+        .atlas
+        .usable()
+        .then(|| {
+            secrets::read(Credential::EmbeddingKey, ATLAS_ACCOUNT)
+                .unwrap_or_default()
+                .filter(|key| !key.trim().is_empty())
+        })
+        .flatten();
+    let atlas_search = indexer.is_some() && embedding_key.is_some();
 
 
     let mut session = state
@@ -2947,6 +2995,48 @@ mod tests {
             embed_dimensions: Some(1536),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn the_keychain_is_asked_once_and_the_answer_kept_until_it_changes() {
+        /*
+          The Atlas panel polls `atlas_offered` every two seconds while
+          it is open. Each uncached read is a keychain access, and a
+          keychain access from a binary macOS does not recognise raises
+          the system's "allow access" dialog — so under `tauri dev`,
+          where every rebuild makes a new binary, the panel produced a
+          dialog every two seconds that "Always Allow" could not stop.
+
+          The sentinel below is an answer the keychain cannot produce.
+          Getting it back proves the cache was consulted rather than
+          the keychain.
+        */
+        let state = AgentState::default();
+        *state.keys.lock().unwrap() = Some((true, true, Some("sentinel".into())));
+
+        let (milvus, embedding, error) = stored_keys_cached(&state);
+        assert!(milvus && embedding);
+        assert_eq!(error.as_deref(), Some("sentinel"), "it went past the cache");
+
+        // And a save, which is the one thing that can change the answer,
+        // puts it back to asking.
+        forget_stored_keys(&state);
+        assert!(state.keys.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn what_is_cached_about_a_credential_is_only_whether_it_exists() {
+        // The type is the guarantee: two booleans and an error string.
+        // A key cached here would be a key in memory for the life of the
+        // process, which is the thing `secrets` exists to avoid.
+        let state = AgentState::default();
+        *state.keys.lock().unwrap() = Some((true, false, None));
+
+        let held: Option<(bool, bool, Option<String>)> = state.keys.lock().unwrap().clone();
+        let (milvus, embedding, error) = held.expect("some");
+        assert!(milvus);
+        assert!(!embedding);
+        assert_eq!(error, None);
     }
 
     #[test]
