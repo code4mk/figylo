@@ -364,6 +364,36 @@ impl Tool for AtlasSearch {
         };
 
         if found.is_empty() {
+            /*
+              An empty answer has two causes and they want opposite
+              replies, so it says which.
+
+              The index is **per project**: a workspace id is the hash of
+              the folder, rows carry it, and every search filters on it. So
+              somebody who embedded one repository and opened another gets
+              a perfectly working search over nothing at all. Told only
+              "nothing matches, try grep", a model does exactly that,
+              learns the tool is useless, and never calls it again — on a
+              repository whose owner is paying for an index of a different
+              one.
+            */
+            if atlas
+                .atlas()
+                .db()
+                .embedded_count(atlas.workspace())
+                .is_ok_and(|embedded| embedded == 0)
+            {
+                // The headline is what gets read and is capped; the reason
+                // goes in the body, which is what gets acted on.
+                return Ok(ToolOutput::new(
+                    headline(&subject, "this project is not embedded — use grep"),
+                    "The vector index holds one project per folder, and this folder has \
+                     nothing in it. Another project being indexed does not help here. \
+                     `atlas_symbol` and `grep` both work regardless.\n"
+                        .to_string(),
+                ));
+            }
+
             // About the index, not about the world. Nothing here can say a
             // thing does not exist: a file whose language has no grammar has
             // chunks but no symbols, and a chunk never embedded has neither.
@@ -831,12 +861,47 @@ mod tests {
         assert!(failed.contains("atlas_symbol"), "{failed}");
     }
 
+    /// The index is per project, and the failure that costs the most is
+    /// the quietest: somebody embeds one repository, opens another, and
+    /// the search works perfectly over nothing. Told only that nothing
+    /// matched, a model greps, concludes the tool is useless, and stops
+    /// calling it — while its owner pays for an index of somewhere else.
+    #[test]
+    fn a_project_that_was_never_embedded_says_so_rather_than_saying_no_match() {
+        let (ctx, _indexer, _root) = searching("search-unembedded", Canned::with(Vec::new()));
+        let out = AtlasSearch
+            .call(&ctx, &json!({ "query": "quetzalcoatl" }))
+            .unwrap();
+
+        assert_headline(&out);
+        assert!(out.headline.contains("not embedded"), "{}", out.headline);
+        assert!(
+            out.body.contains("one project per folder"),
+            "the body has to say why, or it reads as the tool being broken: {}",
+            out.body
+        );
+    }
+
     #[test]
     fn nothing_found_is_said_about_the_index_and_not_about_the_world() {
         // Nothing here can say a thing does not exist: a file whose language
         // has no grammar has chunks but no symbols, and a chunk never
         // embedded has neither.
-        let (ctx, _indexer, _root) = searching("search-empty", Canned::with(Vec::new()));
+        let (ctx, indexer, _root) = searching("search-empty", Canned::with(Vec::new()));
+
+        // This project *has* been embedded, so an empty answer is an empty
+        // answer rather than an empty index.
+        let db = indexer.atlas().db();
+        let workspace = indexer.workspace();
+        let ids: Vec<String> = db
+            .chunks_of(workspace, "src/auth.rs")
+            .unwrap()
+            .into_iter()
+            .map(|chunk| chunk.chunk_id)
+            .collect();
+        assert!(!ids.is_empty(), "the fixture has chunks to mark");
+        db.mark_embedded(workspace, &ids).unwrap();
+
         let out = AtlasSearch
             .call(&ctx, &json!({ "query": "quetzalcoatl" }))
             .unwrap();
