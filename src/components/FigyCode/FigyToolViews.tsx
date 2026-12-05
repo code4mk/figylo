@@ -37,7 +37,8 @@
  * cross-surface request — not a span with an `onClick`.
  */
 
-import { AlertCircle, AlertTriangle, ExternalLink, Folder, Info } from "lucide-react";
+import { useState } from "react";
+import { AlertCircle, AlertTriangle, Code2, ExternalLink, Folder, Info } from "lucide-react";
 
 import type {
   ChangedFile,
@@ -145,6 +146,17 @@ function Problems({ items }: { items: Problem[] }) {
 /* ─── Terminal ────────────────────────────────────────────────────────────── */
 
 /**
+ * How much of a command the prompt line can show before it clips.
+ *
+ * Not measured — it is a flex row and the real answer depends on the
+ * width somebody dragged the panel to. This is the width below which
+ * the one-line prompt is certainly enough, which is the only thing the
+ * decision needs: above it, offering the whole command costs one quiet
+ * row and is sometimes the only way to read it.
+ */
+const LINE_FITS = 120;
+
+/**
  * The `bash` family, as a shell block.
  *
  * The command on a prompt line and the exit code as a badge, because
@@ -163,17 +175,74 @@ function TerminalView({
   lines: string[];
   more: number;
 }) {
+  /*
+    A command that does not fit on the prompt line.
+
+    The one-line prompt is right for the overwhelming majority — `npm
+    test`, `git status` — and wrong for the ones worth opening a row
+    to read. A heredoc, a `for` loop, anything pasted in: those
+    arrived as forty characters and an ellipsis, with the rest of the
+    command unreachable from anywhere in the window. Opening the row
+    showed the output of a command nobody could see.
+
+    So a command that does not fit gets a block of its own, wrapped
+    rather than clipped, under the prompt line. The prompt line keeps
+    the first line, which is what identifies the command, and the exit
+    code stays where the eye already looks for it.
+  */
+  const firstLine = cmd.split("\n", 1)[0];
+  // A newline is the obvious case. A single line of three hundred
+  // characters is the same complaint without the newline: the prompt
+  // line clips it and nothing else in the window holds it.
+  const hidden = cmd.includes("\n") || cmd.length > LINE_FITS;
+
   return (
     <div className="figy-view figy-view-terminal">
       <div className="figy-view-prompt">
         <span className="figy-dollar">$</span>
-        <span className="figy-view-cmd">{cmd}</span>
+        <span className="figy-view-cmd">{firstLine}</span>
         {status !== null && (
           <span className={`figy-view-exit ${status === 0 ? "ok" : "bad"}`}>exit {status}</span>
         )}
       </div>
+      {hidden && <ShowCommand cmd={cmd} />}
       {lines.length > 0 && <pre className="figy-view-output">{lines.join("\n")}</pre>}
       {more > 0 && <div className="figy-view-more">{more} more lines not shown</div>}
+    </div>
+  );
+}
+
+/**
+ * The whole command, for the ones that do not fit on a line.
+ *
+ * Shut, because the row above it is already the answer to "what ran",
+ * and because a thirty-line script between the prompt and its output
+ * pushes the output off the screen — which is what somebody opened
+ * the row for.
+ *
+ * The line count is on the button. "Show command" alone does not say
+ * whether pressing it costs two lines or forty, and that is the whole
+ * of what somebody is deciding.
+ */
+function ShowCommand({ cmd }: { cmd: string }) {
+  const [open, setOpen] = useState(false);
+  const count = cmd.split("\n").length;
+  // "1 lines" is worse than saying nothing about the count.
+  const what = count > 1 ? `Show command · ${count} lines` : "Show the whole command";
+
+  return (
+    <div className="figy-view-command">
+      <button
+        type="button"
+        className="figy-view-command-head"
+        onClick={() => setOpen(!open)}
+        aria-expanded={open}
+      >
+        <Code2 size={11} strokeWidth={1.75} aria-hidden />
+        <span>{open ? "Hide command" : what}</span>
+        <span className="figy-caret">{open ? "▾" : "▸"}</span>
+      </button>
+      {open && <pre className="figy-view-command-text code">{cmd}</pre>}
     </div>
   );
 }

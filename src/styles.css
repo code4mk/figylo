@@ -14452,6 +14452,60 @@ body > .cm-api-completions .cm-completionDetail {
 }
 
 /* Zero is quiet; anything else is not. A build that exited 1 should
+/* ─── A command too long for its prompt line ─────────────────────────────────
+
+  `npm test` fits. A heredoc does not, and used to arrive as forty
+  characters and an ellipsis with the rest unreachable from anywhere in
+  the window — so opening the row showed the output of a command nobody
+  could read.
+
+  Shut, because the prompt line above already answers "what ran", and
+  because thirty lines of script between the command and its output
+  pushes the output off the screen, which is what the row was opened
+  for.
+*/
+.figy-view-command {
+  margin: 2px 0 4px 14px;
+}
+
+.figy-view-command-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 5px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ft-text-muted);
+  font-family: var(--figy-mono);
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.figy-view-command-head:hover {
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--ft-text-secondary);
+}
+
+/*
+  Wrapped, not clipped: a command is being read here rather than
+  identified, and that is the whole difference from the prompt line.
+*/
+.figy-view-command-text {
+  margin: 3px 0 0;
+  padding: 6px 8px;
+  max-height: 260px;
+  overflow: auto;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.22);
+  color: var(--ft-text-secondary);
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+
    not have to be read for. */
 .figy-view-exit {
   flex: none;
