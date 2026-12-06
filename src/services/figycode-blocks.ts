@@ -95,7 +95,7 @@ export type ToolClass = "read" | "write" | "exec" | "net";
  * safe against a backend that is newer than the window.
  */
 export type ToolView =
-  /** `grep`, `references` — where something is, grouped by file. */
+  /** `grep` — where something is, grouped by file. */
   | { kind: "matches"; hits: Hit[]; more: number }
   /** `diagnostics` — errors before warnings. */
   | { kind: "problems"; items: Problem[] }
@@ -108,12 +108,35 @@ export type ToolView =
   /** `ls`. */
   | { kind: "tree"; entries: Entry[] }
   /** `search_web`. */
-  | { kind: "results"; items: WebResult[] };
+  | { kind: "results"; items: WebResult[] }
+  /** `read` — the lines, numbered from where the range starts. */
+  | { kind: "file"; path: string; from: number; to: number; total: number; lines: string[] }
+  /** `fetch_url` — the title and the host apart from the prose. */
+  | { kind: "page"; url: string; title: string; body: string[]; more: number }
+  /** `definition`, `references` — places, which have no line of code. */
+  | { kind: "locations"; items: Location[]; more: number }
+  /** `task` — what the sub-agent answered, and what it cost. */
+  | { kind: "task"; prompt: string; answer: string; costUsd: number };
 
 export interface Hit {
   path: string;
   line: number;
   text: string;
+}
+
+/**
+ * A place, with no text to go with it.
+ *
+ * What a language server answers `definition` and `references` with.
+ * It is not a `Hit`, and the difference is the whole reason this type
+ * exists: a hit has a line of code and is drawn as one, and a
+ * reference drawn that way came out as a line number beside the words
+ * "column 8".
+ */
+export interface Location {
+  path: string;
+  line: number;
+  column: number;
 }
 
 export type Severity = "error" | "warning" | "note" | "hint";
@@ -859,6 +882,85 @@ export function diffSize(diff: DiffLine[]): string {
   if (added > 0 && removed === 0) return `+${added}`;
   if (removed > 0 && added === 0) return `-${removed}`;
   return `${added + removed} changed`;
+}
+
+/**
+ * How much of a result is small enough to be worth no click at all.
+ *
+ * Six lines is about a third of the capped body, and it is the size
+ * at which a caret costs more than it saves — you press it, read two
+ * lines, and press it again.
+ */
+const SMALL_LINES = 6;
+
+/**
+ * Whether a row opens itself, before anybody has touched it.
+ *
+ * It used to be `!!tool.diff`: a diff opened and everything else was
+ * shut. Which left two cases wrong in opposite directions.
+ *
+ * **A failure stayed shut.** The output of a failed call *is* the
+ * explanation — the compiler's error, the command's stderr — and it
+ * is the row people look at longest. Shut, a red row said only that
+ * something had gone wrong, and the reason was one click away in the
+ * one state where nobody should have to look for it.
+ *
+ * **A one-line result stayed shut.** `ls` of a folder with two files
+ * in it, a definition that found one place, a grep with a single hit:
+ * a caret over one line is a tax, paid per row, for nothing.
+ *
+ * Everything else stays shut, which is still almost everything: the
+ * point of the transcript is the shape of the work, and a
+ * four-hundred-line file open by default is the scroll this window
+ * was built to stop.
+ *
+ * Only ever the *initial* state. What somebody has toggled by hand
+ * wins over all of it — see `toggled` in `ToolCall`.
+ */
+export function shouldOpen(tool: ToolRow): boolean {
+  // Still going. There is nothing to show yet, and a row that opens
+  // itself when the result lands moves the page under the reader.
+  if (tool.running) return false;
+  if (tool.diff) return true;
+  if (tool.failed) return true;
+  // A refusal is a sentence on the row already — plan mode declining
+  // an edit — and its body is the same sentence again.
+  if (tool.refused) return false;
+
+  const view = tool.view;
+  if (view) {
+    switch (view.kind) {
+      case "matches":
+        return view.hits.length === 1 && view.more === 0;
+      case "problems":
+        return view.items.length === 1;
+      case "locations":
+        return view.items.length === 1 && view.more === 0;
+      case "files":
+        return view.items.length === 1;
+      case "tree":
+        return view.entries.length <= SMALL_LINES;
+      case "commits":
+        return view.items.length === 1;
+      case "terminal":
+        // A command that printed nothing is already said on the row;
+        // one that printed a line or two is the answer.
+        return view.lines.length > 0 && view.lines.length <= SMALL_LINES && view.more === 0;
+      case "file":
+        return view.lines.length <= SMALL_LINES && view.total <= SMALL_LINES;
+      case "results":
+        return false;
+      case "page":
+        return false;
+      case "task":
+        // Prose, and the row holds forty characters of the question
+        // that prompted it. Never the answer.
+        return false;
+    }
+  }
+
+  const lines = tool.output?.length ?? 0;
+  return lines > 0 && lines <= SMALL_LINES;
 }
 
 /**

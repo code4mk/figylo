@@ -6,12 +6,12 @@ document is the argument and the evidence; this one is the order and the state.
 Same rule as `docs/figy-harness-plan/TASKS.md`: **checked means written and tested.**
 A task with no test is not done.
 
-**Where it stands (2026-12-06): phases 0 to 5 are done.** The four bugs are fixed, the
+**Where it stands (2026-12-06): phases 0 to 6 are done.** The four bugs are fixed, the
 consent card is rebuilt, the nine consent types are in, grants are per project and
-visible, the plan is pinned, and the transcript is made of turns you can fold away;
-the tree is green — `npm test` `fail 0`, `npx tsc --noEmit` clean,
-`cargo test --lib` 1034 passing. Every phase leaves the tree working and is shippable
-on its own.
+visible, the plan is pinned, the transcript is made of turns you can fold away, and
+four more results are drawn as the things they are; the tree is green — `npm test`
+`fail 0`, `npx tsc --noEmit` clean, `cargo test --lib` 1036 passing. Every phase
+leaves the tree working and is shippable on its own.
 
 **How this gets built:** one phase at a time, committed straight to `main`, and I stop
 and check in with you between phases even if you have approved the batch. Verification
@@ -309,27 +309,44 @@ counted from the calls, which were stored.
 
 ---
 
-## 6 · Results, where they are needed — *next, and independent of 4 and 5*
+## 6 · Results, where they are needed — *done*
 
 Additive. Each view ships on its own behind the existing blob fallback.
 
-- [ ] `shouldOpen(tool)`, one function with a test per case, replacing
-      `toggled ?? !!tool.diff` (`FigyBlocks.tsx:303`): a diff opens as it does today;
-      a **failed** row opens, because the output is the explanation and it is the row
-      people look at longest; a **small** result opens (≤6 lines, one match, one file)
-      — a caret over one line is a tax; everything else stays shut
-- [ ] `file` view for `read`: a source block with the range in the header. The one view
-      `TOOL-PRESENTATION.md` §F argues against highlighting, and it is right — numbered
-      monospace with a header is the whole job
-- [ ] `page` view for `fetch_url`: title, host, link, body
-- [ ] `locations` view for `definition` and `references`: one line each
-- [ ] `task` view for the sub-agent: the answer as Markdown, with its cost
-- [ ] Test per view, each asserting the blob fallback when `view` is unknown — the
-      pattern the seven existing views already follow
+- [x] `shouldOpen(tool)`, one function with a test per case, replacing
+      `toggled ?? !!tool.diff`: a diff opens as it did; a **failed** row opens,
+      because the output is the explanation and it is the row people look at longest;
+      a **small** result opens — one hit, one place, one problem, one file, six lines
+      — because a caret over one line is a tax; everything else stays shut. A row
+      still running opens nothing, so the page does not move under the reader, and a
+      refusal stays shut because its body is the sentence already on the row
+- [x] `file` view for `read`: the lines in a gutter of their own, numbered from the
+      range's start. §F is right that highlighting is out; what the blob got wrong is
+      simpler — the tool numbers its lines *inside the text*, so indentation began in
+      a different column on every row and selecting the code selected the numbers.
+      **No header**: the row above already says `src/main.rs — lines 100–102 of 500`
+- [x] `page` view for `fetch_url`: title, host as a link, body. The title and the URL
+      were the first two lines of a grey blob, which is the two things somebody opens
+      this row for drawn as its two least distinguishable lines
+- [x] `locations` view for `definition` and `references`: one place per line, grouped
+      by file. `references` was sending `matches` — a view for a line of code with a
+      number beside it — and a language server answers with positions and no text, so
+      every row came out as a line number next to the words "column 8"
+- [x] `task` view for the sub-agent: the answer as Markdown, the brief above it, the
+      price beside it. The row holds forty characters of the question, and an answer
+      to a question you cannot see is most of what made this unreadable
+- [x] Test per view, each asserting the blob fallback when the view is unknown or its
+      one load-bearing field is missing — the pattern the seven existing views follow.
+      Plus a Rust test per tool that the detail is the shape the window validates
+
+**Found on the way.** `scaleOf` reads `detail.lines` as a *number* for the row's
+`412 lines`, so `fetch_url`'s array of text went in as `body` with the count moved to
+`total` — the shape `bash` already uses. A view's lines cross IPC a second time, which
+costs no tokens: `detail` never enters the conversation.
 
 ---
 
-## 7 · `path:line` opens the editor — *last, and it crosses surfaces*
+## 7 · `path:line` opens the editor — *next, and last: it crosses surfaces*
 
 - [ ] A `requestOpen(path, line)` callback passed down from each surface: the panel
       opens the buffer it already owns; the window raises the editor and asks it to.

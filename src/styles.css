@@ -14448,7 +14448,7 @@ body > .cm-api-completions .cm-completionDetail {
 
 /* ─── A result drawn as the thing it is ─────────────────────────────────────
 
-  Seven views over what `detail` has always carried and the window
+  Eleven views over what `detail` has always carried and the window
   used to print as grey monospace. They share one shell — the same
   well, border and radius `.figy-output` has — so a row that has a
   view and a row that does not are plainly the same kind of object.
@@ -14820,6 +14820,135 @@ body > .cm-api-completions .cm-completionDetail {
   font-family: var(--figy-ui);
   font-size: 11.5px;
   line-height: 1.5;
+}
+
+/* ── A file ── */
+
+/*
+  The gutter is a column, and the code is a column.
+
+  `read` numbers its lines for the model as `12 │ const x`, and the
+  blob drew that literally — so the numbers were inside the text, a
+  line's indentation started at a different place on every row, and
+  selecting the code selected the numbers with it. The width comes
+  from the view, in `ch`, because the last number in the range is the
+  one that decides it.
+*/
+.figy-view-line {
+  display: flex;
+  gap: 9px;
+  min-width: 0;
+}
+
+/* Horizontal, not wrapped. A wrapped source line puts its tail under
+   the gutter and the file stops being a column of code. */
+.figy-view-file {
+  overflow-x: auto;
+}
+
+.figy-view-file .figy-view-code {
+  overflow: visible;
+  text-overflow: clip;
+}
+
+/* ── A page ── */
+
+.figy-view-page-head {
+  margin-bottom: 7px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--figy-line);
+}
+
+.figy-view-page-title {
+  color: var(--ft-text);
+  font-family: var(--figy-ui);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.figy-view-page-url {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 2px;
+  color: var(--figy-violet);
+  font-size: 10.5px;
+  text-decoration: none;
+}
+
+.figy-view-page-url:hover {
+  text-decoration: underline;
+}
+
+/* The page is English, not a column of paths: the interface face, at
+   a size prose is read at, with its line breaks kept. */
+.figy-view-page-body {
+  max-height: 320px;
+  overflow-y: auto;
+  color: var(--ft-text-secondary);
+  font-family: var(--figy-ui);
+  font-size: 11.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* ── Places ── */
+
+.figy-view-place {
+  display: flex;
+  gap: 9px;
+  align-items: baseline;
+  min-width: 0;
+}
+
+/* Quiet: the column is what tells two uses on one line apart, and it
+   is not what anybody is reading for. */
+.figy-view-col {
+  color: var(--ft-text-muted);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── The sub-agent ── */
+
+.figy-view-task-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 7px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--figy-line);
+}
+
+/* The question, in full. The row above holds forty characters of it,
+   and an answer to a question you cannot see is most of what makes a
+   sub-agent's result unreadable. */
+.figy-view-task-prompt {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--ft-text-muted);
+  font-family: var(--figy-ui);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+/* This is the one tool that spends money of its own, inside somebody
+   else's turn. */
+.figy-view-task-cost {
+  flex: none;
+  color: var(--ft-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Prose, in the face prose is read in — the answer is Markdown and
+   the blob was drawing it as monospace with the backticks still in. */
+.figy-view-task-answer {
+  color: var(--ft-text);
+  font-family: var(--figy-ui);
+  font-size: 12px;
+  line-height: 1.55;
 }
 
 .figy-output {

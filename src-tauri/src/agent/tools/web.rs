@@ -183,10 +183,25 @@ impl Tool for FetchUrl {
             body.push_str(&truncation_note(0, "line", "the page was empty"));
         }
 
+        /*
+          The page, split the way the window draws it.
+
+          The title and the URL are the head of the body the model
+          reads, which left the window printing them as the first two
+          lines of a grey blob — the title indistinguishable from the
+          prose under it and the URL not a link. They are separate
+          fields here, and `body` is what is left: the page.
+
+          `total` carries the count that `lines` used to, so the row's
+          `412 lines` is unchanged.
+        */
         Ok(ToolOutput::new(head, body).with_detail(json!({
+            "view": "page",
             "url": page.url,
             "title": page.title,
-            "lines": total,
+            "body": kept,
+            "total": total,
+            "more": total.saturating_sub(kept.len()),
             "costUsd": cost,
         })))
     }
@@ -298,6 +313,17 @@ mod tests {
         assert_eq!(out.headline, "https://x/docs — 2 lines of text");
         assert!(out.body.starts_with("Docs\nhttps://x/docs"));
         assert!(out.text().contains("Second line."));
+
+        // The window gets the three apart, so the title is a title
+        // and the URL is a link rather than the first two lines of a
+        // grey blob.
+        let detail = out.detail.unwrap();
+        assert_eq!(detail["view"], "page");
+        assert_eq!(detail["title"], "Docs");
+        assert_eq!(detail["url"], "https://x/docs");
+        assert_eq!(detail["total"], 2);
+        assert_eq!(detail["more"], 0);
+        assert_eq!(detail["body"][1], "Second line.");
     }
 
     #[test]
@@ -315,6 +341,13 @@ mod tests {
         let out = FetchUrl.call(&ctx(web), &json!({ "url": "https://x" })).unwrap();
         assert!(out.text().contains("800 more lines"));
         assert!(!out.text().contains("line 999"));
+
+        // The cap the window is told about is the same cap, so the
+        // view's "800 more" and the model's agree.
+        let detail = out.detail.unwrap();
+        assert_eq!(detail["total"], 1000);
+        assert_eq!(detail["more"], 800);
+        assert_eq!(detail["body"].as_array().unwrap().len(), 200);
     }
 
     #[test]

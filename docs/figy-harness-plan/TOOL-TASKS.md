@@ -261,11 +261,16 @@ pass.
 - [x] A reducer test per view, plus the fallback, the malformed row, the
       empty view, and a `status: null` that must not read as `exit 0`
 
-**`read` has no view, deliberately.** The tool already numbers its own lines,
-and §F rules out syntax highlighting — a parser per language per row, for a
-file the model is reading rather than the person. Numbered monospace *is* the
-right rendering, and the fallback already draws it. `git_blame` has none for
-the same kind of reason: its result is two lines.
+**`read` had no view, deliberately — and now it has one.** §F still rules out
+syntax highlighting, and is still right: a parser per language per row, for a
+file the model is reading rather than the person. What the argument missed is
+that the tool numbers its lines *inside the text*, as `12 │ const x`, so the
+blob put the numbers in the same column flow as the code — a line's
+indentation began in a different place on every row, and selecting the code
+selected the numbers with it. A gutter is a column; that is the whole of the
+`file` view, added in the harness redesign's phase 6 along with `page`,
+`locations` and `task`. `git_blame` still has none, for the original reason:
+its result is two lines.
 
 **Nothing is clickable yet.** A `path:line` that opened the editor there is
 the obvious next thing and it is a bigger change than it looks: the editor's

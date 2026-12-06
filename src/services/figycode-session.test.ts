@@ -14,6 +14,7 @@ import type { Block, ToolRow } from "./figycode-blocks";
 import {
   changedFile,
   closedPlan,
+  shouldOpen,
   groupTurns,
   modeAfterPlan,
   openSteps,
@@ -1506,6 +1507,209 @@ test("a view with nothing in it is no view at all", () => {
   // than the headline above it already did.
   assert.equal(viewOf({ view: "matches", hits: [] }), null);
   assert.equal(viewOf({ view: "commits", items: [] }), null);
+});
+
+test("a file comes back as its lines and the number they start at", () => {
+  const view = viewOf({
+    view: "file",
+    path: "src/main.rs",
+    from: 100,
+    to: 102,
+    total: 500,
+    more: 398,
+    lines: ["line 100", "line 101", "line 102"],
+  });
+  if (view?.kind !== "file") throw new Error("expected file");
+  assert.equal(view.path, "src/main.rs");
+  assert.equal(view.from, 100, "the gutter counts from here, not from 1");
+  assert.equal(view.to, 102);
+  assert.equal(view.total, 500);
+  assert.deepEqual(view.lines, ["line 100", "line 101", "line 102"]);
+});
+
+test("a file with no lines falls back to the blob rather than an empty gutter", () => {
+  assert.equal(viewOf({ view: "file", path: "src/empty.rs", from: 1, lines: [] }), null);
+  assert.equal(viewOf({ view: "file", from: 1, lines: ["x"] }), null, "and with no path");
+  assert.equal(viewOf({ view: "file", path: "a.rs", lines: ["x"] }), null, "or no range");
+});
+
+test("a page keeps its title and its address apart from its prose", () => {
+  const view = viewOf({
+    view: "page",
+    url: "https://docs.rs/tokio",
+    title: "Tokio",
+    body: ["First line.", "Second line."],
+    total: 412,
+    more: 410,
+  });
+  if (view?.kind !== "page") throw new Error("expected page");
+  assert.equal(view.title, "Tokio");
+  assert.equal(view.url, "https://docs.rs/tokio");
+  assert.deepEqual(view.body, ["First line.", "Second line."]);
+  assert.equal(view.more, 410);
+});
+
+test("a page with no title is still a page, because the address identifies it", () => {
+  const view = viewOf({ view: "page", url: "https://x/docs", body: ["Only this."] });
+  if (view?.kind !== "page") throw new Error("expected page");
+  assert.equal(view.title, "");
+  // The address is the one field it cannot do without.
+  assert.equal(viewOf({ view: "page", title: "No URL", body: ["x"] }), null);
+});
+
+test("places come back as places, not as matches with no code in them", () => {
+  const view = viewOf({
+    view: "locations",
+    count: 3,
+    files: 2,
+    more: 0,
+    items: [
+      { path: "src/a.ts", line: 4, column: 8 },
+      { path: "src/a.ts", line: 9, column: 2 },
+      { path: "src/b.ts", line: 2, column: 11 },
+    ],
+  });
+  if (view?.kind !== "locations") throw new Error("expected locations");
+  assert.equal(view.items.length, 3);
+  assert.deepEqual(view.items[0], { path: "src/a.ts", line: 4, column: 8 });
+});
+
+test("a location with no column is still a location", () => {
+  // A server that answers with a line and nothing finer is answering.
+  const view = viewOf({ view: "locations", items: [{ path: "a.ts", line: 7 }] });
+  if (view?.kind !== "locations") throw new Error("expected locations");
+  assert.equal(view.items[0]?.column, 0);
+  assert.equal(viewOf({ view: "locations", items: [] }), null, "but nowhere is no view");
+});
+
+test("the sub-agent's answer comes back as prose with its price", () => {
+  const view = viewOf({
+    view: "task",
+    prompt: "Which module owns retries?",
+    answer: "`src/net/api.rs:88` ignores the timeout.",
+    lines: 1,
+    costUsd: 0.0132,
+  });
+  if (view?.kind !== "task") throw new Error("expected task");
+  assert.equal(view.answer, "`src/net/api.rs:88` ignores the timeout.");
+  assert.equal(view.prompt, "Which module owns retries?");
+  assert.equal(view.costUsd, 0.0132);
+});
+
+test("a sub-agent that answered nothing has no view to draw", () => {
+  // Without the answer there is nothing here the blob does not have.
+  assert.equal(viewOf({ view: "task", prompt: "x", costUsd: 0.01 }), null);
+  assert.equal(viewOf({ view: "task", answer: "   ", costUsd: 0.01 }), null);
+  // A cost nobody sent is zero, not a reason to lose the answer.
+  const view = viewOf({ view: "task", answer: "It is fine." });
+  if (view?.kind !== "task") throw new Error("expected task");
+  assert.equal(view.costUsd, 0);
+});
+
+/* ─── Which rows open themselves ────────────────────────────────────── */
+
+/** A finished row, with whatever the case under test needs on it. */
+function finished(extra: Partial<ToolRow> = {}): ToolRow {
+  return { tool: "read", name: "Read", target: "src/a.rs", ...extra };
+}
+
+test("a diff opens, as it always has", () => {
+  assert.equal(shouldOpen(finished({ diff: [{ sign: "+", text: "x" }] })), true);
+});
+
+test("a failed row opens, because its output is the explanation", () => {
+  // The row people look at longest, and the reason was one click away
+  // in the one state where nobody should have to look for it.
+  assert.equal(shouldOpen(finished({ failed: true, output: ["error[E0433]: …"] })), true);
+});
+
+test("a refusal stays shut, because its body is the sentence on the row", () => {
+  assert.equal(shouldOpen(finished({ refused: true, output: ["Plan mode declined this."] })), false);
+});
+
+test("a row still running opens nothing, so the page does not move under you", () => {
+  assert.equal(shouldOpen(finished({ running: true })), false);
+});
+
+test("a small result opens, because a caret over one line is a tax", () => {
+  assert.equal(shouldOpen(finished({ output: ["one line"] })), true);
+  assert.equal(shouldOpen(finished({ output: ["a", "b", "c", "d", "e", "f"] })), true);
+  assert.equal(shouldOpen(finished({ output: ["a", "b", "c", "d", "e", "f", "g"] })), false);
+  assert.equal(shouldOpen(finished({})), false, "and nothing at all opens nothing");
+});
+
+test("one hit, one place, one problem: each opens on its own", () => {
+  const one = { path: "src/a.ts", line: 4, text: "const x = 1" };
+  assert.equal(shouldOpen(finished({ view: { kind: "matches", hits: [one], more: 0 } })), true);
+  assert.equal(
+    shouldOpen(finished({ view: { kind: "matches", hits: [one], more: 12 } })),
+    false,
+    "one shown of thirteen is not a small result"
+  );
+  assert.equal(
+    shouldOpen(
+      finished({
+        view: { kind: "locations", items: [{ path: "a.ts", line: 7, column: 2 }], more: 0 },
+      })
+    ),
+    true
+  );
+  assert.equal(
+    shouldOpen(
+      finished({
+        view: { kind: "problems", items: [{ line: 7, severity: "error", message: "nope" }] },
+      })
+    ),
+    true
+  );
+});
+
+test("a long result stays shut, whatever kind it is", () => {
+  const hits = Array.from({ length: 40 }, (_, i) => ({
+    path: "src/a.ts",
+    line: i + 1,
+    text: "x",
+  }));
+  assert.equal(shouldOpen(finished({ view: { kind: "matches", hits, more: 0 } })), false);
+  assert.equal(
+    shouldOpen(
+      finished({
+        view: { kind: "file", path: "a.rs", from: 1, to: 200, total: 500, lines: ["x"] },
+      })
+    ),
+    false,
+    "three lines of a five-hundred-line file is a window onto a long file"
+  );
+  assert.equal(
+    shouldOpen(
+      finished({
+        view: { kind: "file", path: "a.rs", from: 1, to: 2, total: 2, lines: ["x", "y"] },
+      })
+    ),
+    true,
+    "but a whole two-line file is a small result"
+  );
+});
+
+test("prose never opens itself", () => {
+  // A page and a sub-agent's answer are both long, and both are read
+  // by choice rather than scanned.
+  assert.equal(
+    shouldOpen(finished({ view: { kind: "page", url: "https://x", title: "X", body: ["a"], more: 0 } })),
+    false
+  );
+  assert.equal(
+    shouldOpen(finished({ view: { kind: "task", prompt: "why?", answer: "Because.", costUsd: 0 } })),
+    false
+  );
+});
+
+test("a command that printed one line opens; one that printed nothing does not", () => {
+  const term = (lines: string[], more = 0) =>
+    finished({ view: { kind: "terminal", cmd: "ls", status: 0, lines, more } });
+  assert.equal(shouldOpen(term(["a.rs"])), true);
+  assert.equal(shouldOpen(term([])), false, "the row already says it printed nothing");
+  assert.equal(shouldOpen(term(["a"], 900)), false, "one kept line of nine hundred is not small");
 });
 
 test("a tool result carries its view onto the row", () => {

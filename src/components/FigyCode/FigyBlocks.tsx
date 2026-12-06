@@ -62,6 +62,7 @@ import {
   groupTurns,
   PLAN_CARRY_ON,
   rowScale,
+  shouldOpen,
   turnEnd,
   turnSummary,
   type Block,
@@ -298,9 +299,10 @@ export function ToolCall({
     command's four hundred lines of build log is the opposite — it is
     there to be opened when something went wrong.
 
-    It cannot be a plain `useState(!!tool.diff)`, because the row exists
-    before its result does: the initial value would be read while the call
-    was still running, and the diff would arrive to find the row shut.
+    It cannot be a plain `useState(shouldOpen(tool))`, because the row
+    exists before its result does: the initial value would be read while
+    the call was still running, and the result would arrive to find the
+    row shut.
   */
   const [toggled, setToggled] = useState<boolean | null>(null);
   /*
@@ -329,7 +331,9 @@ export function ToolCall({
       ? `${tool.live.length} lines`
       : "";
   const expandable = !!tool.view || (!!body && body.length > 0);
-  const open = toggled ?? !!tool.diff;
+  // What was toggled by hand wins; `shouldOpen` decides the rest, and
+  // has the reasoning for each case.
+  const open = toggled ?? shouldOpen(tool);
 
   /**
    * What opening would show, so the triangle is worth pressing.

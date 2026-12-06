@@ -1540,6 +1540,71 @@ export function viewOf(detail: unknown): ToolView | null {
       return items.length > 0 ? { kind: "results", items } : null;
     }
 
+    case "file": {
+      const path = str(d.path);
+      const from = num(d.from);
+      if (path === null || from === null) return null;
+      const lines = Array.isArray(d.lines)
+        ? d.lines.filter((line): line is string => typeof line === "string")
+        : [];
+      /*
+        No lines is the blob's case, not an empty source block.
+
+        An empty file read, or a backend that sends the range without
+        the text, has nothing to draw in a gutter — and the row's own
+        summary already says `0 lines`.
+      */
+      if (lines.length === 0) return null;
+      return {
+        kind: "file",
+        path,
+        from,
+        to: num(d.to) ?? from + lines.length - 1,
+        total: num(d.total) ?? lines.length,
+        lines,
+      };
+    }
+
+    case "page": {
+      const url = str(d.url);
+      if (url === null) return null;
+      const body = Array.isArray(d.body)
+        ? d.body.filter((line): line is string => typeof line === "string")
+        : [];
+      return {
+        kind: "page",
+        url,
+        // A page with no `<title>` is a real page. The address is what
+        // identifies it then, and it is already on the row.
+        title: (str(d.title) ?? "").trim(),
+        body,
+        more: num(d.more) ?? 0,
+      };
+    }
+
+    case "locations": {
+      const items = rows(d.items, (row) => {
+        const path = str(row.path);
+        const line = num(row.line);
+        if (path === null || line === null) return null;
+        return { path, line, column: num(row.column) ?? 0 };
+      });
+      return items.length > 0 ? { kind: "locations", items, more: num(d.more) ?? 0 } : null;
+    }
+
+    case "task": {
+      const answer = str(d.answer);
+      // The answer is the view. Without it there is nothing here the
+      // blob does not already draw.
+      if (answer === null || answer.trim() === "") return null;
+      return {
+        kind: "task",
+        prompt: str(d.prompt) ?? "",
+        answer,
+        costUsd: num(d.costUsd) ?? 0,
+      };
+    }
+
     default:
       return null;
   }

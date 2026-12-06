@@ -94,7 +94,21 @@ impl Tool for Task {
                 ),
                 format!("{answer}\n"),
             )
+            /*
+              The answer again, as the thing it is.
+
+              It is Markdown — a sub-agent writes prose with paths and
+              fenced code in it — and the window was drawing it as a
+              monospace blob, backticks and all, beside half a dozen
+              results that genuinely are grey columns. The brief goes
+              with it: the row holds forty characters of it, and the
+              question is most of what makes the answer readable.
+            */
             .with_detail(json!({
+                "view": "task",
+                "prompt": prompt,
+                "answer": answer,
+                "lines": lines,
                 "costUsd": outcome.cost_usd,
                 "why": arg_str(args, "why", "task").unwrap_or_default(),
             })),
@@ -154,7 +168,14 @@ mod tests {
         assert!(out.headline.ends_with("— answered in 1 line"), "{}", out.headline);
         // The hook the session reads for Exa, which is what puts a
         // sub-agent inside the parent's budget.
-        assert_eq!(out.detail.unwrap()["costUsd"], 0.0132);
+        let detail = out.detail.unwrap();
+        assert_eq!(detail["costUsd"], 0.0132);
+
+        // The answer is Markdown, and the window draws it as Markdown
+        // rather than as a grey column with the backticks in it.
+        assert_eq!(detail["view"], "task");
+        assert_eq!(detail["answer"], "`src/net/api.rs:88` ignores the timeout.");
+        assert_eq!(detail["prompt"], BRIEF);
     }
 
     #[test]

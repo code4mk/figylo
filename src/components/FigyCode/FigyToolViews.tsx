@@ -8,7 +8,7 @@
  * grep's matches, a build's exit code, a commit list and a folder
  * listing all arrived looking identical: grey text in a box.
  *
- * Seven views, each one small. The rule they share is that the *shape*
+ * Eleven views, each one small. The rule they share is that the *shape*
  * of a result should be visible before any of it is read — how many
  * files a search touched, whether a build exited zero, which of a
  * commit's files are the big ones — because that is the question
@@ -21,13 +21,24 @@
  * backend newer than this window, a `detail` that arrived malformed —
  * all three render exactly as they did before.
  *
- * ## What is deliberately not here
+ * ## The four that came later
  *
- * **`read` has no view.** The tool already numbers its own lines, and
- * `TOOL-PRESENTATION.md` §F rules out syntax highlighting — a parser
- * per language per row, for a file the model is reading rather than
- * the person. Numbered monospace *is* the right rendering, and it is
- * what the fallback already draws.
+ * **`read` has one after all**, and the earlier note here was half
+ * right. Syntax highlighting is still out — `TOOL-PRESENTATION.md`
+ * §F rules it out and is right, a parser per language per row for a
+ * file the model is reading rather than the person. What the blob got
+ * wrong was simpler: the tool numbers its lines *inside the text*, as
+ * `12 │ const x`, so a line's indentation began at a different column
+ * on every row and selecting the code selected the numbers with it. A
+ * gutter is a column. That is the whole view.
+ *
+ * **`fetch_url`, `definition`, `references` and `task`** each had a
+ * result whose shape the blob actively hid: a title and a URL drawn
+ * as the first two lines of grey prose; positions drawn in the gutter
+ * of a code block with no code in it; and Markdown, with its
+ * backticks, drawn as monospace.
+ *
+ * ## What is deliberately not here
  *
  * **Nothing here is clickable.** A `path:line` that opened the editor
  * at that line is the obvious next thing and it is a bigger change
@@ -40,11 +51,14 @@
 import { useState } from "react";
 import { AlertCircle, AlertTriangle, Code2, ExternalLink, Folder, Info } from "lucide-react";
 
+import { Markdown } from "../Updates/Markdown";
+import { formatCost } from "../../services/figycode-blocks";
 import type {
   ChangedFile,
   Commit,
   Entry,
   Hit,
+  Location,
   Problem,
   Severity,
   ToolView,
@@ -54,7 +68,7 @@ import type {
 /* ─── Matches ─────────────────────────────────────────────────────────────── */
 
 /**
- * `grep` and `references`: where something is.
+ * `grep`: where something is.
  *
  * Grouped by file with the path written once, because forty hits in
  * one file is forty copies of the longest string on the row — and
@@ -371,6 +385,183 @@ function host(url: string): string {
   return bare.length > 64 ? `${bare.slice(0, 63)}…` : bare;
 }
 
+/* ─── A file ───────────────────────────────────────────────────────── */
+
+/**
+ * `read`: the lines, in a gutter of their own.
+ *
+ * The tool numbers its lines for the model, as `12 │ const x`, and the
+ * blob drew exactly that — which puts the numbers inside the text, so
+ * a line's indentation starts at a different column on every row and
+ * selecting the code selects the numbers with it. Here the gutter is a
+ * column and the code is a column, which is what every editor in the
+ * world does and what makes a `+ 4` of indentation visible.
+ *
+ * **No header.** The row directly above says `src/main.rs — lines
+ * 100–102 of 500`; repeating it four pixels lower is the mistake
+ * `.figy-diff-head` already learnt not to make. The range is in the
+ * gutter, which is where it can be read against the code.
+ *
+ * **No highlighting.** `TOOL-PRESENTATION.md` §F rules it out and is
+ * right: a parser per language per row, for a file the model is
+ * reading rather than the person.
+ */
+function FileView({ from, lines }: { from: number; lines: string[] }) {
+  // One width for the column, from the last number in it — per-row
+  // widths would make the code start in a different place on line 99
+  // and line 100.
+  const width = String(from + lines.length - 1).length;
+  return (
+    <div className="figy-view figy-view-file">
+      {lines.map((line, i) => (
+        <div className="figy-view-line" key={from + i}>
+          <span className="figy-view-no" style={{ minWidth: `${width}ch` }}>
+            {from + i}
+          </span>
+          <span className="figy-view-code">{line}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/* ─── A page ───────────────────────────────────────────────────── */
+
+/**
+ * `fetch_url`: the page's own head, and then the page.
+ *
+ * The tool puts the title and the URL on the first two lines of the
+ * body because the model reads them there. Drawn as a blob that is a
+ * title indistinguishable from the prose under it and an address that
+ * is not a link — the two things somebody opening this row wants
+ * first, rendered as the two least distinguishable lines in it.
+ *
+ * The prose keeps its line breaks and wraps. It is a web page, not a
+ * column of paths: monospace at 11px is the wrong face for three
+ * paragraphs of English, and it is the face the blob used.
+ */
+function PageView({
+  url,
+  title,
+  body,
+  more,
+}: {
+  url: string;
+  title: string;
+  body: string[];
+  more: number;
+}) {
+  return (
+    <div className="figy-view">
+      <div className="figy-view-page-head">
+        {title && <div className="figy-view-page-title">{title}</div>}
+        <a
+          className="figy-view-page-url"
+          href={url}
+          target="_blank"
+          rel="noreferrer noopener"
+          title={url}
+        >
+          <ExternalLink size={10} strokeWidth={1.75} aria-hidden />
+          {host(url)}
+        </a>
+      </div>
+      {body.length > 0 && <div className="figy-view-page-body">{body.join("\n")}</div>}
+      {more > 0 && (
+        <div className="figy-view-more">
+          {more} more {more === 1 ? "line" : "lines"} not fetched
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ─── Places ───────────────────────────────────────────────────── */
+
+/**
+ * `definition` and `references`: one place per line.
+ *
+ * Both used to send `matches`, which is the view for a line of code
+ * with a number beside it. A language server answers with positions
+ * and no text, so every row came out as a line number next to the
+ * words "column 8" — a code gutter with nothing in it.
+ *
+ * The path is written once per file, as in `Matches`, because forty
+ * uses in one file is forty copies of the longest string on the row.
+ * The column is kept and kept quiet: it is what tells two uses on one
+ * line apart, and it is not what anybody is reading for.
+ */
+function Locations({ items, more }: { items: Location[]; more: number }) {
+  const byFile: { path: string; places: Location[] }[] = [];
+  for (const place of items) {
+    const last = byFile[byFile.length - 1];
+    if (last && last.path === place.path) last.places.push(place);
+    else byFile.push({ path: place.path, places: [place] });
+  }
+
+  return (
+    <div className="figy-view">
+      {byFile.map((file) => (
+        <div className="figy-view-group" key={file.path}>
+          <div className="figy-view-path">{file.path}</div>
+          {file.places.map((place, i) => (
+            <div className="figy-view-place" key={`${place.line}-${place.column}-${i}`}>
+              <span className="figy-view-no">{place.line}</span>
+              {place.column > 0 && <span className="figy-view-col">col {place.column}</span>}
+            </div>
+          ))}
+        </div>
+      ))}
+      {more > 0 && (
+        <div className="figy-view-more">
+          {more} more {more === 1 ? "use" : "uses"} not shown
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ─── The sub-agent ─────────────────────────────────────────────── */
+
+/**
+ * `task`: what was asked, what came back, and what it cost.
+ *
+ * The one result in this file that is *prose*. A sub-agent writes
+ * Markdown — paths in backticks, a short list, sometimes a fenced
+ * block — and the blob drew it as a grey monospace column with the
+ * backticks still in it, next to half a dozen views that genuinely
+ * are grey columns.
+ *
+ * The brief is above the answer because the row can only hold forty
+ * characters of it, and an answer to a question you cannot see is
+ * most of a sub-agent's unreadability. The price is on it because
+ * this is the one tool that spends money of its own, and it is
+ * spending it inside somebody else's turn.
+ */
+function TaskAnswer({
+  prompt,
+  answer,
+  costUsd,
+}: {
+  prompt: string;
+  answer: string;
+  costUsd: number;
+}) {
+  return (
+    <div className="figy-view">
+      {(prompt || costUsd > 0) && (
+        <div className="figy-view-task-head">
+          {prompt && <span className="figy-view-task-prompt">{prompt}</span>}
+          {costUsd > 0 && <span className="figy-view-task-cost">{formatCost(costUsd)}</span>}
+        </div>
+      )}
+      <div className="figy-view-task-answer">
+        <Markdown source={answer} variant="compact" />
+      </div>
+    </div>
+  );
+}
+
 /* ─── The dispatcher ──────────────────────────────────────────────────────── */
 
 /** The union, drawn. Keeps the switch out of the row. */
@@ -397,6 +588,18 @@ export function ToolViewBody({ view }: { view: ToolView }) {
       return <Tree entries={view.entries} />;
     case "results":
       return <Results items={view.items} />;
+    case "file":
+      return <FileView from={view.from} lines={view.lines} />;
+    case "page":
+      return (
+        <PageView url={view.url} title={view.title} body={view.body} more={view.more} />
+      );
+    case "locations":
+      return <Locations items={view.items} more={view.more} />;
+    case "task":
+      return (
+        <TaskAnswer prompt={view.prompt} answer={view.answer} costUsd={view.costUsd} />
+      );
   }
 }
 
@@ -423,5 +626,17 @@ export function viewAsText(view: ToolView): string {
         .join("\n");
     case "results":
       return view.items.map((one) => `${one.title}\n${one.url}`).join("\n\n");
+    /*
+      Numbered, because the numbers are why anybody copies a range of
+      a file out of here: it goes into a message that says "line 142".
+    */
+    case "file":
+      return view.lines.map((line, i) => `${view.from + i}\t${line}`).join("\n");
+    case "page":
+      return [view.title, view.url, "", ...view.body].join("\n");
+    case "locations":
+      return view.items.map((one) => `${one.path}:${one.line}:${one.column}`).join("\n");
+    case "task":
+      return view.answer;
   }
 }

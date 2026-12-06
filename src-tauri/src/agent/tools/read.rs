@@ -184,12 +184,27 @@ impl Tool for Read {
             body.push('\n');
         }
 
+        /*
+          The lines again, unnumbered, for the window.
+
+          `detail` never enters the conversation — the model is reading
+          the numbered text above — so this costs no tokens, and it
+          lets the row draw a source block with its own gutter instead
+          of re-parsing `12 │ ` back out of the body. The numbers come
+          from `from`, which is the one place a range can be wrong.
+        */
         let tokens = approx_tokens(&body);
         Ok(ToolOutput::new(header, body).with_detail(json!({
+            "view": "file",
             "path": shown,
             "from": start + 1,
             "to": end,
             "total": total,
+            "more": total - end,
+            "lines": lines[start..end]
+                .iter()
+                .map(|line| clip_line(line, MAX_LINE))
+                .collect::<Vec<_>>(),
             "tokens": tokens,
         })))
     }
@@ -318,6 +333,33 @@ mod tests {
         let ctx = scratch("typo", "fn main() {}\n");
         let err = Read.call(&ctx, &json!({ "path": "src/mian.rs" })).unwrap_err();
         assert!(err.contains("did you mean main.rs?"), "got: {err}");
+    }
+
+    #[test]
+    fn the_window_gets_the_lines_and_the_range_it_draws_them_from() {
+        let ctx = scratch("detail", &lines(500));
+        let out = Read
+            .call(&ctx, &json!({ "path": "src/main.rs", "offset": 100, "limit": 3 }))
+            .unwrap();
+        let detail = out.detail.unwrap();
+        assert_eq!(detail["view"], "file");
+        assert_eq!(detail["from"], 100);
+        assert_eq!(detail["to"], 102);
+        assert_eq!(detail["total"], 500);
+        assert_eq!(detail["more"], 398);
+        // Unnumbered: the window numbers them from `from`, and the
+        // gutter in the text above is for the model.
+        assert_eq!(detail["lines"][0], "line 100");
+        assert_eq!(detail["lines"].as_array().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn a_whole_small_file_has_nothing_more_to_read() {
+        let ctx = scratch("whole", "alpha\nbeta\n");
+        let out = Read.call(&ctx, &json!({ "path": "src/main.rs" })).unwrap();
+        let detail = out.detail.unwrap();
+        assert_eq!(detail["more"], 0);
+        assert_eq!(detail["lines"].as_array().unwrap().len(), 2);
     }
 
     #[test]

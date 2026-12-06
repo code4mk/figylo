@@ -163,7 +163,11 @@ impl Tool for Definition {
         };
         Ok(
             ToolOutput::new(headline(&at, &outcome), format!("{}\n", found.join("\n")))
-                .with_detail(json!({ "locations": found })),
+                .with_detail(json!({
+                    "view": "locations",
+                    "count": total,
+                    "items": found.iter().map(|line| split_location(line)).collect::<Vec<_>>(),
+                })),
         )
     }
 }
@@ -239,11 +243,22 @@ impl Tool for References {
             body.push_str(&note);
             body.push('\n');
         }
+        /*
+          `locations`, not `matches`.
+
+          A match is a line of code with a number beside it, and that
+          is what the view draws: a column of numbers and the text
+          they point at. A reference has no text — the language
+          server answers with positions — so every row came out as a
+          line number next to the words "column 8", which is the
+          gutter of a code block with no code in it.
+        */
         Ok(ToolOutput::new(head, body).with_detail(json!({
-            "view": "matches",
+            "view": "locations",
             "count": total,
             "files": files,
-            "hits": kept.iter().map(|line| split_location(line)).collect::<Vec<_>>(),
+            "more": total.saturating_sub(kept.len()),
+            "items": kept.iter().map(|line| split_location(line)).collect::<Vec<_>>(),
         })))
     }
 }
@@ -359,7 +374,7 @@ fn split_location(line: &str) -> Value {
     json!({
         "path": path,
         "line": row.parse::<u32>().unwrap_or(0),
-        "text": format!("column {column}"),
+        "column": column.parse::<u32>().unwrap_or(0),
     })
 }
 
@@ -446,6 +461,15 @@ mod tests {
         assert_eq!(out.body.trim(), "src/lib.rs:42:8");
         assert_headline(&out);
         assert_eq!(out.headline, "src/main.rs:2:5 — defined at src/lib.rs:42:8");
+
+        // The same shape `references` sends, because a definition is
+        // one of the same thing: a place.
+        let detail = out.detail.unwrap();
+        assert_eq!(detail["view"], "locations");
+        assert_eq!(detail["count"], 1);
+        assert_eq!(detail["items"][0]["path"], "src/lib.rs");
+        assert_eq!(detail["items"][0]["line"], 42);
+        assert_eq!(detail["items"][0]["column"], 8);
     }
 
     #[test]
@@ -488,6 +512,23 @@ mod tests {
         assert!(out.headline.contains("2 references"), "{}", out.headline);
         assert!(out.text().contains(":2:8"));
         assert!(out.text().contains(":10:8"));
+
+        /*
+          Positions, not matches.
+
+          The language server answers with places; there is no line of
+          code to draw beside them. Sent as `matches` every row came
+          out as a line number next to the words "column 8" — a code
+          gutter with no code in it.
+        */
+        let detail = out.detail.unwrap();
+        assert_eq!(detail["view"], "locations");
+        assert_eq!(detail["count"], 2);
+        assert_eq!(detail["files"], 2);
+        assert_eq!(detail["more"], 0);
+        assert_eq!(detail["items"][0]["path"], "src/main.rs");
+        assert_eq!(detail["items"][0]["line"], 2);
+        assert_eq!(detail["items"][0]["column"], 8);
     }
 
     #[test]
