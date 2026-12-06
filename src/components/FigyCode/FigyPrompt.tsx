@@ -16,6 +16,7 @@ import {
   MessageCircleQuestion,
   PenLine,
   Terminal,
+  TriangleAlert,
   type LucideIcon,
 } from "lucide-react";
 
@@ -249,10 +250,29 @@ export function PromptCard({
   */
   return (
     <div
-      className={`figy-card figy-prompt ${prompt.variant}`}
+      className={`figy-card figy-prompt ${prompt.variant}${prompt.flags?.length ? " flagged" : ""}`}
       role="group"
       aria-label={prompt.question}
     >
+      {/*
+        What was noticed about this particular call.
+
+        Above the proposal rather than below the options, because it is
+        the reason to read the proposal at all. Named rather than
+        scored: `rm -rf` means something to the person reading, and
+        `risk: high` does not.
+      */}
+      {prompt.flags && prompt.flags.length > 0 && (
+        <ul className="figy-prompt-flags">
+          {prompt.flags.map((flag) => (
+            <li className="figy-prompt-flag" key={flag}>
+              <TriangleAlert size={12} strokeWidth={2} aria-hidden />
+              <span>{flag}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+
       {hasProposal && (
         <div className="figy-proposal">
           <ProposalHead prompt={prompt} />

@@ -23,6 +23,9 @@ import {
   answerOf,
   applyEvent,
   ASKING_TOOLS,
+  consentFor,
+  NEVER_REMEMBERED,
+  type ConsentType,
   enterMeans,
   groupRuns,
   emptySession,
@@ -55,7 +58,7 @@ console.log("figycode-session");
 
 /** Feeds a list of events to a fresh session. */
 function play(...events: TurnEvent[]): SessionState {
-  return events.reduce(applyEvent, emptySession());
+  return events.reduce((state, event) => applyEvent(state, event), emptySession());
 }
 
 /* ─── Text ─────────────────────────────────────────────────────────────────── */
@@ -352,7 +355,9 @@ test("an edit shows what is being replaced", () => {
 test("anything else is a plain question naming its subject", () => {
   const live = promptFor("c1", "fetch_url", { url: "https://example.com" });
   assert.equal(live.prompt.variant, "question");
-  assert.equal(live.rememberKey, "fetch_url");
+  // Keyed on the host now. `fetch_url` as a key is "may reach the
+  // whole internet", which is not what approving one request means.
+  assert.equal(live.rememberKey, "fetch_url:example.com");
 });
 
 test("saying no is saying no, whichever card it is", () => {
@@ -794,7 +799,7 @@ test("a paused step is not resurrected by anything but the model writing the lis
   const later = [
     { kind: "text", text: "Picking that back up." } as TurnEvent,
     { kind: "finished", reason: "stop" } as TurnEvent,
-  ].reduce(applyEvent, stopped);
+  ].reduce((state, event) => applyEvent(state, event), stopped);
   const still = later.blocks.find((block) => block.kind === "todos");
   assert.equal(still?.kind === "todos" ? still.items[0]?.status : "", "paused");
 
@@ -1691,6 +1696,149 @@ test("a question of the model's own denies to its own last option", () => {
 
   const plan = questionFrom("c2", "Go ahead?", [PLAN_GO_AHEAD, PLAN_NOT_YET], ["one", "two"]);
   assert.deepEqual(pressed({ live: plan, text: "not like that" }), { kind: "deny", option: 1 });
+});
+
+/* ─── The nine consent types ───────────────────────────────────────────────── */
+
+/** One call of each type, so a test can walk the whole table. */
+const ONE_OF_EACH: { type: ConsentType; tool: string; args: Record<string, unknown> }[] = [
+  { type: "edit", tool: "edit", args: { path: "src/x.ts", old: "a", new: "b" } },
+  { type: "edit", tool: "write", args: { path: "src/new.ts", new: "hello" } },
+  { type: "destructive", tool: "delete", args: { path: "src/old.ts", count: 1 } },
+  { type: "destructive", tool: "move", args: { from: "a.ts", to: "b.ts" } },
+  { type: "command", tool: "bash", args: { cmd: "npm test" } },
+  { type: "background", tool: "bash", args: { cmd: "npm run dev", background: true } },
+  { type: "job", tool: "bash_kill", args: { id: "job-1" } },
+  { type: "network", tool: "search_web", args: { query: "rust async" } },
+  { type: "network", tool: "fetch_url", args: { url: "https://docs.rs/tokio" } },
+  { type: "history", tool: "git_commit", args: { message: "fix the timeout", branch: "main" } },
+  { type: "question", tool: "ask_user", args: { question: "Which database?" } },
+  { type: "plan", tool: "plan", args: { steps: ["one", "two"] } },
+];
+
+test("every consent type is the one the table says it is", () => {
+  for (const { type, tool, args } of ONE_OF_EACH) {
+    assert.equal(consentFor(tool, args), type, `${tool} is ${type}`);
+  }
+  // The same tool, two types, decided by the call rather than the name.
+  assert.equal(consentFor("bash", { cmd: "npm test" }), "command");
+  assert.equal(consentFor("bash", { cmd: "npm run dev", background: true }), "background");
+});
+
+test("every type has a written sentence — none reaches the registry name", () => {
+  /*
+    `questionFor`'s fallback shows somebody a tool's registry name,
+    which is the window leaking its own wiring into a question about
+    their files. Every asking tool must have a sentence of its own.
+  */
+  for (const { tool, args } of ONE_OF_EACH) {
+    const { prompt } = promptFor("c1", tool, args);
+    assert.ok(prompt.question.length > 0, `${tool} has a question`);
+    assert.ok(
+      !prompt.question.includes("_"),
+      `${tool} asks "${prompt.question}", which carries a registry name`
+    );
+    assert.ok(!/^Run \w+ on/.test(prompt.question), `${tool} reached the fallback`);
+  }
+  for (const tool of ASKING_TOOLS) {
+    const { prompt } = promptFor("c1", tool, { path: "x.ts", cmd: "ls", url: "https://x.dev" });
+    assert.ok(!prompt.question.includes("_"), `${tool} leaks its registry name`);
+  }
+});
+
+test("nothing irreversible offers to stop asking", () => {
+  // Deleting and committing are each one decision, every time. This
+  // was `don't ask again for Git commit` — a session-long blanket
+  // grant on the one write other people read.
+  for (const { type, tool, args } of ONE_OF_EACH) {
+    if (!NEVER_REMEMBERED.includes(type)) continue;
+    const live = promptFor("c1", tool, args);
+    assert.equal(live.rememberKey, null, `${tool} has nothing to remember`);
+    assert.ok(
+      !live.prompt.options.some((option) => option.effect === "remember"),
+      `${tool} must not offer to stop asking`
+    );
+  }
+});
+
+test("a destructive call is not drawn as an edit", () => {
+  // `delete` shared the `edit` card, so trashing a file looked exactly
+  // like inserting three lines — down to the option offering to allow
+  // every edit for the session.
+  const { prompt } = promptFor("c1", "delete", { path: "src/old.ts", count: 1, bytes: 2048 });
+  assert.ok(!prompt.options.some((o) => o.effect === "acceptEdits"));
+  assert.equal(prompt.options.length, 2);
+  assert.equal(prompt.facts, "1 file · 2 KB");
+  assert.match(prompt.question, /trash/);
+});
+
+test("a command's remember key is shown exactly as it will be stored", () => {
+  // The label promises a scope; the backend stores a key. If the two
+  // disagree the person has granted something they were not shown.
+  const live = promptFor("c1", "bash", { cmd: "npm run tauri build" });
+  assert.equal(live.rememberKey, "bash:npm run tauri");
+  const remember = live.prompt.options.find((o) => o.effect === "remember");
+  assert.equal(remember?.label, "Yes, and don't ask again for npm run tauri");
+});
+
+test("a network call is remembered by host, not by tool", () => {
+  // `fetch_url` as a key is "may reach the whole internet", which is
+  // not what approving one request to one docs site means.
+  const live = promptFor("c1", "fetch_url", { url: "https://docs.rs/tokio/latest" });
+  assert.equal(live.rememberKey, "fetch_url:docs.rs");
+  assert.match(
+    live.prompt.options.find((o) => o.effect === "remember")?.label ?? "",
+    /docs\.rs/
+  );
+});
+
+test("a background command says it outlives the turn", () => {
+  const { prompt } = promptFor("c1", "bash", { cmd: "npm run dev", background: true });
+  assert.match(prompt.facts ?? "", /keeps running after the turn/);
+  assert.match(prompt.question, /background/);
+});
+
+test("stopping a job names what it is stopping, not just its id", () => {
+  const live = promptFor(
+    "c1",
+    "bash_kill",
+    { id: "job-1" },
+    { jobs: [{ id: "job-1", command: "npm run dev", ms: 95_000 }] }
+  );
+  assert.equal(live.prompt.command, "npm run dev");
+  assert.match(live.prompt.facts ?? "", /running for/);
+  assert.match(live.prompt.question, /npm run dev/);
+
+  // And still works when the window has not heard of the job.
+  const bare = promptFor("c1", "bash_kill", { id: "job-9" });
+  assert.equal(bare.prompt.subtitle, "job-9");
+});
+
+/* ─── Flags ────────────────────────────────────────────────────────────────── */
+
+test("a flagged call turns the card red and selects No", () => {
+  const live = promptFor("c1", "bash", { cmd: "sudo rm -rf /" });
+  assert.ok((live.prompt.flags?.length ?? 0) > 0);
+  assert.equal(
+    live.prompt.defaultOption,
+    live.prompt.denyIndex,
+    "the one card where a keystroke made without reading must not be consent"
+  );
+});
+
+test("a flagged call never offers to stop asking", () => {
+  // A grant is keyed on the command without its flags, so remembering
+  // a flagged command would quietly cover the unflagged one.
+  const live = promptFor("c1", "bash", { cmd: "rm -rf build" });
+  assert.equal(live.rememberKey, null);
+  assert.ok(!live.prompt.options.some((o) => o.effect === "remember"));
+});
+
+test("an ordinary call is not flagged and still starts on Yes", () => {
+  const live = promptFor("c1", "bash", { cmd: "npm test" });
+  assert.equal(live.prompt.flags, undefined);
+  assert.equal(live.prompt.defaultOption, 0);
+  assert.equal(live.rememberKey, "bash:npm test");
 });
 
 test("a completion list wins over everything, because it is the innermost thing", () => {

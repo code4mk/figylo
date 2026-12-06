@@ -6,9 +6,9 @@ document is the argument and the evidence; this one is the order and the state.
 Same rule as `docs/figy-harness-plan/TASKS.md`: **checked means written and tested.**
 A task with no test is not done.
 
-**Where it stands (2026-12-06): phases 0 and 1 are done.** All four bugs are fixed and
-the consent card is rebuilt; the tree is green — `npm test` `fail 0`, `npx tsc --noEmit` clean,
-`cargo test --lib` 1026 passing. Every phase leaves the tree working and is shippable
+**Where it stands (2026-12-06): phases 0, 1 and 2 are done.** The four bugs are fixed,
+the consent card is rebuilt and the nine consent types are in; the tree is green — `npm test` `fail 0`, `npx tsc --noEmit` clean,
+`cargo test --lib` 1029 passing. Every phase leaves the tree working and is shippable
 on its own.
 
 **How this gets built:** one phase at a time, committed straight to `main`, and I stop
@@ -150,47 +150,58 @@ is being asked — only how much room it takes and where the detail lives.
 
 ---
 
-## 2 · The consent types — *next*
+## 2 · The consent types — *done*
 
-Pure functions with tests; no UI risk. Four branches
-(`figycode-session.ts:1339–1452`) become the nine-row table in `redesign-idea.md` §1.3.
+Pure functions with tests; no UI risk. Four branches become the nine-row table in
+`redesign-idea.md` §1.3, as `ConsentType` and `consentFor`.
 
-- [ ] **edit** (`edit`, `write`) — path, `+n −m`, the first three changed lines.
+- [x] **edit** (`edit`, `write`) — path, `+n −m`, the first three changed lines.
       Options unchanged
-- [ ] **destructive** (`delete`, `move`) — what disappears or moves, and its size. Its
-      own card: today `delete` shares the `edit` card, so trashing a file is drawn like
-      inserting three lines. **No "stop asking"**
-- [ ] **command** (`bash`) — one line of command, computed facts, scoped remember key
-- [ ] **background command** — the same, plus "keeps running after the turn"
-- [ ] **stop a job** (`bash_kill`) — job id, its command, how long it has run. Already
-      has its own branch (`:1355`); it gains the command and the runtime
-- [ ] **network** (`search_web`, `fetch_url`) — query or host, and the cost where it is
-      known. Remember key is the **host**, not the tool
-- [ ] **history** (`git_commit`) — message, branch, files. **No "stop asking"**: today
-      `:1438` offers *"don't ask again for Git commit"*, a session-long blanket grant on
-      the record other people read
-- [ ] **question** (`ask_user`) and **plan** — unchanged, listed so the table is the
-      whole truth
-- [ ] Scoped remember keys. `policy.rs:122` takes the first two words, so approving
-      `npm run tauri build` stores `bash:npm run` and lets `npm run deploy` through.
-      Runners — `npm run`, `npx`, `pnpm run`, `yarn`, `make`, `docker run`, `git` —
-      take three words; everything else keeps two. The key is shown on the option
-      exactly as it will be stored
-- [ ] New `figycode-risk.ts`: facts (what it writes, whether it leaves the machine,
-      whether it is long-running) and flags (`rm -rf`, `sudo`, `git push --force`,
-      `curl`/`wget` into a shell, `chmod -R`, a write outside the project root, a
-      delete of many files). It replaces the hardcoded `in the project folder`
-      at `figycode-session.ts:1392`, which says the same thing for every command
-- [ ] A flagged card gets a red edge and selects **No** by default. The one place the
-      default answer must not be Yes
-- [ ] Test: a test per flag, and one asserting a plain `npm test` raises none
-- [ ] Test: all nine types have a written sentence — none reaches `questionFor`'s
-      fallback (`:1464`), which is the branch that shows somebody a registry name
-- [ ] Test: no destructive or history type offers an option whose effect is `remember`
+- [x] **destructive** (`delete`, `move`) — what disappears or moves, and its size. Its
+      own card: `delete` shared the `edit` card, so trashing a file was drawn like
+      inserting three lines, down to the option allowing *every* edit for the session.
+      **No "stop asking"**
+- [x] **command** (`bash`) — one line of command, computed facts, scoped remember key
+- [x] **background command** — the same, plus "keeps running after the turn"
+- [x] **stop a job** (`bash_kill`) — job id, its command, how long it has run. The
+      command and runtime come from the live job list, threaded in as `PromptContext`;
+      with no job of that id it falls back to the id, as before
+- [x] **network** (`search_web`, `fetch_url`) — query or host, and the cost where it is
+      known. Remember key is the **host**. *A search has no host to scope to and keeps
+      the tool, which is said on the option rather than hidden*
+- [x] **history** (`git_commit`) — message, branch, files. **No "stop asking"**: it
+      offered *"don't ask again for Git commit"*, a session-long blanket grant on the
+      record other people read
+- [x] **question** (`ask_user`) and **plan** — unchanged, and both now have a written
+      sentence in `questionFor` so it is total over the nine
+- [x] Scoped remember keys. Runners take three words; everything else keeps two. The
+      key is shown on the option exactly as it will be stored, and `policy.rs` computes
+      the same string — both test suites assert the same examples, which is the only
+      thing holding them in step
+- [x] **Flags are not counted as part of the key**, which was not in the plan and is
+      the larger bug found on the way: `rm -rf build` keyed as `bash:rm -rf`, so one
+      approved delete of a build directory granted *every* `rm -rf` for the session.
+      It now keys as `bash:rm build`
+- [x] New `figycode-risk.ts`: facts (where it runs, whether it reaches the network,
+      whether it outlives the turn) and flags (`rm -rf`, `sudo`, `git push --force`,
+      `curl`/`wget` into a shell, `chmod -R`, `> /dev/`, a write outside the project
+      root, a delete of many files). It replaces the hardcoded `in the project folder`,
+      which said the same thing for every command
+- [x] A flagged card gets a red edge and selects **No** by default, through
+      `defaultOption` on the prompt — declared, not worked out at the keyboard, so both
+      surfaces have the rule. *A flagged call also offers no "stop asking": the key
+      ignores flags, so remembering one would quietly cover the other*
+- [x] Test: a test per flag, and one asserting twelve ordinary commands raise none —
+      the case that matters most, because a card that reddens over `npm test` teaches
+      people that red cards are noise
+- [x] Test: all nine types have a written sentence — none reaches `questionFor`'s
+      fallback, the branch that shows somebody a registry name
+- [x] Test: no destructive or history type offers an option whose effect is `remember`,
+      walked from `NEVER_REMEMBERED` so the rule is asserted rather than remembered
 
 ---
 
-## 3 · Permissions you can see and take back — *blocked on phase 2*
+## 3 · Permissions you can see and take back — *next*
 
 - [ ] Grants become **per project**. `remembered: Mutex<Vec<String>>`
       (`commands/agent.rs:309`) is app state today, so a yes in one project is a yes in

@@ -111,6 +111,22 @@ pub fn decide(mode: Mode, class: Class, remembered: bool) -> Decision {
     }
 }
 
+/// Command heads whose *second* word is part of what was approved.
+///
+/// Two words is enough for most commands and a blanket for these: the
+/// second word is the runner's own sub-command, so `npm run` covers
+/// `npm run deploy` just as happily as the `npm run build` that was
+/// actually approved — which is a grant nobody meant to make.
+///
+/// Mirrored exactly in `figycode-risk.ts`, which builds the label the
+/// option promises. The two must agree: a promise the backend does not
+/// keep is worse than no promise, and the tests on both sides assert
+/// the same examples because that is the only thing holding them in
+/// step.
+const RUNNERS: &[&str] = &[
+    "npm", "npx", "pnpm", "yarn", "bun", "make", "docker", "cargo", "git",
+];
+
 /// The key a remembered approval is stored under.
 ///
 /// For a command it is the first two words — `npm test`, `cargo build` —
@@ -118,12 +134,33 @@ pub fn decide(mode: Mode, class: Class, remembered: bool) -> Decision {
 /// with its arguments. For everything else it is the tool name.
 ///
 /// Two words rather than one: `npm` alone would let `npm publish` through on
-/// the strength of having approved `npm test` once.
+/// the strength of having approved `npm test` once. Three for a runner, for
+/// the same reason one word down.
 pub fn approval_key(tool: &str, command: Option<&str>) -> String {
     match command {
         Some(cmd) => {
-            let head: Vec<&str> = cmd.split_whitespace().take(2).collect();
-            format!("{tool}:{}", head.join(" "))
+            /*
+              Flags are skipped, and that is a fix rather than a tidy-up.
+
+              Counting them, `rm -rf build` keyed on its first two words
+              as `bash:rm -rf` — which is every `rm -rf` there has ever
+              been. Approving one recursive delete of a build directory
+              granted recursive deletes of anything, for the session,
+              silently. Skipping them, the same command keys on
+              `bash:rm build`, which is the thing that was approved.
+
+              It also keeps `npm test -- --watch` keyed as `npm test`
+              rather than as `npm test --`.
+            */
+            let words: Vec<&str> = cmd
+                .split_whitespace()
+                .filter(|word| !word.starts_with('-'))
+                .collect();
+            if words.is_empty() {
+                return tool.to_string();
+            }
+            let take = if RUNNERS.contains(&words[0]) { 3 } else { 2 };
+            format!("{tool}:{}", words[..take.min(words.len())].join(" "))
         }
         None => tool.to_string(),
     }
@@ -190,6 +227,54 @@ mod tests {
             approval_key("bash", Some("npm publish")),
             approval_key("bash", Some("npm test"))
         );
+    }
+
+    /// A runner's sub-command is part of what was approved.
+    ///
+    /// Two words keyed `npm run tauri build` as `bash:npm run`, which is
+    /// every script in the file — `npm run deploy` rode in on an approval
+    /// of `npm run build`.
+    #[test]
+    fn a_runners_third_word_is_part_of_the_grant() {
+        assert_eq!(
+            approval_key("bash", Some("npm run tauri build")),
+            "bash:npm run tauri"
+        );
+        assert_ne!(
+            approval_key("bash", Some("npm run build")),
+            approval_key("bash", Some("npm run deploy"))
+        );
+        assert_eq!(
+            approval_key("bash", Some("docker run -it ubuntu")),
+            "bash:docker run ubuntu"
+        );
+    }
+
+    /// The flags are not the command, and keying on them was a grant
+    /// far wider than anybody gave.
+    #[test]
+    fn a_flag_is_never_mistaken_for_the_thing_being_approved() {
+        // Was `bash:rm -rf` — which is every `rm -rf` there has ever been.
+        assert_eq!(approval_key("bash", Some("rm -rf build")), "bash:rm build");
+        assert_ne!(
+            approval_key("bash", Some("rm -rf build")),
+            approval_key("bash", Some("rm -rf /"))
+        );
+        assert_eq!(approval_key("bash", Some("ls -la src")), "bash:ls src");
+    }
+
+    /// The same examples `figycode-risk.test.ts` asserts, so the label
+    /// on the option and the key it is stored under cannot drift apart.
+    #[test]
+    fn the_key_matches_the_one_the_window_shows() {
+        for (command, expected) in [
+            ("npm run tauri build", "bash:npm run tauri"),
+            ("npm run deploy", "bash:npm run deploy"),
+            ("git push origin main", "bash:git push origin"),
+            ("ls -la", "bash:ls"),
+        ] {
+            assert_eq!(approval_key("bash", Some(command)), expected, "{command}");
+        }
     }
 
     #[test]

@@ -23,8 +23,9 @@ import type {
   ToolRow,
   ToolView,
 } from "./figycode-blocks";
-import { partialString, todosFromText } from "./figycode-blocks";
+import { formatElapsed, partialString, todosFromText } from "./figycode-blocks";
 import { addedLines, lineDiff, unifiedDiff } from "./figycode-diff";
+import { approvalKey, riskOf } from "./figycode-risk";
 
 /** A question the run has stopped on, waiting for the user. */
 export interface LivePrompt {
@@ -464,7 +465,26 @@ export function subjectOf(tool: string, args: Record<string, unknown>): string {
 
 /* ─── The reducer ─────────────────────────────────────────────────────────── */
 
-export function applyEvent(state: SessionState, event: TurnEvent): SessionState {
+export function applyEvent(
+  state: SessionState,
+  event: TurnEvent,
+  /**
+   * What the window knows that the event does not carry.
+   *
+   * The project root and the running jobs: a `delete` outside the root
+   * can only be seen to be outside it by something that knows where it
+   * is, and a `bash_kill` card can only name the job it means by
+   * looking the id up. Optional, and the reducer is the same function
+   * without it — every test but the ones about those two cards passes
+   * nothing.
+   *
+   * **Not `arr.reduce(applyEvent, state)`.** A third parameter and
+   * `reduce` do not mix: `reduce` passes the index there, so the
+   * shorthand quietly hands this a number. Wrap it —
+   * `reduce((s, e) => applyEvent(s, e), state)`.
+   */
+  context: PromptContext = {}
+): SessionState {
   switch (event.kind) {
     /*
       Text arrives in fragments and has to become one paragraph.
@@ -707,7 +727,7 @@ export function applyEvent(state: SessionState, event: TurnEvent): SessionState 
     case "needsApproval":
       return {
         ...state,
-        live: promptFor(event.id, event.name, event.arguments),
+        live: promptFor(event.id, event.name, event.arguments, context),
         blocks: state.blocks.filter(
           (block) => !(block.kind === "tool" && block.callId === event.id)
         ),
@@ -1385,91 +1405,193 @@ function scaleOf(d: Record<string, unknown>): string | null {
 /* ─── Permission questions ────────────────────────────────────────────────── */
 
 /**
+ * The kinds of consent this window asks for.
+ *
+ * Nine, where there were four branches covering nine situations — so
+ * `delete` wore the `edit` card and trashing a file was drawn like
+ * inserting three lines, and `git_commit` fell through to the card that
+ * offers to stop asking, which on the one write other people read is
+ * the worst place in the window to offer it.
+ *
+ * Exported because the tests walk it: every type must have a written
+ * sentence, and the two types that can never be remembered must never
+ * offer an option that remembers.
+ */
+export type ConsentType =
+  | "edit"
+  | "destructive"
+  | "command"
+  | "background"
+  | "job"
+  | "network"
+  | "history"
+  | "question"
+  | "plan";
+
+/** Which consent a call asks for. The table, as a function. */
+export function consentFor(tool: string, args: Record<string, unknown> = {}): ConsentType {
+  switch (tool) {
+    case "edit":
+    case "write":
+      return "edit";
+    case "delete":
+    case "move":
+      return "destructive";
+    case "bash":
+      return args.background ? "background" : "command";
+    case "bash_kill":
+      return "job";
+    case "search_web":
+    case "fetch_url":
+      return "network";
+    case "git_commit":
+      return "history";
+    case "plan":
+      return "plan";
+    default:
+      return "question";
+  }
+}
+
+/** A background job, as much of one as a card needs to name it. */
+export interface JobFact {
+  id: string;
+  command: string;
+  /** How long it has been going. */
+  ms: number;
+}
+
+/** What the window knows that the call itself does not carry. */
+export interface PromptContext {
+  /** The project root, so a write outside it can be seen to be. */
+  root?: string;
+  /** The jobs running now, so `bash_kill` can name the one it means. */
+  jobs?: JobFact[];
+}
+
+/**
  * The card for a tool that needs an answer.
  *
- * Three shapes, by what is about to happen: a command gets its command
- * line, an edit gets its path and the text it is replacing, and anything
- * else is a plain question. The options differ too — "don't ask again" is
- * only offered where there is something specific to remember.
+ * One shape per consent type, and the differences between them are the
+ * content of the decision rather than decoration: what a `delete` card
+ * shows is what disappears, what a `bash` card shows is the command and
+ * the facts computed from it, and what neither shows is an offer to
+ * stop asking — because deleting and committing are each one decision,
+ * every time.
  */
 export function promptFor(
   id: string,
   tool: string,
-  args: Record<string, unknown>
+  args: Record<string, unknown>,
+  context: PromptContext = {}
 ): LivePrompt {
   const text = (key: string): string => {
     const value = args[key];
     return typeof value === "string" ? value : "";
   };
 
-  /*
-    Stopping a job is not running a command.
+  const { facts, flags } = riskOf(tool, args, context.root);
+  const type = consentFor(tool, args);
 
-    `bash_kill` shared `bash`'s card, so it showed a job id under
-    "Bash command" and asked "Run this command?" about stopping
-    something — the one card in the window that described the
-    opposite of what the button did.
+  /*
+    A flagged call does not offer to stop asking.
+
+    Two reasons, and the second is the one that matters. A grant is
+    keyed on the command without its flags — it has to be, or
+    approving `rm -rf build` grants every `rm -rf` there is — so an
+    option to remember a flagged command would quietly cover the
+    unflagged one and the other way round. And a call worth a red edge
+    is worth being asked about twice.
   */
-  if (tool === "bash_kill") {
-    const job = text("id");
-    return {
-      kind: "approval",
-      id,
-      rememberKey: null,
-      prompt: {
+  const sharp = flags.length > 0;
+
+  /** The card, with the two things every flagged card gets. */
+  const card = (prompt: Prompt, rememberKey: string | null = null): LivePrompt => ({
+    kind: "approval",
+    id,
+    rememberKey,
+    prompt: {
+      ...prompt,
+      flags: sharp ? flags : undefined,
+      // The one place in this window where a keystroke made without
+      // reading should not be consent.
+      defaultOption: sharp ? prompt.denyIndex : 0,
+    },
+  });
+
+  const keys = "↑↓ select · ↵ confirm · esc to say no";
+
+  switch (type) {
+    /*
+      Stopping a job is not running a command.
+
+      `bash_kill` shared `bash`'s card, so it showed a job id under
+      "Bash command" and asked "Run this command?" about stopping
+      something — the one card in the window that described the
+      opposite of what the button did. It now names the job the way
+      somebody would: by what it is running and how long it has been.
+    */
+    case "job": {
+      const jobId = text("id");
+      const job = context.jobs?.find((one) => one.id === jobId);
+      return card({
         variant: "bash",
         tool,
         title: "Stop a background job",
-        question: questionFor(tool, job),
-        subtitle: job,
+        question: questionFor(tool, job?.command || jobId),
+        subtitle: jobId,
+        command: job?.command,
+        facts: job ? `running for ${formatElapsed(job.ms)}` : undefined,
         options: [
           { label: "Yes, stop it", effect: "once" },
           { label: "No, leave it running", chord: "esc" },
         ],
-        footer: "↑↓ select · ↵ confirm · esc to say no",
+        footer: keys,
         denyIndex: 1,
-      },
-    };
-  }
+      });
+    }
 
-  if (tool === "bash") {
-    const command = text("cmd");
-    const head = command.split(/\s+/).slice(0, 2).join(" ");
-    return {
-      kind: "approval",
-      id,
-      rememberKey: head ? `${tool}:${head}` : null,
-      prompt: {
-        variant: "bash",
-        tool,
-        title: "Bash command",
-        question: args.background ? "Start this in the background?" : "Run this command?",
-        command,
-        facts: `in the project folder${args.background ? " · in the background" : ""}`,
-        options: [
-          { label: "Yes", effect: "once" },
-          { label: `Yes, and don't ask again for ${head}`, effect: "remember" },
-          { label: "No, tell FigyCode what to do instead", chord: "esc" },
-        ],
-        footer: "↑↓ select · ↵ confirm · esc to say no",
-        denyIndex: 2,
-      },
-    };
-  }
+    case "command":
+    case "background": {
+      const command = text("cmd");
+      const key = command ? approvalKey(tool, command) : null;
+      /* Shown exactly as it will be stored. An option that promises
+         one scope and stores another is the quietest way to grant
+         something nobody agreed to. */
+      const scope = key?.slice(tool.length + 1) ?? "";
+      return card(
+        {
+          variant: "bash",
+          tool,
+          title: type === "background" ? "Background command" : "Bash command",
+          question:
+            type === "background" ? "Start this in the background?" : "Run this command?",
+          command,
+          facts,
+          options: [
+            { label: "Yes", effect: "once" },
+            ...(key && !sharp
+              ? [{ label: `Yes, and don't ask again for ${scope}`, effect: "remember" as const }]
+              : []),
+            { label: "No, tell FigyCode what to do instead", chord: "esc" },
+          ],
+          footer: keys,
+          denyIndex: key && !sharp ? 2 : 1,
+        },
+        sharp ? null : key
+      );
+    }
 
-  if (tool === "edit" || tool === "write" || tool === "move" || tool === "delete") {
-    const path = text("path") || `${text("from")} → ${text("to")}`;
-    const old = text("old");
-    const replacement = text("new");
-    return {
-      kind: "approval",
-      id,
-      rememberKey: null,
-      prompt: {
+    case "edit": {
+      const path = text("path");
+      const old = text("old");
+      const replacement = text("new");
+      return card({
         variant: "edit",
         tool,
         title: `${title(tool)} ${path}`,
         question: questionFor(tool, path),
+        facts: facts || undefined,
         // The same view the row will show once it has run, so saying yes
         // does not change what you were looking at.
         diff: old || replacement ? lineDiff(old, replacement) : undefined,
@@ -1484,29 +1606,166 @@ export function promptFor(
         ],
         footer: "↑↓ select · ↵ confirm",
         denyIndex: 2,
-      },
-    };
-  }
+      });
+    }
 
-  return {
-    kind: "approval",
-    id,
-    rememberKey: tool,
-    prompt: {
-      variant: "question",
-      tool,
-      title: title(tool),
-      question: questionFor(tool, subjectOf(tool, args)),
-      subtitle: subjectOf(tool, args),
-      options: [
-        { label: "Yes", effect: "once" },
-        { label: `Yes, and don't ask again for ${title(tool)}`, effect: "remember" },
-        { label: "No", chord: "esc" },
-      ],
-      footer: "↑↓ select · ↵ confirm · esc to say no",
-      denyIndex: 2,
-    },
-  };
+    /*
+      A card of its own, because this is not an edit.
+
+      `delete` shared the `edit` card, so trashing a file was drawn
+      exactly like inserting three lines — same glyph, same weights,
+      same three options, one of which offered to allow every edit for
+      the session. What it shows now is what disappears and how much
+      of it there is, and what it does not show is any way to stop
+      being asked.
+    */
+    case "destructive": {
+      const moving = tool === "move";
+      const path = text("path") || text("from");
+      const size = sizeOf(args);
+      return card({
+        variant: "edit",
+        tool,
+        title: `${title(tool)} ${path}`,
+        question: questionFor(tool, moving ? `${text("from")} → ${text("to")}` : path),
+        subtitle: moving ? `→ ${text("to")}` : undefined,
+        facts: size || undefined,
+        options: [
+          { label: moving ? "Yes, move it" : "Yes, move it to the trash", effect: "once" },
+          { label: "No, leave it alone", chord: "esc" },
+        ],
+        footer: keys,
+        denyIndex: 1,
+      });
+    }
+
+    /*
+      Keyed on the host, not on the tool.
+
+      `fetch_url` as a key is "may reach the whole internet", which is
+      not a thing anybody means to agree to by approving one request
+      to one documentation site. A search has no host to scope to, and
+      says so by keeping the tool.
+    */
+    case "network": {
+      const url = text("url");
+      const host = hostOf(url);
+      const subject = tool === "search_web" ? text("query") : url;
+      const key = host ? `${tool}:${host}` : tool;
+      const scope = host ?? "web searches";
+      return card(
+        {
+          variant: "question",
+          tool,
+          title: title(tool),
+          question: questionFor(tool, subject),
+          subtitle: subject,
+          facts: facts || undefined,
+          options: [
+            { label: "Yes", effect: "once" },
+            ...(sharp
+              ? []
+              : [{ label: `Yes, and don't ask again for ${scope}`, effect: "remember" as const }]),
+            { label: "No", chord: "esc" },
+          ],
+          footer: keys,
+          denyIndex: sharp ? 1 : 2,
+        },
+        sharp ? null : key
+      );
+    }
+
+    /*
+      Never remembered.
+
+      This used to offer *"don't ask again for Git commit"* — a
+      session-long blanket grant on the one write other people read,
+      made from a card showing a single commit message. The history is
+      the shared record; each entry in it is one decision.
+    */
+    case "history": {
+      const message = text("message");
+      return card({
+        variant: "question",
+        tool,
+        title: title(tool),
+        question: questionFor(tool, message),
+        subtitle: text("branch") || undefined,
+        command: message || undefined,
+        facts: facts || undefined,
+        options: [
+          { label: "Yes, commit it", effect: "once" },
+          { label: "No", chord: "esc" },
+        ],
+        footer: keys,
+        denyIndex: 1,
+      });
+    }
+
+    case "plan":
+    case "question":
+    default: {
+      const subject = subjectOf(tool, args);
+      return card(
+        {
+          variant: "question",
+          tool,
+          title: title(tool),
+          question: questionFor(tool, subject),
+          subtitle: subject,
+          facts: facts || undefined,
+          options: [
+            { label: "Yes", effect: "once" },
+            ...(sharp
+              ? []
+              : [
+                  {
+                    label: `Yes, and don't ask again for ${title(tool)}`,
+                    effect: "remember" as const,
+                  },
+                ]),
+            { label: "No", chord: "esc" },
+          ],
+          footer: keys,
+          denyIndex: sharp ? 1 : 2,
+        },
+        sharp ? null : tool
+      );
+    }
+  }
+}
+
+/**
+ * How much disappears, where the tool says.
+ *
+ * Only what the call carries. A delete card that guesses at a size is
+ * worse than one that does not mention it: the number is the whole
+ * reason to look twice, and a wrong one is read just as readily.
+ */
+function sizeOf(args: Record<string, unknown>): string {
+  const count = typeof args.count === "number" ? args.count : null;
+  const bytes = typeof args.bytes === "number" ? args.bytes : null;
+  const parts: string[] = [];
+  if (count !== null) parts.push(count === 1 ? "1 file" : `${count} files`);
+  if (bytes !== null) parts.push(formatBytes(bytes));
+  return parts.join(" · ");
+}
+
+/** A size, in the units somebody would say it in. */
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+/** The host of a URL, or null when it is not one. */
+function hostOf(url: string): string | null {
+  if (!url) return null;
+  try {
+    return new URL(url).host || null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -1544,6 +1803,17 @@ function questionFor(tool: string, subject: string): string {
       return "Commit this to the repository's history?";
     case "bash_kill":
       return `Stop ${subject || "this job"}?`;
+    /*
+      The two that are normally built by `questionFrom` rather than
+      here — the model's own question, and the end of plan mode. They
+      have sentences anyway, so that `questionFor` is total over the
+      nine consent types and the fallback stays what it is: the branch
+      for a tool somebody added without writing one.
+    */
+    case "ask_user":
+      return subject || "What would you like to do?";
+    case "plan":
+      return "Go ahead with this plan?";
     default:
       /*
         A tool the window has no sentence for, which is a tool added
@@ -1573,6 +1843,16 @@ export const ASKING_TOOLS = [
   "search_web",
   "fetch_url",
 ] as const;
+
+/**
+ * The two consents that can never be remembered.
+ *
+ * Deleting and committing are each one decision, every time. Exported
+ * so the rule is asserted rather than left to whoever edits the table
+ * next: the test walks every type and fails if either of these grows an
+ * option that remembers.
+ */
+export const NEVER_REMEMBERED: ConsentType[] = ["destructive", "history"];
 
 /**
  * What an answer means: whether to run it, what to remember, and

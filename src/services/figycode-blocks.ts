@@ -513,6 +513,28 @@ export interface Prompt {
   footer: string;
   /** Which option means no, so Escape can pick it. */
   denyIndex: number;
+  /**
+   * Named reasons to look twice, from `figycode-risk.ts`.
+   *
+   * Empty or absent on an ordinary call, which is nearly all of them.
+   * A card with any of these draws a red edge, and `defaultOption`
+   * moves the selection off `Yes`.
+   */
+  flags?: string[];
+  /**
+   * Which option the card starts on.
+   *
+   * Almost always `0`, which is `Yes` — the card is answered forty
+   * times a session and the agreeable answer is the common one. On a
+   * flagged call it is `denyIndex` instead: the one place in this
+   * window where a keystroke made without reading should not be
+   * consent.
+   *
+   * Declared on the prompt rather than worked out at the keyboard, for
+   * the reason `effect` is: a rule that lives in a component is a rule
+   * the other surface does not have.
+   */
+  defaultOption?: number;
 }
 
 /** Everything that can appear in the scroll. */

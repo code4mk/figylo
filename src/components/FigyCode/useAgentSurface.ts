@@ -98,6 +98,7 @@ import {
   NONE_OF_THESE,
   pushUser,
   resumeSession,
+  type JobFact,
   type SessionState,
 } from "../../services/figycode-session";
 import type { ComposerHandle, PopupItem } from "./FigyComposer";
@@ -274,6 +275,20 @@ export function useAgentSurface(options: AgentSurfaceOptions) {
   /* ─── Wiring ───────────────────────────────────────────────────────────── */
 
   /*
+    What a card needs that its own event does not carry.
+
+    Refs rather than dependencies: the event subscription below is set
+    up once for the surface's whole life, and anything it closes over
+    has to be readable at the moment an event lands rather than at the
+    moment it was subscribed. `jobs` is filled in further down — until
+    it is, a `bash_kill` card names the job by its id, which is what it
+    did before any of this.
+  */
+  const rootRef = useRef<string | null>(root);
+  const jobsRef = useRef<JobFact[]>([]);
+  rootRef.current = root;
+
+  /*
     One subscription for the surface's whole life.
 
     Not per turn: a listener added on send and removed on finish would
@@ -282,7 +297,22 @@ export function useAgentSurface(options: AgentSurfaceOptions) {
   useEffect(() => {
     let unlisten: (() => void) | null = null;
     let alive = true;
-    onAgentEvent(surface, (event) => setSession((state) => applyEvent(state, event))).then(
+    /*
+      The context is read from refs at the moment the event lands.
+
+      The subscription is set up once and must stay that way — rebuilding
+      it on every change of root or of the job list would drop events
+      mid-turn, which is the bug the comment above this effect is about.
+      A ref is current without being a dependency.
+    */
+    onAgentEvent(surface, (event) =>
+      setSession((state) =>
+        applyEvent(state, event, {
+          root: rootRef.current ?? undefined,
+          jobs: jobsRef.current,
+        })
+      )
+    ).then(
       (off) => {
         if (alive) unlisten = off;
         else off();
@@ -368,7 +398,16 @@ export function useAgentSurface(options: AgentSurfaceOptions) {
     so without this the second prompt of a turn opens with the cursor
     wherever the first one left it — which on an edit card is "No".
   */
-  useEffect(() => setChoice(0), [session.live?.id]);
+  /*
+    The cursor starts where the card says, which is `Yes` unless the
+    call is flagged. `defaultOption` is on the prompt rather than worked
+    out here for the reason `effect` is: a rule that lives in one
+    surface is a rule the other surface does not have.
+  */
+  useEffect(
+    () => setChoice(session.live?.prompt.defaultOption ?? 0),
+    [session.live?.id, session.live?.prompt.defaultOption]
+  );
 
   // The elapsed counter, which only has to tick while something runs.
   useEffect(() => {
@@ -909,6 +948,8 @@ export function useAgentSurface(options: AgentSurfaceOptions) {
    * which is true and is what somebody would expect of one machine.
    */
   const [jobs, setJobs] = useState<BackgroundJob[]>([]);
+  /* The card's copy, kept current for the event subscription above. */
+  jobsRef.current = jobs;
   const lastJobs = useRef<BackgroundJob[]>([]);
 
   useEffect(() => {
