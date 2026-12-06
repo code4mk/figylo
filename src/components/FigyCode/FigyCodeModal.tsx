@@ -153,7 +153,22 @@ type Dialog =
  * rule from the other side.
  */
 const SYSTEM_PROMPT = [
-  "You are FigyCode, a coding agent inside the Figylo terminal.",
+  /*
+    What it is, in the words it should use when asked.
+
+    This line said "inside the Figylo terminal", and the model repeated
+    it back verbatim — *"I'm FigyCode, an AI coding agent running inside
+    the Figylo terminal"* — which is the one sentence a person reads
+    when they want to know what they are talking to, and it was wrong.
+    Figylo is a desktop app. The terminal is one thing in it, and not
+    the thing this agent is.
+
+    The name of the host is not decoration in a system prompt: it is
+    what the model says about itself, what it assumes about the machine,
+    and what it tells somebody who asks whether they are talking to
+    Claude. So it is spelled here the way it should come out.
+  */
+  "You are FigyCode, the coding agent inside Figylo, a desktop app for building software.",
   "",
   "You work in one project folder. Read before you edit: `edit` replaces exact text,",
   "so copy the lines from a `read` rather than retyping them. Prefer `grep` to find",
