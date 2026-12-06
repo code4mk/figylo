@@ -80,7 +80,8 @@ import { emitToSelf } from "../../services/windows";
 
 import { PromptCard, PromptDetails } from "./FigyPrompt";
 import { hasDetails } from "../../services/figycode-proposal";
-import { BackgroundBar, Composer, CompletionPopup, RunningLine } from "./FigyComposer";
+import { Composer, CompletionPopup, RunningLine } from "./FigyComposer";
+import { Background } from "./FigyBackground";
 import {
   PermissionsDialog,
   ProjectDialog,
@@ -361,7 +362,7 @@ export function FigyCodeModal({
     enter,
     index,
     notice,
-    running,
+    jobs,
     stopJob,
     openJob,
     setOpenJob,
@@ -1362,21 +1363,6 @@ export function FigyCodeModal({
           onChoose={complete}
         />
 
-        {/*
-          What is running in the background, whether or not a turn is.
-
-          Above the composer rather than in the status bar: it is the
-          thing you check on the way to typing the next message, and a
-          build you started is not a fact about the window.
-        */}
-        <BackgroundBar
-          jobs={running}
-          open={openJob}
-          log={log}
-          onOpen={setOpenJob}
-          onStop={stopJob}
-        />
-
         <Composer
           ref={inputRef}
           value={text}
@@ -1403,6 +1389,21 @@ export function FigyCodeModal({
               active={status.active}
               onPick={(id) => saveSettings(settingsFrom(status, { active: id }), true)}
               onManage={() => show("settings")}
+            />
+          }
+          /*
+            What is running in the background, whether or not a turn
+            is. In the bar rather than above it: a build you started
+            is a fact about the machine, and the bar is where the
+            window reports on itself.
+          */
+          background={
+            <Background
+              jobs={jobs}
+              detail={openJob}
+              log={log}
+              onDetail={setOpenJob}
+              onStop={stopJob}
             />
           }
           onChange={(value) => {

@@ -12,9 +12,10 @@
 import assert from "node:assert/strict";
 import type { BackgroundJob } from "./figycode-agent";
 import {
-  backgroundLabel,
   finishedSince,
   formatDuration,
+  jobRow,
+  jobSummary,
   mine,
   outcomeOf,
   reportOf,
@@ -229,18 +230,73 @@ test("durations read in the units somebody would say", () => {
   assert.equal(formatDuration(-5), "0s");
 });
 
-test("the label names the command when there is one and counts when there are more", () => {
-  assert.equal(backgroundLabel([]), null, "nothing running, nothing to say");
-  assert.equal(backgroundLabel([job({ ms: 47_000 })]), "docker build · 47s");
-  assert.equal(
-    backgroundLabel([job({ id: "bg_1" }), job({ id: "bg_2" })]),
-    "2 background tasks"
-  );
-  assert.equal(
-    backgroundLabel([job({ finished: true, status: 0 })]),
-    null,
-    "a finished job is not a running one"
-  );
+/* ─── The panel ───────────────────────────────────────────────────────────── */
+
+test("a running job says how long and how much, and nothing about exits", () => {
+  const row = jobRow(job({ ms: 94_000, lines: 312 }));
+  assert.equal(row.tone, "running");
+  assert.equal(row.state, "Running");
+  assert.equal(row.meta, "1m 34s · 312 lines");
+  assert.equal(row.finished, false);
+  // The whole command for the detail, the short one for a line.
+  assert.equal(row.command, "docker build -t figycode-image .");
+  assert.equal(row.short, "docker build");
+});
+
+test("a non-zero exit is a failure and leads with the code", () => {
+  // The same rule `outcomeOf` is written to: "finished" is what an
+  // agent says when it has told somebody their build is done and it
+  // is not.
+  const row = jobRow(job({ finished: true, status: 1, ms: 114_000, lines: 312 }));
+  assert.equal(row.tone, "failed");
+  assert.equal(row.state, "Failed — exit 1");
+  assert.equal(row.meta, "exit 1 · 1m 54s · 312 lines");
+});
+
+test("a job somebody stopped is stopped, not failed", () => {
+  /*
+    No exit code means it was killed, and the commonest way that
+    happens is the Stop button. Reporting a person's own action back
+    to them as a failure is the window being wrong about what
+    happened.
+  */
+  const row = jobRow(job({ finished: true, status: null }));
+  assert.equal(row.tone, "stopped");
+  assert.equal(row.state, "Stopped");
+});
+
+test("one line of output is a line, not 1 lines", () => {
+  assert.match(jobRow(job({ lines: 1 })).meta, /1 line$/);
+  assert.match(jobRow(job({ lines: 0 })).meta, /0 lines$/);
+});
+
+test("the chip counts what is running and nothing else", () => {
+  const summary = jobSummary([
+    job({ id: "bg_1" }),
+    job({ id: "bg_2" }),
+    job({ id: "bg_3", finished: true, status: 0 }),
+  ]);
+  // The finished one is not added in: the question mid-task is how
+  // much is in flight, and it has already said so in the transcript.
+  assert.equal(summary.count, 2);
+  assert.equal(summary.beating, true);
+  assert.equal(summary.label, "2 running");
+});
+
+test("once everything has stopped there is nothing to count", () => {
+  const summary = jobSummary([
+    job({ id: "bg_1", finished: true, status: 0 }),
+    // A failure counts for no more than a success here. It is in the
+    // transcript with its exit code on it; the chip is not a mailbox.
+    job({ id: "bg_2", finished: true, status: 1 }),
+  ]);
+  assert.equal(summary.count, 0);
+  assert.equal(summary.beating, false);
+  assert.equal(summary.label, "0 running");
+});
+
+test("one running job says so in the singular", () => {
+  assert.equal(jobSummary([job({ id: "bg_1" })]).label, "1 running");
 });
 
 process.exit(failures ? 1 : 0);

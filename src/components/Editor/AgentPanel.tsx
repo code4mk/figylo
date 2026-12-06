@@ -59,11 +59,11 @@ import { openTarget } from "../../services/figycode-open";
 import { PromptCard, PromptDetails } from "../FigyCode/FigyPrompt";
 import { hasDetails } from "../../services/figycode-proposal";
 import {
-  BackgroundBar,
   Composer,
   CompletionPopup,
   RunningLine,
 } from "../FigyCode/FigyComposer";
+import { Background } from "../FigyCode/FigyBackground";
 import { ModelPicker } from "../FigyCode/FigyModelPicker";
 import { useAgentSurface } from "../FigyCode/useAgentSurface";
 import { PanelSheet, type Sheet } from "./AgentPanelSheets";
@@ -177,7 +177,7 @@ export function AgentPanel({ root, look, mention, onOpenFile, onClose }: AgentPa
     insert,
     enter,
     notice,
-    running,
+    jobs,
     stopJob,
     openJob,
     setOpenJob,
@@ -842,21 +842,6 @@ export function AgentPanel({ root, look, mention, onOpenFile, onClose }: AgentPa
           onChoose={complete}
         />
 
-        {/*
-          What is running in the background, whether or not a turn is.
-
-          Above the composer rather than in the status bar: it is the
-          thing you check on the way to typing the next message, and a
-          build you started is not a fact about the window.
-        */}
-        <BackgroundBar
-          jobs={running}
-          open={openJob}
-          log={log}
-          onOpen={setOpenJob}
-          onStop={stopJob}
-        />
-
         <Composer
           ref={inputRef}
           value={text}
@@ -877,6 +862,21 @@ export function AgentPanel({ root, look, mention, onOpenFile, onClose }: AgentPa
                 which is what a picker is for.
               */
               onManage={() => show("settings")}
+            />
+          }
+          /*
+            The same chip the window has, and the column needs it
+            more: there is no room here for a row per job, and the
+            panel it opens is the same width as everything else in a
+            320px column.
+          */
+          background={
+            <Background
+              jobs={jobs}
+              detail={openJob}
+              log={log}
+              onDetail={setOpenJob}
+              onStop={stopJob}
             />
           }
           attachments={attachments}

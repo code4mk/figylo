@@ -25,7 +25,6 @@ import {
 } from "react";
 import { ArrowUp, AtSign, Slash, Square, Terminal, X } from "lucide-react";
 import { formatBytes, type Attachment } from "../../services/figycode-attach";
-import { formatDuration } from "../../services/figycode-background";
 import { nextVerb, VERB_MS } from "../../services/figycode-verbs";
 import { Spinner } from "../Shared/Spinner";
 
@@ -97,133 +96,20 @@ function useWorkingVerb(wanted: boolean): string {
   return verb;
 }
 
-/**
- * What is running in the background, and what it is doing.
- *
- * Its own row, **outside** the running line, which is where it used to
- * be and was the bug: a background job's whole reason for existing is
- * that it outlives the turn that started it, and a chip inside the
- * turn's own spinner could only be seen while the turn was still
- * going. A five-minute build started by a ten-second turn was
- * invisible for four minutes and fifty seconds.
- *
- * Named by command rather than by id. `bg_1` is the agent's handle for
- * it; `docker build` is what the person started.
- *
- * ## The log
- *
- * Clicking a row opens what it has written, live. That was the gap
- * after the bar existed: it said a build was running and for how long,
- * which answers *whether* and not *what* — and "what" is the whole
- * question somebody has while watching a build they cannot see. The
- * agent could read the output all along; the person could not.
- *
- * The tail rather than the whole thing, because a Docker build writes
- * a few thousand lines and the interesting one is always the last.
- */
-export function BackgroundBar({
-  jobs,
-  open,
-  log,
-  onOpen,
-  onStop,
-}: {
-  jobs: { id: string; command: string; ms: number; lines: number }[];
-  /** Which job's log is showing, if any. One at a time. */
-  open: string | null;
-  /** The open job's output, newest last. */
-  log: string[];
-  onOpen: (id: string | null) => void;
-  onStop: (id: string) => void;
-}) {
-  if (jobs.length === 0) return null;
+/*
+  `BackgroundBar` was here, and `JobLog` under it.
 
-  return (
-    <div className="figy-bg-bar">
-      {jobs.map((job) => {
-        const showing = open === job.id;
-        return (
-          <div className="figy-bg-job" key={job.id}>
-            <div className="figy-bg-row">
-              {/*
-                The row is the control. A separate disclosure triangle
-                beside a command, a clock and a Stop button is a fourth
-                thing to aim at in a row 24px tall.
-              */}
-              <button
-                type="button"
-                className="figy-bg-open"
-                onClick={() => onOpen(showing ? null : job.id)}
-                aria-expanded={showing}
-                title={showing ? "Hide the output" : "Show what it is doing"}
-              >
-                <span className="figy-bg-dot" />
-                <span className="figy-bg-cmd">{job.command}</span>
-              </button>
-              <span className="figy-bg-time">{formatDuration(job.ms)}</span>
-              <button
-                type="button"
-                className="figy-bg-stop"
-                onClick={() => onStop(job.id)}
-                title={`Stop ${job.command}`}
-                aria-label={`Stop ${job.command}`}
-              >
-                Stop
-              </button>
-            </div>
+  A row per job above the composer, each with a command, a clock and a
+  Stop button, opening its log inline. It answered the right questions
+  and charged for them in the one currency the bottom of the window has
+  none of: two builds and a dev server took three rows off the
+  transcript, permanently, whether or not anybody was watching them.
 
-            {showing && (
-              <div className="figy-bg-log">
-                {log.length > 0 ? (
-                  <JobLog lines={log} />
-                ) : (
-                  <p className="figy-bg-quiet">
-                    {job.lines > 0 ? "Reading the output…" : "Nothing written yet."}
-                  </p>
-                )}
-              </div>
-            )}
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
-/**
- * A live log, following its own tail.
- *
- * Without the follow this is the first 180px of a build log — which is
- * `#1 [internal] load build definition` for as long as anybody cares
- * to watch it, while the line that matters scrolls past unseen below.
- *
- * It follows only while the reader is already at the bottom, which is
- * the same rule the transcript uses: scrolling up to read an error and
- * being dragged back down by the next line is the bug every streaming
- * log ships with.
- */
-function JobLog({ lines }: { lines: string[] }) {
-  const box = useRef<HTMLPreElement>(null);
-  const following = useRef(true);
-
-  useEffect(() => {
-    const el = box.current;
-    if (el && following.current) el.scrollTop = el.scrollHeight;
-  }, [lines]);
-
-  return (
-    <pre
-      ref={box}
-      className="figy-output figy-bg-out"
-      onScroll={(e) => {
-        const el = e.currentTarget;
-        following.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
-      }}
-    >
-      {lines.join("\n")}
-    </pre>
-  );
-}
+  `FigyBackground.tsx` has the same facts behind a beat and a number in
+  the bar below — see its header for why that is the trade. The log
+  there is polled only while a job is open, which the bar could not do
+  because it was always open.
+*/
 
 /* ─── The completion popup ────────────────────────────────────────────────── */
 
@@ -322,6 +208,18 @@ interface ComposerProps {
    * it owns.
    */
   modelPicker: ReactNode;
+  /**
+   * The background-task chip, for the same reason and in the same
+   * way: it needs the job list, the open job's log and the two
+   * commands that drive them, and it is a control the composer
+   * places rather than one it owns.
+   *
+   * To the left of the mode pill and the model, because it is a fact
+   * about *the machine* rather than about the message being written,
+   * and because a thing that changes on its own must not sit where
+   * the pointer is going for the send button.
+   */
+  background?: ReactNode;
   /** Pictures attached to the message being written. */
   attachments: Attachment[];
   /** Files pasted or dropped on the composer. */
@@ -347,6 +245,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     modeLabel,
     modeTone,
     modelPicker,
+    background,
     attachments,
     onFiles,
     onRemoveFile,
@@ -541,6 +440,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         </button>
 
         <div className="figy-composer-spacer" />
+
+        {background}
 
         <button
           type="button"

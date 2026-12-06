@@ -16159,143 +16159,374 @@ a.figy-view-page-url:hover {
 
 /* ─── What is running in the background ──────────────────────────────────── *
 
-  Its own row above the composer, not a chip inside the running line.
+  A beat and a number in the composer bar, and a panel behind it.
 
-  That is where it used to be, and it was the bug: a background job
-  exists precisely because it outlives the turn that started it, so a
-  chip drawn inside the turn's own spinner could only be seen while the
-  turn was still going. A five-minute build started by a ten-second
-  turn was invisible for four minutes and fifty seconds.
+  It was a bar: a row per job above the composer, each carrying a
+  command, a clock and a Stop button, opening its log inline. The
+  information was right and the price was wrong — two builds and a dev
+  server took three rows off the transcript permanently, in the one
+  part of the window that has no vertical space to give. A job nobody
+  is watching does not need a row; it needs to be findable.
+
+  So the smallest thing that can say *something is happening* sits in
+  the bar beside the model, and everything else is one click away.
 */
 
-.figy-bg-bar {
+.figy-bgx {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+/*
+  The chip. Sized against the mode pill it sits beside rather than
+  against its own contents, so a bar with one of these in it is the
+  same height as a bar without.
+*/
+.figy-bgx-chip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 9px 0 8px;
+  border: 1px solid var(--ft-border-subtle);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ft-text-secondary);
+  font-family: var(--figy-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.figy-bgx-chip:hover,
+.figy-bgx-chip.on {
+  border-color: var(--ft-border);
+  background: var(--ft-elevated);
+  color: var(--ft-text);
+}
+
+/*
+  The beat.
+
+  Opacity only, two seconds, the same keyframes the transcript's tool
+  rows use — because it is the same statement. Nothing travels across
+  the screen, which is what makes it survivable in the corner of the
+  eye for the five minutes a build takes.
+*/
+.figy-bgx-beat {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  color: var(--ft-text-muted);
+}
+
+.figy-bgx-chip.live .figy-bgx-beat {
+  color: var(--figy-teal);
+  animation: figy-pulse 2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .figy-bgx-chip.live .figy-bgx-beat {
+    animation: none;
+    opacity: 0.75;
+  }
+}
+
+.figy-bgx-count {
+  line-height: 1;
+}
+
+/*
+  The panel, above the chip and aligned to its right edge.
+
+  Upwards because the chip is at the bottom of the window and there is
+  nothing below it; right-aligned because the chip is on the right and
+  a panel that grew leftwards from a left edge would hang off the
+  window on a narrow column. 320px is the editor panel's whole width,
+  which is the constraint — the same panel serves both surfaces.
+*/
+.figy-bgx-panel {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 8px);
+  z-index: 40;
   display: flex;
   flex-direction: column;
-  gap: 3px;
-}
-
-.figy-bg-job {
-  border: 1px solid var(--ft-border-subtle);
-  border-radius: 8px;
-  background: rgba(39, 194, 160, 0.06);
+  width: min(420px, calc(100vw - 48px));
+  max-height: 420px;
   overflow: hidden;
+  border: 1px solid var(--ft-border);
+  border-radius: 12px;
+  background: var(--ft-surface);
+  box-shadow: 0 16px 36px -14px rgba(0, 0, 0, 0.55);
 }
 
-.figy-bg-row {
+.figy-bgx-head {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 4px 9px;
+  flex: none;
+  padding: 9px 11px;
+  border-bottom: 1px solid var(--ft-border-subtle);
+}
+
+.figy-bgx-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ft-text);
+  font-size: 12px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.figy-bgx-sum {
+  flex: none;
+  color: var(--ft-text-muted);
   font-family: var(--figy-mono);
   font-size: 10.5px;
 }
 
-/*
-  The row is the control.
+.figy-bgx-back {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin-left: -4px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ft-text-muted);
+  cursor: pointer;
+}
 
-  A separate disclosure triangle beside a command, a clock and a Stop
-  button is a fourth thing to aim at in a row 24px tall.
-*/
-.figy-bg-open {
+.figy-bgx-back:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--ft-text);
+}
+
+/* What state it is in, in a word, where the summary sits on the list. */
+.figy-bgx-state {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--ft-text-secondary);
+  font-family: var(--figy-mono);
+  font-size: 10px;
+}
+
+.figy-bgx-state.running {
+  background: rgb(var(--ft-accent-rgb) / 0.14);
+  color: var(--ft-accent-hover);
+}
+
+.figy-bgx-state.failed {
+  background: rgba(248, 81, 73, 0.14);
+  color: var(--figy-del);
+}
+
+/* ── The list ── */
+
+.figy-bgx-list {
+  overflow-y: auto;
+  padding: 4px;
+}
+
+.figy-bgx-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border-radius: 8px;
+}
+
+.figy-bgx-row:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.figy-bgx-row-open {
   display: flex;
   align-items: center;
   gap: 8px;
   flex: 1;
   min-width: 0;
+  padding: 7px 4px 7px 8px;
+  border: none;
+  background: transparent;
   text-align: left;
   cursor: pointer;
 }
 
-/*
-  Pulsing, because the one thing this row has to say is *still going*.
-  A static dot beside a time that only changes once a second reads as
-  a record of something rather than something happening.
-*/
-.figy-bg-dot {
-  flex-shrink: 0;
-  width: 5px;
-  height: 5px;
+/* The row's own mark, in the colour of what the job did. Running
+   breathes; the rest are still, which is the whole difference. */
+.figy-bgx-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
-  background: var(--figy-teal);
-  animation: figy-bg-pulse 1.6s ease-in-out infinite;
+  background: currentColor;
+  color: var(--ft-text-muted);
 }
 
-@keyframes figy-bg-pulse {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.35;
+/* Every row in this list is running — the finished ones are in the
+   transcript — so the dot has one state and beats in it. */
+.figy-bgx-row.running .figy-bgx-dot {
+  color: var(--figy-teal);
+  animation: figy-pulse 2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .figy-bgx-row.running .figy-bgx-dot {
+    animation: none;
+    opacity: 0.75;
   }
 }
 
-/* The command, which is what the person started — `bg_1` is the
-   agent's handle for it and means nothing to them. */
-.figy-bg-cmd {
+.figy-bgx-cmd {
   flex: 1;
   min-width: 0;
   overflow: hidden;
+  color: var(--ft-text);
+  font-family: var(--figy-mono);
+  font-size: 11.5px;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--ft-text-secondary);
 }
 
-.figy-bg-time {
-  flex-shrink: 0;
+.figy-bgx-meta {
+  flex: none;
   color: var(--ft-text-muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.figy-bg-stop {
-  flex-shrink: 0;
-  padding: 1px 7px;
-  border-radius: 5px;
-  border: 1px solid var(--ft-border);
-  color: var(--ft-text-muted);
-  font-family: var(--figy-sans, inherit);
+  font-family: var(--figy-mono);
   font-size: 10px;
-  transition: background 0.12s ease, color 0.12s ease;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
-.figy-bg-stop:hover {
-  background: rgba(255, 255, 255, 0.07);
-  color: var(--ft-text);
+.figy-bgx-chev {
+  flex: none;
+  color: var(--ft-text-muted);
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+.figy-bgx-row:hover .figy-bgx-chev {
+  opacity: 1;
 }
 
 /*
-  What it is doing, live.
+  Stop, which is what people come here to do.
 
-  Capped in height and scrolled rather than allowed to grow: this sits
-  directly above the composer, and a build log that pushed the text box
-  off the bottom of the window would be a feature that broke the one
-  thing underneath it.
+  Always on rather than appearing on hover, unlike the chevron: a
+  control you have to find before you can use it is the wrong shape
+  for the one thing in this panel that is urgent.
 */
-.figy-bg-log {
-  padding: 0 7px 7px;
+.figy-bgx-stop {
+  flex: none;
+  height: 22px;
+  margin-right: 5px;
+  padding: 0 9px;
+  border: 1px solid var(--ft-border-subtle);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ft-text-secondary);
+  font-family: var(--figy-mono);
+  font-size: 10.5px;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
 }
 
-.figy-bg-out {
-  max-height: 180px;
-  overflow: auto;
-  font-size: 10.5px;
+.figy-bgx-stop:hover {
+  border-color: rgba(248, 81, 73, 0.45);
+  background: rgba(248, 81, 73, 0.12);
+  color: var(--figy-del);
+}
+
+.figy-bgx-stop.wide {
+  flex: none;
+  height: 26px;
+  margin: 0;
+  padding: 0 14px;
+}
+
+/* ── One of them ── */
+
+/*
+  The whole command, wrapped rather than cut.
+
+  This is the question a 420px row cannot answer: which of the two dev
+  servers this is, and what flags it went out with. `break-all` because
+  the thing being wrapped is a path or a flag, and a line break inside
+  one of those is better than a line that runs off the edge.
+*/
+.figy-bgx-cmdline {
+  position: relative;
+  flex: none;
+  padding: 9px 11px;
+  border-bottom: 1px solid var(--ft-border-subtle);
+  color: var(--ft-text-secondary);
+  font-family: var(--figy-mono);
+  font-size: 11px;
   line-height: 1.5;
-  /* Long build lines are read at their start, and wrapping a thousand
-     of them is a tall box of soft-wrapped noise. */
-  white-space: pre;
+  word-break: break-all;
 }
 
-.figy-bg-quiet {
-  padding: 4px 4px 2px;
+.figy-bgx-cmdline .figy-copy {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+}
+
+.figy-bgx-facts {
+  display: flex;
+  gap: 10px;
+  flex: none;
+  padding: 7px 11px;
   color: var(--ft-text-muted);
+  font-family: var(--figy-mono);
   font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
 }
 
-.figy-bg-open:hover .figy-bg-cmd {
-  color: var(--ft-text);
+.figy-bgx-out {
+  flex: 1;
+  min-height: 120px;
+  margin: 0 11px;
+  overflow: auto;
+  border-radius: 8px;
+  font-size: 11px;
 }
 
-.light .figy-bg-stop:hover {
+.figy-bgx-quiet {
+  flex: 1;
+  margin: 0;
+  padding: 18px 11px;
+  color: var(--ft-text-muted);
+  font-size: 11.5px;
+  text-align: center;
+}
+
+.figy-bgx-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex: none;
+  padding: 9px 11px;
+}
+
+.light .figy-bgx-row:hover,
+.light .figy-bgx-back:hover {
+  background: rgba(15, 17, 23, 0.06);
+}
+
+.light .figy-bgx-state {
   background: rgba(15, 17, 23, 0.06);
 }
 

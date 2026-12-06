@@ -95,23 +95,6 @@ export function formatDuration(ms: number): string {
   return spare ? `${Math.floor(minutes / 60)}h ${spare}m` : `${Math.floor(minutes / 60)}h`;
 }
 
-/**
- * The chip, as one line.
- *
- * Names the command when there is one of them and counts when there
- * are several — "2 background tasks" is more useful than two half
- * commands, and the list is one click away.
- */
-export function backgroundLabel(jobs: BackgroundJob[]): string | null {
-  const running = stillRunning(jobs);
-  if (running.length === 0) return null;
-  if (running.length === 1) {
-    const one = running[0];
-    return `${shortCommand(one.command)} · ${formatDuration(one.ms)}`;
-  }
-  return `${running.length} background tasks`;
-}
-
 /** How a finished job reads in the transcript. */
 export interface Outcome {
   tone: "info" | "warn" | "error";
@@ -191,4 +174,106 @@ export function reportOf(job: BackgroundJob): string {
     `[background] ${job.id} (${job.command}) FAILED with exit ${job.status} after ${took}. ` +
     `Read its output with bash_output, tell me what went wrong, and fix it if the fix is clear.`
   );
+}
+
+/* ─── The panel ───────────────────────────────────────────────────────────── */
+
+/** What state a job is in, as the one word a colour is picked from. */
+export type JobTone = "running" | "ok" | "failed" | "stopped";
+
+/** One job, as the list and the detail both read it. */
+export interface JobRow {
+  id: string;
+  tone: JobTone;
+  /** The whole command. The row truncates; the detail does not. */
+  command: string;
+  /** `docker build`, for anywhere there is one line's room. */
+  short: string;
+  /** `1m 54s · 312 lines`, or `exit 1 · 1m 54s · 312 lines`. */
+  meta: string;
+  /** `Running`, `Finished`, `Failed — exit 1`, `Stopped`. */
+  state: string;
+  finished: boolean;
+}
+
+/**
+ * A job as something to draw.
+ *
+ * Here rather than in the panel because it is the part worth testing:
+ * the panel is a list and a box, and every judgement in it — whether a
+ * job failed, what to call that, which facts go on the line — is this
+ * function. The same rule `outcomeOf` is written to, for the same
+ * reason: **the exit code decides**, and "finished" is what an agent
+ * says when it has told somebody their build is done and it is not.
+ *
+ * A job with no exit code was killed. That is `stopped` rather than
+ * `failed`: somebody pressed the button, and reporting their own
+ * action back to them as a failure is the window being wrong about
+ * what happened.
+ */
+export function jobRow(job: BackgroundJob): JobRow {
+  const took = formatDuration(job.ms);
+  const lines = `${job.lines} line${job.lines === 1 ? "" : "s"}`;
+
+  if (!job.finished) {
+    return {
+      id: job.id,
+      tone: "running",
+      command: job.command,
+      short: shortCommand(job.command),
+      meta: `${took} · ${lines}`,
+      state: "Running",
+      finished: false,
+    };
+  }
+
+  const tone: JobTone = job.status === 0 ? "ok" : job.status === null ? "stopped" : "failed";
+  const state =
+    tone === "ok" ? "Finished" : tone === "stopped" ? "Stopped" : `Failed — exit ${job.status}`;
+  return {
+    id: job.id,
+    tone,
+    command: job.command,
+    short: shortCommand(job.command),
+    meta: tone === "ok" ? `${took} · ${lines}` : `exit ${job.status ?? "—"} · ${took} · ${lines}`,
+    state,
+    finished: true,
+  };
+}
+
+/** What the chip says about what is in flight. */
+export interface JobSummary {
+  /** The number on the chip: how many are still going. */
+  count: number;
+  /** Whether there is anything to beat for. */
+  beating: boolean;
+  /** The tooltip, in words. */
+  label: string;
+}
+
+/**
+ * The chip counts what is running, and nothing else.
+ *
+ * It used to go on counting after everything stopped — the number
+ * became "finished things you could still read" and the chip stayed
+ * up with a still dot beside it. That is a second meaning for one
+ * number, and it put a permanent marker on the composer for a build
+ * that ended twenty minutes ago.
+ *
+ * A finished job is not lost by leaving: it says so in the transcript,
+ * where it already wrote its own line — *npm run finished · 6s, exit
+ * 0, 44 lines of output* — at the point in the conversation it
+ * belongs to. That is a better place for it than a counter, because
+ * it is next to the turn that started it.
+ *
+ * So the chip is a live indicator and nothing more: a number while
+ * something is in flight, gone when nothing is.
+ */
+export function jobSummary(jobs: BackgroundJob[]): JobSummary {
+  const running = stillRunning(jobs);
+  return {
+    count: running.length,
+    beating: running.length > 0,
+    label: running.length === 1 ? "1 running" : `${running.length} running`,
+  };
 }

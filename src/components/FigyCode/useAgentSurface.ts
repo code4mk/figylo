@@ -86,12 +86,10 @@ import {
   type Totals,
 } from "../../services/figycode-agent";
 import {
-  backgroundLabel,
   finishedSince,
   mine,
   outcomeOf,
   reportOf,
-  stillRunning,
 } from "../../services/figycode-background";
 import {
   answerOf,
@@ -1400,9 +1398,13 @@ export function useAgentSurface(options: AgentSurfaceOptions) {
     indexError,
     /* Doing things */
     notice,
-    /** What is still going, and its one-line label for the chip. */
-    running: stillRunning(jobs),
-    runningLabel: backgroundLabel(jobs),
+    /** Every background job, finished ones included: the panel is also
+        where a build that failed an hour ago is still readable.
+        One list crosses this boundary rather than three views of it —
+        which are running, and what the chip says, are both things the
+        chip can work out, and used to be computed here for a bar that
+        no longer exists. */
+    jobs,
     stopJob,
     openJob,
     setOpenJob,
