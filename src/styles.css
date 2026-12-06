@@ -13412,7 +13412,7 @@ body > .cm-api-completions .cm-completionDetail {
   /*
     A turn is a paragraph and then the work it set off, so the gap
     between blocks is smaller than the gap around a turn — see the
-    `+ .figy-user` rule below, which is what gives the scroll its rhythm.
+    `+ .figy-turn` rule below, which is what gives the scroll its rhythm.
   */
   gap: 10px;
   padding-bottom: 12px;
@@ -13445,29 +13445,65 @@ body > .cm-api-completions .cm-completionDetail {
   color: var(--ft-text-muted);
 }
 
-/* ─── A turn ─────────────────────────────────────────────────────────────── */
+/* ─── A turn ─────────────────────────────────────────────────────── */
 
 /*
-  The user's words, boxed; the agent's, not.
+  A turn is a section now, not a loose run of blocks.
 
-  Only one of the two needs finding again. Scrolling back through a long run
-  is almost always a search for "what did I ask for", and a filled box with a
-  rule down its left edge is the thing the eye lands on.
+  It exists so that two things have somewhere to attach: a header that
+  stays put while its own work scrolls past, and a fold that puts that
+  work away. The gap inside it is the transcript's; the gap *between*
+  two of them is wider, which is what gives the scroll its rhythm —
+  this is the rule that used to be `> * + .figy-user`.
 */
-/* No box and no fill. A tinted panel with a bar down its left edge
-   is this window's shape for a notice — "the turn failed", "earlier
-   turns summarised" — and wearing it made the one line the person
-   wrote look like something the machine was telling them.
-
-   It carries the composer's glyph instead: the mark from the box it
-   was typed into. */
-.figy-user {
+.figy-turn {
   display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.figy-transcript > * + .figy-turn {
+  margin-top: 18px;
+}
+
+/*
+  The header, which stays.
+
+  Sticky rather than fixed: it holds the top of the scroll for exactly
+  as long as its own turn is on screen and then the next one pushes it
+  off, which is the behaviour of a heading in a long document and the
+  reason a heading is the right thing for it to be. `z-index` over the
+  rows it floats above; the tinted background is what keeps a tool row
+  from showing through it.
+*/
+.figy-turn-head {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
   gap: 10px;
   /* The assistant's padding and gap exactly, so the two marks sit in
      one gutter and the two sides of the conversation start on the
      same column. */
-  padding: 2px 2px;
+  padding: 4px 2px;
+  background: var(--ft-bg);
+}
+
+/* The question, and the whole of it is the control. A caret at one end
+   of a wide empty strip is a worse target than the strip. */
+.figy-turn-grip {
+  display: flex;
+  flex: 1 1 auto;
+  gap: 10px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
 }
 
 .figy-user-mark {
@@ -13484,19 +13520,110 @@ body > .cm-api-completions .cm-completionDetail {
   user-select: none;
 }
 
-/* Air above a new question, so the scroll reads as a conversation with
-   turns in it rather than as one column of output. More of it than
-   before: the box used to do this work, and without it the only
-   thing separating one exchange from the next is the gap. */
-.figy-transcript > * + .figy-user {
-  margin-top: 18px;
+.figy-turn-said {
+  display: block;
+  min-width: 0;
 }
 
-.figy-user-said {
+/* Shut, the question is one line: the fold is for getting past a turn,
+   and a six-line question you have already read is most of what you
+   were trying to get past. */
+.figy-turn-head.shut .figy-user-text {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 1;
+}
+
+/* A turn with nothing of the person's to quote — a slash command, a
+   resumed answer. Still a turn, still a header, just not a question. */
+.figy-turn-unsaid {
+  color: var(--ft-text-muted);
+  font-size: 12.5px;
+  font-style: italic;
+  line-height: 1.55;
+}
+
+/* Elapsed, steps, cost: what the turn has cost so far, where the turn
+   is rather than in the bar at the top, which is about the session. */
+.figy-turn-facts {
   display: flex;
-  flex-direction: column;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  color: var(--ft-text-muted);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.figy-turn-fact {
+  white-space: nowrap;
+}
+
+/* The copy button sits in the row rather than floating over a corner
+   of it, and is only there to be found on hover. */
+.figy-turn-facts .figy-copy {
+  position: static;
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+
+.figy-turn-head:hover .figy-copy {
+  opacity: 1;
+}
+
+/*
+  The full stop.
+
+  A long turn used to end with whatever its last tool row happened to
+  be, and there was no way to tell "it is done" from "it is still
+  going and this one is slow" without looking up at the composer.
+  Quiet on purpose: it is a fact to find, not news to deliver.
+*/
+.figy-turn-end {
+  padding: 0 2px 0 17px;
+  color: var(--ft-text-faint, var(--ft-text-muted));
+  font-size: 10.5px;
+  opacity: 0.75;
+}
+
+/*
+  The same transcript, tighter.
+
+  About a third off the vertical rhythm and nothing else: the type
+  stays the size it was, the rows keep their own padding, every colour
+  is unchanged. What goes is the air between blocks — which is the
+  thing that puts an answer off the bottom of a 300px panel, and the
+  thing a 27" display wants back.
+
+  One class on the transcript rather than a second set of components,
+  so there is no chance of the two drifting apart. The preference it
+  comes from lives in `figycode-density.ts`.
+*/
+.figy-transcript.compact {
   gap: 7px;
-  min-width: 0;
+}
+
+.figy-transcript.compact .figy-turn {
+  gap: 7px;
+}
+
+.figy-transcript.compact > * + .figy-turn {
+  margin-top: 12px;
+}
+
+.figy-transcript.compact .figy-turn-head {
+  padding: 2px;
+}
+
+.figy-transcript.compact .figy-assistant {
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
+.figy-transcript.compact .figy-tool + .figy-assistant {
+  margin-top: 4px;
 }
 
 /* Small, and side by side. A screenshot at full width would be the
@@ -13504,13 +13631,13 @@ body > .cm-api-completions .cm-completionDetail {
    not the question. Clicking is not wired up: the file is on disk
    where it came from, and a lightbox inside a modal inside a window
    is three Escape keys deep. */
-.figy-user-images {
+.figy-turn-images {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
 }
 
-.figy-user-image {
+.figy-turn-image {
   max-width: 180px;
   max-height: 120px;
   border: 1px solid var(--ft-border);

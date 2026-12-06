@@ -6,9 +6,10 @@ document is the argument and the evidence; this one is the order and the state.
 Same rule as `docs/figy-harness-plan/TASKS.md`: **checked means written and tested.**
 A task with no test is not done.
 
-**Where it stands (2026-12-06): phases 0 to 4 are done.** The four bugs are fixed, the
+**Where it stands (2026-12-06): phases 0 to 5 are done.** The four bugs are fixed, the
 consent card is rebuilt, the nine consent types are in, grants are per project and
-visible, and the plan is pinned; the tree is green — `npm test` `fail 0`, `npx tsc --noEmit` clean,
+visible, the plan is pinned, and the transcript is made of turns you can fold away;
+the tree is green — `npm test` `fail 0`, `npx tsc --noEmit` clean,
 `cargo test --lib` 1034 passing. Every phase leaves the tree working and is shippable
 on its own.
 
@@ -266,34 +267,49 @@ Finishes what 0.2 and 0.3 start. The list stops moving.
 
 ---
 
-## 5 · Turns become objects — *next*
+## 5 · Turns become objects — *done*
 
-The biggest change to how the transcript feels, and the one I want to show you as a
-sketch before writing it.
+The biggest change to how the transcript feels. Built as **option B**: the `turn`
+block *replaces* the `user` block rather than sitting beside it — the message already
+starts the turn and was already drawn at the top of it, so making it the header means
+one block, one header, and a fold with an obvious anchor.
 
-- [ ] A `turn` marker block pushed on `pushUser`, carrying the cost from the `turn`
-      event the reducer already handles (`figycode-session.ts:740`)
-- [ ] A sticky header for the turn you are inside: the request, elapsed, cost, step
-      count. After forty rows there is no other way to answer "what is it working on"
-- [ ] Click to collapse a whole turn to one line
-- [ ] One quiet line when a turn ends well — `done · 2m 14s · 3 files changed`. Today
-      `Finished { reason: "stop" }` draws nothing, so a finished turn and a turn about
-      to produce more look the same once the spinner goes. `budget` and `step_limit`
-      keep today's notice
-- [ ] Copy on an assistant turn and on a user turn. Code blocks, diffs and output have
-      had it since `FigyBlocks.tsx:107`; prose is what gets pasted into a PR description
-- [ ] A `compact` density toggle for the docked window — about 30% less vertical rhythm
-- [ ] `.figy-tool-spinner` (`styles.css:13304`) finally respects
-      `prefers-reduced-motion`, as `.figy-spinner` does at `:14295`. A transcript can
-      have a dozen turning at once
-- [ ] The conditional auto-scroll (`FigyCodeModal.tsx:866`) is **not** touched. It is
+- [x] A `turn` marker block pushed on `pushUser`, carrying the cost from the `turn`
+      event the reducer already handles. **Summed, not taken**: `TurnEvent::Turn`
+      fires once per model round trip (`session.rs:1200`, `:1322`, `:1335`), so a turn
+      with a dozen tool steps sends a dozen of them
+- [x] A sticky header for the turn you are inside: the request, elapsed, cost, step
+      count. `TurnHeader` in `FigyBlocks.tsx`; the whole strip is the control, not a
+      caret in the corner of it
+- [x] Click to collapse a whole turn to one line. Which turns are folded lives in
+      `Transcript`, not in the session — it is about looking, not about what happened
+- [x] One quiet line when a turn ends well — `done · 2m 14s · 3 files changed`.
+      `turnEnd` returns `null` for every other ending, so `budget` and `step_limit`
+      keep today's notice and nothing contradicts it a line later
+- [x] Copy on an assistant turn and on a user turn. The assistant's copies the prose
+      *without* the reasoning — a paste nobody wanted
+- [x] A `compact` density toggle — about 30% off the vertical rhythm and nothing else.
+      `figycode-density.ts`, one class on `.figy-transcript`, toggled from the window's
+      header; the editor panel reads the same preference and follows immediately,
+      because the two surfaces are two trees in one page and `storage` never fires
+      between them
+- [x] `.figy-tool-spinner` respects `prefers-reduced-motion`, as `.figy-spinner` does
+      — landed with phase 1
+- [x] The conditional auto-scroll (`FigyCodeModal.tsx:866`) is **not** touched. It is
       already right
-- [ ] Test: a turn block per user message; collapse hides every block of that turn and
-      nothing from the next; the end line appears once, only on `stop`
+- [x] Test: a turn block per user message, shown or not; a group holds its own work and
+      none of the next turn's; the end line appears once, only on `stop`. Plus cost
+      summing, steps, distinct files, a failed edit changing nothing, and what a
+      *resumed* turn is allowed to claim
+
+**Found on the way.** A stored conversation keeps no timings and no per-turn cost, so a
+resumed turn has `startedAt: 0` — this file's word for *that was not kept* — and its
+header draws no clock and no price rather than reporting `0s`. Its steps and files are
+counted from the calls, which were stored.
 
 ---
 
-## 6 · Results, where they are needed — *independent of 4 and 5*
+## 6 · Results, where they are needed — *next, and independent of 4 and 5*
 
 Additive. Each view ships on its own behind the existing blob fallback.
 

@@ -23,7 +23,7 @@ import type {
   ToolRow,
   ToolView,
 } from "./figycode-blocks";
-import { formatElapsed, partialString, todosFromText } from "./figycode-blocks";
+import { changedFile, formatElapsed, partialString, todosFromText } from "./figycode-blocks";
 import { addedLines, lineDiff, unifiedDiff } from "./figycode-diff";
 import { approvalKey, riskOf } from "./figycode-risk";
 
@@ -141,29 +141,64 @@ export function pushUser(
    */
   shown = true
 ): SessionState {
+  /*
+    A turn starts whether or not anybody typed it.
+
+    The block is pushed either way — `shown` only decides whether the
+    header carries a request, and an unshown one carries none. It used
+    to decide whether a block existed at all, which was right when the
+    block was the message and wrong now it is the turn: a background
+    job's report is still work with a cost and a length, and a turn
+    with no header would be rows belonging to nothing.
+  */
   return {
     ...state,
-    blocks: shown
-      ? [
-          ...state.blocks,
-          {
-            id: state.nextId,
-            kind: "user",
-            text,
-            // Kept as the data URLs they already are: the picture is
-            // in the conversation either way, and a second copy
-            // fetched from disk would be a second thing to keep in
-            // step.
-            images: images.map((one) => ({ url: one.url, name: one.name })),
-          },
-        ]
-      : state.blocks,
-    nextId: shown ? state.nextId + 1 : state.nextId,
+    blocks: [
+      ...state.blocks,
+      {
+        id: state.nextId,
+        kind: "turn",
+        text: shown ? text : "",
+        // Kept as the data URLs they already are: the picture is
+        // in the conversation either way, and a second copy
+        // fetched from disk would be a second thing to keep in
+        // step.
+        images: shown ? images.map((one) => ({ url: one.url, name: one.name })) : undefined,
+        startedAt: Date.now(),
+        costUsd: 0,
+        steps: 0,
+        files: [],
+      },
+    ],
+    nextId: state.nextId + 1,
     running: true,
     status: "",
     streamed: 0,
     live: null,
   };
+}
+
+/**
+ * Changes the turn being worked on, which is the last one.
+ *
+ * Everything a turn accumulates — its cost, its steps, the files it
+ * touched — arrives as an event about something else, so this is how
+ * each of them finds the turn it belongs to. Nothing happens when
+ * there is no turn, which is the state a transcript is in before the
+ * first message and after a `/clear`.
+ */
+function patchTurn(
+  state: SessionState,
+  change: (turn: Extract<Block, { kind: "turn" }>) => Extract<Block, { kind: "turn" }>
+): SessionState {
+  for (let i = state.blocks.length - 1; i >= 0; i--) {
+    const block = state.blocks[i];
+    if (block?.kind !== "turn") continue;
+    const blocks = [...state.blocks];
+    blocks[i] = change(block);
+    return { ...state, blocks };
+  }
+  return state;
 }
 
 /* ─── A conversation picked back up ───────────────────────────────────────── */
@@ -212,11 +247,32 @@ export function resumeSession(messages: PastMessage[], spentUsd: number): Sessio
   let planAt: number | null = null;
   let sincePlan = 0;
 
+  /**
+   * The turn being rebuilt, so the work below it can be counted onto it.
+   *
+   * What was stored is the messages, and the messages carry no clock and
+   * no price — so a resumed turn says only what they say: the request,
+   * how many steps it took, which files it changed. `startedAt: 0` is
+   * this file's word for *that was not kept*, and a header draws no
+   * elapsed time and no cost for a turn that has it. It is the same
+   * omission as a tool's missing `detail`, one row up.
+   */
+  let turn: Extract<Block, { kind: "turn" }> | null = null;
+
   for (const message of messages) {
     if (message.role === "system") continue;
 
     if (message.role === "user") {
-      blocks.push({ id: nextId++, kind: "user", text: message.content });
+      turn = {
+        id: nextId++,
+        kind: "turn",
+        text: message.content,
+        startedAt: 0,
+        costUsd: 0,
+        steps: 0,
+        files: [],
+      };
+      blocks.push(turn);
       continue;
     }
 
@@ -228,6 +284,22 @@ export function resumeSession(messages: PastMessage[], spentUsd: number): Sessio
         rowOf.set(call.id, blocks.length);
         nameOf.set(call.id, call.name);
         sincePlan++;
+        const target = subjectOf(call.name, call.arguments);
+        if (turn) {
+          turn.steps++;
+          /*
+            Counted from the call, not from its result.
+
+            Live, a file is counted when the edit comes back, because
+            an edit that failed changed nothing. A stored conversation
+            has the result too, but matching it back up here would mean
+            a second pass — and a resumed turn is already saying less
+            than a live one. The over-count is one failed edit, in a
+            line about work that is finished.
+          */
+          const file = changedFile(call.name, target);
+          if (file && !turn.files.includes(file)) turn.files.push(file);
+        }
         blocks.push({
           id: nextId++,
           kind: "tool",
@@ -236,7 +308,7 @@ export function resumeSession(messages: PastMessage[], spentUsd: number): Sessio
             tool: call.name,
             cls: classOf(call.name),
             name: title(call.name),
-            target: subjectOf(call.name, call.arguments),
+            target,
           },
         });
       }
@@ -561,7 +633,10 @@ export function applyEvent(
       grep takes.
     */
     case "toolStarted":
-      return {
+      // One more step in this turn, counted where the plan's own
+      // staleness is counted and for the same reason: a step is a step
+      // from the moment it starts.
+      return patchTurn({
         ...state,
         /*
           No status. The row this event just created says `Grep` with
@@ -603,7 +678,7 @@ export function applyEvent(
           },
         ],
         nextId: state.nextId + 1,
-      };
+      }, (turn) => ({ ...turn, steps: turn.steps + 1 }));
 
     /*
       The plan is a block of its own, not a tool row.
@@ -658,7 +733,27 @@ export function applyEvent(
           };
         }
       }
-      return patchTool(state, event.id, (tool) => ({
+      /*
+        A file this turn changed, if this call changed one.
+
+        Read off the row rather than off the event, because the path
+        is what the row already worked out from the arguments — and
+        it is the path a person saw go by. Counted here rather than
+        on `toolStarted` because an edit that failed arrives as
+        `toolFailed` instead, and never reaches this line.
+      */
+      const row = state.blocks.find(
+        (block) => block.kind === "tool" && block.callId === event.id
+      );
+      const file =
+        row?.kind === "tool" ? changedFile(row.tool.tool ?? event.name, row.tool.target) : null;
+      const counted = file
+        ? patchTurn(state, (turn) =>
+            turn.files.includes(file) ? turn : { ...turn, files: [...turn.files, file] }
+          )
+        : state;
+
+      return patchTool(counted, event.id, (tool) => ({
         ...tool,
         running: false,
         // The finished output supersedes what was streaming, both
@@ -837,7 +932,16 @@ export function applyEvent(
       };
 
     case "turn":
-      return {
+      /*
+        Summed, not taken.
+
+        `TurnEvent::Turn` fires once per model round trip — `record`
+        is called from three places inside the step loop — so a turn
+        with twelve tool steps sends a dozen of these. The session
+        total was already accumulating them; the turn's own share is
+        the same arithmetic one level down.
+      */
+      return patchTurn({
         ...state,
         usage: {
           input: event.input,
@@ -848,7 +952,7 @@ export function applyEvent(
           contextPercent: event.contextPercent,
         },
         spent: state.spent + event.costUsd,
-      };
+      }, (turn) => ({ ...turn, costUsd: turn.costUsd + event.costUsd }));
 
     /*
       Summarising is a model call with nothing streaming, so the spinner
@@ -898,7 +1002,25 @@ export function applyEvent(
       };
 
     case "finished": {
-      const base = { ...state, running: false, live: null, blocks: settle(state.blocks) };
+      /*
+        The turn is closed, and says how it closed.
+
+        `stop` is the model having finished saying what it had to say
+        — the only ending that earns the quiet `done · 2m 14s · 3 files
+        changed` line. `budget` and `step_limit` are the run being cut
+        off, and each already has its own notice underneath; a second
+        line calling that *done* would be the window agreeing with
+        itself about something that did not happen.
+
+        `reason` is the provider's `finish_reason` passed through, so
+        anything other than `stop` — `length`, `content_filter`, a word
+        no provider has invented yet — lands in the same honest bucket.
+      */
+      const ended = event.reason === "stop" ? "stop" : "other";
+      const base = patchTurn(
+        { ...state, running: false, live: null, blocks: settle(state.blocks) },
+        (turn) => ({ ...turn, endedAt: Date.now(), ended })
+      );
       if (event.reason !== "step_limit") return base;
       return {
         ...base,
@@ -927,8 +1049,15 @@ export function applyEvent(
     */
     case "failed": {
       const interrupted = event.error === "Interrupted";
+      // Closed, but not `done`: a turn that crashed or was stopped has
+      // its own card below it, and the quiet end line stays away.
+      const stopped = patchTurn(state, (turn) => ({
+        ...turn,
+        endedAt: Date.now(),
+        ended: "other",
+      }));
       return {
-        ...state,
+        ...stopped,
         running: false,
         live: null,
         blocks: [
@@ -941,7 +1070,7 @@ export function applyEvent(
             transcript, told by the one list somebody reads to find
             out where things got to.
           */
-          ...pause(settle(state.blocks), interrupted),
+          ...pause(settle(stopped.blocks), interrupted),
           {
             id: state.nextId,
             kind: "notice",

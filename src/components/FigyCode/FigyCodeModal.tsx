@@ -32,6 +32,8 @@ import {
   ChevronRight,
   FolderOpen,
   FolderPlus,
+  Rows2,
+  Rows3,
   Settings2,
 } from "lucide-react";
 import { OverlayPortal } from "../Overlay/OverlayPortal";
@@ -71,8 +73,9 @@ import {
   type AgentSettings,
   type Totals,
 } from "../../services/figycode-agent";
-import { PlanBar, Transcript } from "./FigyBlocks";
+import { PlanBar, Transcript, useDensity } from "./FigyBlocks";
 import { planStrip } from "../../services/figycode-blocks";
+
 import { PromptCard, PromptDetails } from "./FigyPrompt";
 import { hasDetails } from "../../services/figycode-proposal";
 import { BackgroundBar, Composer, CompletionPopup, RunningLine } from "./FigyComposer";
@@ -240,8 +243,8 @@ const SURFACE = "window" as const;
  */
 /** The conversation's name: the first thing asked of it. */
 function conversationTitle(blocks: Block[]): string | null {
-  const first = blocks.find((b) => b.kind === "user");
-  if (!first || first.kind !== "user") return null;
+  const first = blocks.find((b) => b.kind === "turn" && b.text.trim() !== "");
+  if (!first || first.kind !== "turn") return null;
   const line = first.text.replace(/\s+/g, " ").trim();
   return line.length > 54 ? `${line.slice(0, 53)}…` : line;
 }
@@ -396,6 +399,16 @@ export function FigyCodeModal({
     rather than hiding, because the agent has been granted it.
   */
   const [dirCounts, setDirCounts] = useState<Record<string, DirCount | null>>({});
+
+  /*
+    How much air the transcript gets, remembered across launches.
+
+    The editor's panel reads the same preference, so setting it here
+    sets it there — which is what anybody would expect of "make the
+    transcript tighter", and the panel is the surface that wants it
+    most.
+  */
+  const [density, toggleDensity] = useDensity();
 
   useEffect(() => {
     if (dialog !== "project") return;
@@ -1058,6 +1071,31 @@ export function FigyCodeModal({
           )}
 
           {/*
+            Tighter, or not.
+
+            Beside the window controls because it is the same kind of
+            thing — how this pane is laid out, not what the agent is
+            doing. One button that shows the state it will put you in
+            rather than the state you are in, which is the only form
+            of this control anybody reads correctly.
+          */}
+          <button
+            type="button"
+            className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-ft-text-muted transition-colors hover:bg-ft-elevated hover:text-ft-text"
+            onClick={toggleDensity}
+            onPointerDown={(e) => e.stopPropagation()}
+            title={
+              density === "compact"
+                ? "Roomier transcript"
+                : "Tighter transcript — less space between blocks"
+            }
+            aria-label={density === "compact" ? "Roomier transcript" : "Tighter transcript"}
+            aria-pressed={density === "compact"}
+          >
+            {density === "compact" ? <Rows3 size={11} /> : <Rows2 size={11} />}
+          </button>
+
+          {/*
             No window controls on the base. Minimize, maximize and close are
             all answers to "put this away", and the base is what is left when
             everything is put away — a close button here would empty the
@@ -1120,7 +1158,7 @@ export function FigyCodeModal({
             onResume={() => command("/resume")}
           />
         ) : (
-          <div className="figy-transcript">
+          <div className={`figy-transcript ${density === "compact" ? "compact" : ""}`}>
             {/*
               A notice's chip is a sentence the user is sending, so it
               goes through `send` like any other — "Carry on" is a
@@ -1128,6 +1166,7 @@ export function FigyCodeModal({
             */}
             <Transcript
               blocks={session.blocks}
+              running={session.running}
               onAction={send}
               onClosePlan={closePlan}
               onPermissions={() => show("permissions")}

@@ -608,12 +608,61 @@ export interface Prompt {
 
 /** Everything that can appear in the scroll. */
 export type Block =
+  /**
+   * A turn, which is both the request and everything it caused.
+   *
+   * This was a `user` block — the message, and nothing that knew the
+   * message was the start of anything. After forty rows there was no
+   * way to answer "what is it working on", because the only thing that
+   * said so had scrolled off the top half an hour ago.
+   *
+   * So the request *is* the header. One block rather than a marker
+   * beside the message: the message already starts the turn and is
+   * already drawn at the top of it, and two blocks would mean the text
+   * living in one and being drawn by the other.
+   *
+   * `text` is empty for a turn nobody typed — a background job
+   * finishing asks the agent to report, and drawing that as something
+   * somebody said would put words in their mouth.
+   */
   | {
       id: number;
-      kind: "user";
+      kind: "turn";
       text: string;
       /** Pictures sent with it, for the transcript's own record. */
       images?: { url: string; name: string }[];
+      /** When the request went, so the header can count up. */
+      startedAt: number;
+      /** When it stopped, once it has. Absent while it runs. */
+      endedAt?: number;
+      /**
+       * What the turn has cost so far.
+       *
+       * Summed rather than taken: `TurnEvent::Turn` fires once per
+       * model round trip, not once per turn — `record` is called from
+       * three places inside the step loop — so a turn with twelve tool
+       * steps sends a dozen of them. The session total was already
+       * accumulating them; this accumulates the turn's share.
+       */
+      costUsd: number;
+      /** Tool calls in this turn, which is what "12 steps" counts. */
+      steps: number;
+      /**
+       * The files this turn changed, each once.
+       *
+       * Distinct paths, so a file edited three times is one file —
+       * `3 files changed` is a claim about the working tree, not about
+       * how many times a tool ran.
+       */
+      files: string[];
+      /**
+       * Whether the turn ended, and tidily.
+       *
+       * Only `stop` draws the quiet end line. `budget` and
+       * `step_limit` keep the notice they already get, which says more
+       * than a line could.
+       */
+      ended?: "stop" | "other";
     }
   | { id: number; kind: "assistant"; text: string }
   | { id: number; kind: "tool"; callId: string; tool: ToolRow }
@@ -760,6 +809,31 @@ export function typedNumber(raw: string): { text: string; value: number | undefi
 
 /* ─── Small arithmetic the footer and the spinner need ────────────────────── */
 
+/**
+ * Which tools change a named file, and so are counted in a turn's
+ * `3 files changed`.
+ *
+ * Narrower than the `write` class on purpose, in both directions it
+ * could be wrong. `git_commit` is a write and writes a great deal, but
+ * what it writes is not a path anybody can open — counting it would put
+ * a commit subject in a list of files. `bash` can write anything and
+ * says nothing about what, so a turn that edits through a shell
+ * under-counts rather than invents a path it never saw.
+ */
+const TOUCHES_FILE: ReadonlySet<string> = new Set(["edit", "write", "move", "delete"]);
+
+/**
+ * The file a call changed, or `null` when it changed no one named file.
+ *
+ * Takes the registry name — `edit` — rather than the written one, which
+ * is `Edit` today and is allowed to stop being.
+ */
+export function changedFile(tool: string, target?: string): string | null {
+  if (!TOUCHES_FILE.has(tool)) return null;
+  const path = (target ?? "").trim();
+  return path === "" ? null : path;
+}
+
 /** `14s`, then `2m 41s`. Seconds all the way down would read as a stopwatch. */
 export function formatElapsed(ms: number): string {
   const total = Math.max(0, Math.round(ms / 1000));
@@ -846,4 +920,85 @@ export function formatTokens(n: number): string {
 export function formatCost(usd: number): string {
   if (usd === 0) return "$0";
   return usd < 0.01 ? `$${usd.toFixed(4)}` : `$${usd.toFixed(2)}`;
+}
+
+/* ─── Turns ───────────────────────────────────────────────────────────────── */
+
+/** One turn and everything that happened inside it. */
+export interface TurnGroup {
+  /** The header, or `null` for whatever sits above the first one. */
+  head: Extract<Block, { kind: "turn" }> | null;
+  /** The blocks under it, in order, the header itself excluded. */
+  body: Block[];
+}
+
+/**
+ * The transcript, cut into turns.
+ *
+ * A turn is its header and everything after it up to the next header —
+ * there is no end marker to look for, because a turn ends exactly where
+ * the next one starts. Collapsing a turn hides its `body` and keeps its
+ * `head`, which is the whole reason the grouping exists.
+ *
+ * The first group can have no header at all. A resumed conversation that
+ * opens with an assistant message, and a transcript whose first blocks
+ * are notices about the model or the project, both put rows on screen
+ * before anybody has said anything. Those belong to no turn and are
+ * returned in a group with `head: null` rather than silently attached to
+ * the first turn, which would collapse them out of sight along with it.
+ */
+export function groupTurns(blocks: Block[]): TurnGroup[] {
+  const groups: TurnGroup[] = [];
+  for (const block of blocks) {
+    if (block.kind === "turn") {
+      groups.push({ head: block, body: [] });
+      continue;
+    }
+    const last = groups[groups.length - 1];
+    if (last) last.body.push(block);
+    else groups.push({ head: null, body: [block] });
+  }
+  return groups;
+}
+
+/**
+ * What the quiet line at the end of a finished turn says, or `null` when
+ * there is nothing to say.
+ *
+ * Only for a turn that ended the way turns are supposed to: the model
+ * stopped because it had finished. A run cut off by the budget or the
+ * step limit already has a notice saying so, and `done` underneath it
+ * would be the window contradicting itself a line later.
+ *
+ * `startedAt: 0` means the timing was never stored — a resumed turn —
+ * so the clock is left out rather than reported as `0s`.
+ */
+export function turnEnd(turn: Extract<Block, { kind: "turn" }>): string | null {
+  if (turn.ended !== "stop") return null;
+  const parts: string[] = ["done"];
+  if (turn.startedAt > 0 && turn.endedAt !== undefined) {
+    parts.push(formatElapsed(Math.max(0, turn.endedAt - turn.startedAt)));
+  }
+  if (turn.files.length > 0) {
+    parts.push(`${turn.files.length} file${turn.files.length === 1 ? "" : "s"} changed`);
+  }
+  return parts.join(" · ");
+}
+
+/**
+ * The one-line summary a collapsed turn shows in place of its work.
+ *
+ * Steps and files, in the order somebody asks about them: how much it
+ * did, then what it touched. A turn still running has no file count
+ * worth printing — it is a number that would keep changing — so it says
+ * what it is doing instead.
+ */
+export function turnSummary(turn: Extract<Block, { kind: "turn" }>, running: boolean): string {
+  if (running) return turn.steps === 1 ? "1 step" : `${turn.steps} steps`;
+  const parts: string[] = [turn.steps === 1 ? "1 step" : `${turn.steps} steps`];
+  if (turn.files.length > 0) {
+    parts.push(`${turn.files.length} file${turn.files.length === 1 ? "" : "s"}`);
+  }
+  if (turn.costUsd > 0) parts.push(formatCost(turn.costUsd));
+  return parts.join(" · ");
 }

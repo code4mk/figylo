@@ -13,13 +13,14 @@
  * prose line per turn reads perfectly well in the same face.
  */
 
-import { memo, useEffect, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
   AlertTriangle,
   ArrowRight,
   Bot,
   Check,
+  ChevronRight,
   Copy,
   Crosshair,
   FilePlus,
@@ -49,9 +50,20 @@ import { splitReasoning, gist } from "../../services/figycode-reasoning";
 import { ToolViewBody, viewAsText } from "./FigyToolViews";
 import { groupRuns, type Rendered } from "../../services/figycode-session";
 import {
+  loadDensity,
+  otherDensity,
+  saveDensity,
+  subscribeDensity,
+  type Density,
+} from "../../services/figycode-density";
+import {
+  formatCost,
   formatElapsed,
+  groupTurns,
   PLAN_CARRY_ON,
   rowScale,
+  turnEnd,
+  turnSummary,
   type Block,
   type DiffLine,
   type PlanStrip,
@@ -789,63 +801,6 @@ export const Todos = memo(function Todos({
 /* ─── The two plain ones ──────────────────────────────────────────────────── */
 
 /**
- * What the person said, marked the way they said it.
- *
- * It used to be a tinted box with a coloured bar down its left edge,
- * which is `.figy-notice` — the shape this window uses for "the turn
- * failed", "earlier turns summarised", "stopped after 40 steps". So
- * the one thing in the transcript the *person* wrote was drawn as a
- * message from the machine, and `yes` arrived looking like a
- * warning.
- *
- * It wears the composer's own `›` now. That is the glyph in the box
- * they typed it into, so the line reads as the thing they typed
- * rather than as something the window is telling them — and the
- * assistant's turn keeps its dot, so the two sides of the
- * conversation are told apart by their marks rather than by one of
- * them being in a box.
- */
-export function UserTurn({
-  text,
-  images,
-}: {
-  text: string;
-  images?: { url: string; name: string }[];
-}) {
-  return (
-    <div className="figy-user">
-      <span className="figy-user-mark" aria-hidden>
-        ›
-      </span>
-      <div className="figy-user-said">
-        {text && <div className="figy-user-text">{text}</div>}
-        {/*
-          What was sent with it, at the size of a thumbnail.
-
-          Shown at all because a transcript that does not include
-          the picture is a transcript where half the question is
-          missing — scroll back to "why is this misaligned?" and
-          there is nothing to see.
-        */}
-        {images && images.length > 0 && (
-          <div className="figy-user-images">
-            {images.map((one, i) => (
-              <img
-                className="figy-user-image"
-                key={`${i}-${one.name}`}
-                src={one.url}
-                alt={one.name}
-                title={one.name}
-              />
-            ))}
-          </div>
-        )}
-      </div>
-    </div>
-  );
-}
-
-/**
  * What the model said, as Markdown.
  *
  * Models write Markdown — headings, lists, tables, fenced code — and this
@@ -934,8 +889,23 @@ export const AssistantTurn = memo(function AssistantTurn({ text }: { text: strin
   */
   const segments = splitReasoning(text);
   if (segments.length > 1 || segments[0]?.kind === "reasoning") {
+    /*
+      The prose, without the working.
+
+      Copying an answer should give you the answer. A reasoning model
+      writes its thinking into the same stream, and a paste that
+      carries three paragraphs of the model talking itself through a
+      decision is a paste nobody wanted — the thought is on screen,
+      behind a caret, for the turn where it matters.
+    */
+    const prose = segments
+      .filter((seg) => seg.kind !== "reasoning")
+      .map((seg) => seg.text)
+      .join("\n\n")
+      .trim();
     return (
       <div className="figy-assistant">
+        {prose && <CopyButton text={prose} label="Copy this answer" />}
         {segments.map((seg, i) =>
           seg.kind === "reasoning" ? (
             <Thought key={i} text={seg.text} open={seg.open} />
@@ -965,6 +935,7 @@ export const AssistantTurn = memo(function AssistantTurn({ text }: { text: strin
       marked or not.
     */
     <div className="figy-assistant">
+      <CopyButton text={text} label="Copy this answer" />
       <div className="figy-assistant-text">
         <Markdown source={text} variant="compact" />
       </div>
@@ -1060,15 +1031,189 @@ function subjects(rows: ToolRow[]): string {
   return names.length > 3 ? `${shown} and ${names.length - 3} more` : shown;
 }
 
+/* ─── How much air ────────────────────────────────────────────────── */
+
+/**
+ * The transcript's spacing, and the one call that changes it.
+ *
+ * Here rather than in `useAgentSurface`, which is about what happens
+ * rather than about how anything looks, and here rather than in each
+ * surface, because both of them want the same two lines and the
+ * subscription is the fiddly half.
+ */
+export function useDensity(): [Density, () => void] {
+  const [density, setDensity] = useState<Density>(loadDensity);
+  useEffect(() => subscribeDensity(setDensity), []);
+  const toggle = useCallback(() => saveDensity(otherDensity(loadDensity())), []);
+  return [density, toggle];
+}
+
+/* ─── A turn ─────────────────────────────────────────────────────── */
+
+/**
+ * What the person asked, and what it has cost so far.
+ *
+ * It used to be `UserTurn`: the question, drawn once, and then forty
+ * rows of work under it with nothing holding them together. Scroll
+ * eight tool calls down a long turn and the screen says nothing about
+ * which question you are inside, how long it has been going or what it
+ * is spending — all three were in the header bar, which is about the
+ * session, not about this.
+ *
+ * So it stays. `position: sticky` keeps it at the top of the scroll for
+ * exactly as long as its own work is on screen, and it is the thing you
+ * click to put that work away.
+ *
+ * It wears the composer's own `›`. That is the glyph in the box they
+ * typed it into, so the line reads as the thing they typed rather than
+ * as something the window is telling them — and the assistant's prose
+ * keeps no mark at all, so the two sides of the conversation are told
+ * apart by their marks rather than by one of them being in a box.
+ */
+export function TurnHeader({
+  turn,
+  running,
+  shut,
+  onToggle,
+}: {
+  turn: Extract<Block, { kind: "turn" }>;
+  /** This is the turn being worked on: the clock runs and the cost moves. */
+  running: boolean;
+  shut: boolean;
+  onToggle: () => void;
+}) {
+  const ticking = useElapsed(turn.startedAt || undefined, running);
+  /*
+    Running: from the clock, once a second. Finished: from the two
+    stamps, which do not move. Resumed: neither, because the timing was
+    never stored — see `startedAt: 0` in `resumeSession`.
+  */
+  const ms = running
+    ? ticking * 1000
+    : turn.startedAt > 0 && turn.endedAt !== undefined
+      ? Math.max(0, turn.endedAt - turn.startedAt)
+      : 0;
+
+  return (
+    <div className={`figy-turn-head ${shut ? "shut" : ""}`}>
+      {/*
+        The whole line is the control, not a caret at one end of it.
+
+        A turn header is a wide, mostly empty strip, and a 12px target
+        in the corner of it is a worse button than the strip itself.
+      */}
+      <button
+        type="button"
+        className="figy-turn-grip"
+        onClick={onToggle}
+        aria-expanded={!shut}
+        title={shut ? "Show this turn’s work" : "Hide this turn’s work"}
+      >
+        <span className="figy-user-mark" aria-hidden>
+          {shut ? <ChevronRight size={11} /> : "›"}
+        </span>
+        <span className="figy-turn-said">
+          {turn.text.trim() ? (
+            <span className="figy-user-text">{turn.text}</span>
+          ) : (
+            /*
+              A turn whose message was not shown — a `/command`, a
+              resumed tool answer. It is still a turn and still has
+              work under it, so it is still a header; it just has
+              nothing of the person's to quote.
+            */
+            <span className="figy-turn-unsaid">Continued</span>
+          )}
+        </span>
+      </button>
+
+      <span className="figy-turn-facts">
+        {/*
+          Open, the clock is the fact worth having — the rows below
+          say what it did far better than a count of them does. Shut,
+          they are gone, and the summary stands in for all of them.
+        */}
+        {shut ? (
+          <span className="figy-turn-fact">{turnSummary(turn, running)}</span>
+        ) : (
+          <>
+            {ms > 0 && <span className="figy-turn-fact">{formatElapsed(ms)}</span>}
+            {turn.steps > 0 && (
+              <span className="figy-turn-fact">
+                {turn.steps} {turn.steps === 1 ? "step" : "steps"}
+              </span>
+            )}
+            {turn.costUsd > 0 && (
+              <span className="figy-turn-fact">{formatCost(turn.costUsd)}</span>
+            )}
+          </>
+        )}
+        {turn.text.trim() && <CopyButton text={turn.text} label="Copy this message" />}
+      </span>
+
+      {/*
+        What was sent with it, at the size of a thumbnail.
+
+        Shown at all because a transcript that does not include the
+        picture is a transcript where half the question is missing —
+        scroll back to "why is this misaligned?" and there is nothing
+        to see. Outside the grip, because a row of images inside a
+        button is a button nobody can tell the bounds of.
+      */}
+      {!shut && turn.images && turn.images.length > 0 && (
+        <div className="figy-turn-images">
+          {turn.images.map((one, i) => (
+            <img
+              className="figy-turn-image"
+              key={`${i}-${one.name}`}
+              src={one.url}
+              alt={one.name}
+              title={one.name}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * The quiet line that closes a turn.
+ *
+ * Only for a turn that ended the way turns are meant to — `turnEnd`
+ * has the reasoning, and returns `null` for every other ending. The
+ * point is the full stop: a long turn used to end with whatever its
+ * last tool row happened to be, and there was no way to tell *it is
+ * done* from *it is still going and this one is slow* without looking
+ * up at the composer.
+ */
+function TurnEnd({ turn }: { turn: Extract<Block, { kind: "turn" }> }) {
+  const line = turnEnd(turn);
+  if (!line) return null;
+  return <div className="figy-turn-end">{line}</div>;
+}
+
 /**
  * The transcript, grouped.
  *
  * A component rather than a loop in each surface, because there were
  * two identical loops — the window's and the editor panel's — and the
  * grouping would have had to be written into both.
+ *
+ * Two groupings, one inside the other. `groupTurns` cuts the blocks
+ * into turns, which is what the sticky header and collapse are about;
+ * `groupRuns` folds four reads in a row into one line, which is about
+ * the work inside a turn. They are separate functions because they
+ * answer separate questions, and both are pure and tested.
+ *
+ * Which turns are shut is kept here rather than in the session. It is
+ * about looking, not about what happened, and a reducer that has to
+ * remember what you had folded up is a reducer with a second job.
  */
 export function Transcript({
   blocks,
+  /** The turn at the end is still being worked on. */
+  running = false,
   onAction,
   /** The person marking an unfinished plan finished. See `Todos`. */
   onClosePlan,
@@ -1076,25 +1221,61 @@ export function Transcript({
   onPermissions,
 }: {
   blocks: Block[];
+  running?: boolean;
   onAction: (label: string) => void;
   onClosePlan?: () => void;
   onPermissions?: () => void;
 }) {
+  const [shut, setShut] = useState<ReadonlySet<number>>(() => new Set<number>());
+  const groups = useMemo(() => groupTurns(blocks), [blocks]);
+
+  const toggle = useCallback((id: number) => {
+    setShut((were) => {
+      const now = new Set(were);
+      if (!now.delete(id)) now.add(id);
+      return now;
+    });
+  }, []);
+
   return (
     <>
-      {groupRuns(blocks).map((item) =>
-        item.kind === "run" ? (
-          <ToolRun run={item} onPermissions={onPermissions} key={`run-${item.id}`} />
-        ) : (
-          <BlockView
-            block={item.block}
-            onAction={onAction}
-            onClosePlan={onClosePlan}
-            onPermissions={onPermissions}
-            key={item.block.id}
-          />
-        )
-      )}
+      {groups.map((group, i) => {
+        const head = group.head;
+        const folded = head !== null && shut.has(head.id);
+        /*
+          Only the last turn can be the one running, and only while the
+          session is. A turn in the middle of the transcript is over
+          whatever the session is doing now.
+        */
+        const live = running && head !== null && i === groups.length - 1;
+        return (
+          <section className="figy-turn" key={head ? `turn-${head.id}` : "turn-head"}>
+            {head && (
+              <TurnHeader
+                turn={head}
+                running={live}
+                shut={folded}
+                onToggle={() => toggle(head.id)}
+              />
+            )}
+            {!folded &&
+              groupRuns(group.body).map((item) =>
+                item.kind === "run" ? (
+                  <ToolRun run={item} onPermissions={onPermissions} key={`run-${item.id}`} />
+                ) : (
+                  <BlockView
+                    block={item.block}
+                    onAction={onAction}
+                    onClosePlan={onClosePlan}
+                    onPermissions={onPermissions}
+                    key={item.block.id}
+                  />
+                )
+              )}
+            {head && !folded && <TurnEnd turn={head} />}
+          </section>
+        );
+      })}
     </>
   );
 }
@@ -1112,8 +1293,14 @@ export function BlockView({
   onPermissions?: () => void;
 }) {
   switch (block.kind) {
-    case "user":
-      return <UserTurn text={block.text} images={block.images} />;
+    /*
+      A turn's header is drawn by `Transcript`, which is the only place
+      that knows whether the turn is shut and whether it is the one
+      running. A `turn` block reaching here would be a header without
+      either fact — so it is not drawn twice, it is drawn once, there.
+    */
+    case "turn":
+      return null;
     case "assistant":
       return <AssistantTurn text={block.text} />;
     case "tool":

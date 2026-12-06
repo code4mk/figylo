@@ -54,7 +54,7 @@ import {
 } from "../../services/figycode-panel";
 import { screenFor, type Screen } from "../../services/figycode-views";
 import { projectLabel } from "../../services/figycode-projects";
-import { PlanBar, Transcript } from "../FigyCode/FigyBlocks";
+import { PlanBar, Transcript, useDensity } from "../FigyCode/FigyBlocks";
 import { PromptCard, PromptDetails } from "../FigyCode/FigyPrompt";
 import { hasDetails } from "../../services/figycode-proposal";
 import {
@@ -333,6 +333,16 @@ export function AgentPanel({ root, look, mention, onClose }: AgentPanelProps) {
     if (!session.live) setDetails(false);
   }, [session.live]);
 
+
+  /*
+    Set in the window, read here.
+
+    The panel has no room for a control of its own — it is a column
+    somebody has dragged down to 300px — and this is the surface the
+    tighter setting is mostly *for*. So the window's toggle sets it
+    and this follows, in the same page, immediately.
+  */
+  const [density] = useDensity();
 
   /* The plan, and whether it is open. Shut by default. */
   const [planOpen, setPlanOpen] = useState(false);
@@ -626,11 +636,16 @@ export function AgentPanel({ root, look, mention, onClose }: AgentPanelProps) {
             onResume={() => show("resume")}
           />
         ) : (
-          <div className="figy-transcript figy-panel-transcript">
+          <div
+            className={`figy-transcript figy-panel-transcript ${
+              density === "compact" ? "compact" : ""
+            }`}
+          >
             {/* A notice's chip is a sentence the user is sending, so
                 it goes through `ask` like any other. */}
             <Transcript
               blocks={session.blocks}
+              running={session.running}
               onAction={ask}
               onPermissions={() => show("permissions")}
             />

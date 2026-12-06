@@ -12,14 +12,19 @@ import assert from "node:assert/strict";
 import type { TurnEvent } from "./figycode-agent";
 import type { Block, ToolRow } from "./figycode-blocks";
 import {
+  changedFile,
   closedPlan,
+  groupTurns,
   modeAfterPlan,
   openSteps,
   planStrip,
+  turnEnd,
+  turnSummary,
   PLAN_GO_AHEAD,
   PLAN_GO_AHEAD_NO_ASKING,
   PLAN_NOT_YET,
 } from "./figycode-blocks";
+import { otherDensity, parseDensity } from "./figycode-density";
 import {
   answerOf,
   applyEvent,
@@ -985,7 +990,7 @@ test("a resumed conversation redraws its tool rows with their results", () => {
 
   // The system prompt is not a block: it is not something anybody said.
   assert.equal(state.blocks.length, 3);
-  assert.equal(state.blocks[0].kind, "user");
+  assert.equal(state.blocks[0].kind, "turn");
   const tool = state.blocks[1];
   assert.equal(tool.kind, "tool");
   if (tool.kind === "tool") {
@@ -1998,6 +2003,255 @@ test("an ordinary call is not flagged and still starts on Yes", () => {
 test("a completion list wins over everything, because it is the innermost thing", () => {
   const live = promptFor("c1", "bash", { cmd: "npm test" });
   assert.deepEqual(pressed({ completing: true, live, text: "@src/x" }), { kind: "complete" });
+});
+
+/* ─── A turn, and what it cost ──────────────────────────────────────── */
+
+/** The turn being worked on: the last one, which is the only open one. */
+function openTurn(state: SessionState): Extract<Block, { kind: "turn" }> {
+  for (let i = state.blocks.length - 1; i >= 0; i--) {
+    const block = state.blocks[i];
+    if (block?.kind === "turn") return block;
+  }
+  throw new Error("no turn in this transcript");
+}
+
+/** A whole tool call, from the row appearing to the result landing. */
+function call(id: string, name: string, target: string): TurnEvent[] {
+  return [
+    { kind: "toolStarted", id, name },
+    { kind: "toolRunning", id, name, target, why: "" },
+    { kind: "toolFinished", id, name, text: "done", detail: null, tokens: 0 },
+  ];
+}
+
+test("every message starts a turn, shown or not", () => {
+  let state = pushUser(emptySession(), "first");
+  state = applyEvent(state, { kind: "text", text: "Working." });
+  state = pushUser(state, "second");
+  const turns = state.blocks.filter((block) => block.kind === "turn");
+  assert.equal(turns.length, 2);
+
+  // A `/command` sends a message the transcript does not quote. It is
+  // still a turn: the work under it has to belong to something.
+  const quiet = pushUser(state, "/compact", [], false);
+  assert.equal(quiet.blocks.filter((block) => block.kind === "turn").length, 3);
+  assert.equal(openTurn(quiet).text, "", "nothing of the person's to quote");
+});
+
+test("a turn's cost is summed, because the event fires per round trip", () => {
+  // `TurnEvent::Turn` is sent once per call to the model, so a turn
+  // with tool steps in it sends several. Taking the last would report
+  // the final round trip as the price of the whole turn.
+  let state = pushUser(emptySession(), "do it");
+  for (const costUsd of [0.001, 0.002, 0.004]) {
+    state = applyEvent(state, {
+      kind: "turn",
+      input: 1000,
+      cached: 0,
+      output: 20,
+      costUsd,
+      hitRate: 0,
+      contextPercent: 1,
+    });
+  }
+  assert.ok(Math.abs(openTurn(state).costUsd - 0.007) < 1e-9);
+  assert.ok(Math.abs(state.spent - 0.007) < 1e-9, "and the session total still agrees");
+});
+
+test("a second message starts the cost over without losing the first turn's", () => {
+  let state = pushUser(emptySession(), "one");
+  state = applyEvent(state, {
+    kind: "turn",
+    input: 10,
+    cached: 0,
+    output: 1,
+    costUsd: 0.005,
+    hitRate: 0,
+    contextPercent: 1,
+  });
+  state = pushUser(state, "two");
+  const turns = state.blocks.filter((block) => block.kind === "turn");
+  assert.equal(turns[0]?.kind === "turn" ? turns[0].costUsd : -1, 0.005);
+  assert.equal(openTurn(state).costUsd, 0, "the new turn has spent nothing yet");
+});
+
+test("steps are counted and files are listed once each", () => {
+  let state = pushUser(emptySession(), "fix it");
+  const events = [
+    ...call("c1", "read", "src/main.rs"),
+    ...call("c2", "edit", "src/main.rs"),
+    ...call("c3", "edit", "src/main.rs"),
+    ...call("c4", "write", "src/new.rs"),
+    ...call("c5", "bash", "cargo test"),
+  ];
+  state = events.reduce((now, event) => applyEvent(now, event), state);
+
+  const turn = openTurn(state);
+  assert.equal(turn.steps, 5, "every call is a step, reading included");
+  assert.deepEqual(turn.files, ["src/main.rs", "src/new.rs"], "edited twice is one file");
+});
+
+test("a shell command is not counted as a file, and neither is a commit", () => {
+  // `bash` can write anything and says nothing about what; `git_commit`
+  // writes a great deal and none of it is a path anybody can open.
+  assert.equal(changedFile("bash", "rm -rf build"), null);
+  assert.equal(changedFile("git_commit", "Add the thing"), null);
+  assert.equal(changedFile("edit", "src/main.rs"), "src/main.rs");
+  assert.equal(changedFile("edit", "   "), null, "a row with no target names no file");
+});
+
+test("a failed edit changes no file and is not counted as one", () => {
+  let state = pushUser(emptySession(), "fix it");
+  state = [
+    { kind: "toolStarted", id: "c1", name: "edit" } as TurnEvent,
+    { kind: "toolRunning", id: "c1", name: "edit", target: "src/main.rs", why: "" } as TurnEvent,
+    { kind: "toolFailed", id: "c1", error: "no such file" } as TurnEvent,
+  ].reduce((now, event) => applyEvent(now, event), state);
+
+  const turn = openTurn(state);
+  assert.equal(turn.steps, 1, "it was still a step");
+  assert.deepEqual(turn.files, [], "but nothing was changed");
+});
+
+test("the end line appears once, and only when the model stopped on its own", () => {
+  const ended = (reason: string) => {
+    let state = pushUser(emptySession(), "do it");
+    state = [...call("c1", "edit", "src/a.rs")].reduce(
+      (now, event) => applyEvent(now, event),
+      state
+    );
+    return openTurn(applyEvent(state, { kind: "finished", reason }));
+  };
+
+  const done = ended("stop");
+  assert.equal(done.ended, "stop");
+  assert.ok(turnEnd(done)?.startsWith("done"));
+  assert.match(turnEnd(done) ?? "", /1 file changed/);
+
+  // Cut off rather than finished. Each of these already draws its own
+  // notice, and `done` under it would be the window contradicting
+  // itself one line later.
+  assert.equal(turnEnd(ended("budget")), null);
+  assert.equal(turnEnd(ended("step_limit")), null);
+  assert.equal(turnEnd(ended("length")), null, "a reason nobody has invented yet");
+});
+
+test("an interrupted turn is closed but not called done", () => {
+  let state = pushUser(emptySession(), "do it");
+  state = applyEvent(state, { kind: "failed", error: "Interrupted" });
+  const turn = openTurn(state);
+  assert.equal(turn.ended, "other");
+  assert.ok(turn.endedAt !== undefined, "it is over, and says when");
+  assert.equal(turnEnd(turn), null);
+});
+
+test("a resumed turn says what was stored and nothing it cannot know", () => {
+  const state = resumeSession(
+    [
+      { role: "user", content: "rename it", calls: [], answers: null },
+      {
+        role: "assistant",
+        content: "",
+        calls: [
+          { id: "c1", name: "read", arguments: { path: "src/a.rs" } },
+          { id: "c2", name: "edit", arguments: { path: "src/a.rs" } },
+        ],
+        answers: null,
+      },
+      { role: "assistant", content: "Renamed.", calls: [], answers: null },
+    ],
+    0.42
+  );
+
+  const turn = openTurn(state);
+  assert.equal(turn.steps, 2);
+  assert.deepEqual(turn.files, ["src/a.rs"]);
+  assert.equal(turn.startedAt, 0, "the timing was never stored");
+  assert.equal(turnEnd(turn), null, "and a turn with no stored ending claims none");
+});
+
+/* ─── Folding a turn away ─────────────────────────────────────────── */
+
+test("a turn's group holds its own work and none of the next turn's", () => {
+  let state = pushUser(emptySession(), "first");
+  state = applyEvent(state, { kind: "text", text: "Reading." });
+  state = [...call("c1", "read", "a.rs")].reduce((now, e) => applyEvent(now, e), state);
+  state = applyEvent(state, { kind: "finished", reason: "stop" });
+
+  state = pushUser(state, "second");
+  state = [...call("c2", "edit", "b.rs")].reduce((now, e) => applyEvent(now, e), state);
+  state = applyEvent(state, { kind: "text", text: "Done." });
+
+  const groups = groupTurns(state.blocks);
+  assert.equal(groups.length, 2);
+  assert.equal(groups[0]?.head?.text, "first");
+  assert.equal(groups[1]?.head?.text, "second");
+
+  // Folding the first hides everything it did, and nothing after it.
+  const first = groups[0]?.body ?? [];
+  assert.deepEqual(first.map((block) => block.kind), ["assistant", "tool"]);
+  assert.deepEqual(
+    (groups[1]?.body ?? []).map((block) => block.kind),
+    ["tool", "assistant"]
+  );
+  assert.equal(
+    first.length + (groups[1]?.body.length ?? 0) + 2,
+    state.blocks.length,
+    "every block is in exactly one group"
+  );
+});
+
+test("whatever came before the first message belongs to no turn", () => {
+  // A notice about the model, a conversation that opens with the
+  // agent: real transcripts put rows on screen before anybody has
+  // asked anything. Attaching them to the first turn would fold them
+  // out of sight along with it.
+  let state = play({ kind: "text", text: "Picking up where we left off." });
+  state = pushUser(state, "carry on");
+
+  const groups = groupTurns(state.blocks);
+  assert.equal(groups[0]?.head, null);
+  assert.equal(groups[0]?.body.length, 1);
+  assert.equal(groups[1]?.head?.text, "carry on");
+});
+
+test("an empty transcript has no groups at all", () => {
+  assert.deepEqual(groupTurns([]), []);
+});
+
+test("a folded turn says how much it is hiding", () => {
+  let state = pushUser(emptySession(), "fix it");
+  state = [...call("c1", "edit", "a.rs"), ...call("c2", "edit", "b.rs")].reduce(
+    (now, e) => applyEvent(now, e),
+    state
+  );
+  state = applyEvent(state, {
+    kind: "turn",
+    input: 10,
+    cached: 0,
+    output: 1,
+    costUsd: 0.02,
+    hitRate: 0,
+    contextPercent: 1,
+  });
+
+  const turn = openTurn(state);
+  assert.equal(turnSummary(turn, false), "2 steps · 2 files · $0.02");
+  // While it runs, the counts are still moving and only the steps are
+  // worth printing.
+  assert.equal(turnSummary(turn, true), "2 steps");
+});
+
+/* ─── How much air ────────────────────────────────────────────────── */
+
+test("anything that is not the tighter setting is the roomy one", () => {
+  assert.equal(parseDensity("compact"), "compact");
+  assert.equal(parseDensity("cosy"), "cosy");
+  assert.equal(parseDensity(null), "cosy", "nothing stored");
+  assert.equal(parseDensity("Compact"), "cosy", "a value this never wrote");
+  assert.equal(parseDensity("{}"), "cosy", "and one from some other version");
+  assert.equal(otherDensity(otherDensity("cosy")), "cosy", "a toggle goes back");
 });
 
 process.exit(failures ? 1 : 0);
