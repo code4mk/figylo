@@ -75,6 +75,8 @@ import {
 } from "../../services/figycode-agent";
 import { PlanBar, Transcript, useDensity } from "./FigyBlocks";
 import { planStrip } from "../../services/figycode-blocks";
+import { openTarget } from "../../services/figycode-open";
+import { emitToSelf } from "../../services/windows";
 
 import { PromptCard, PromptDetails } from "./FigyPrompt";
 import { hasDetails } from "../../services/figycode-proposal";
@@ -409,6 +411,29 @@ export function FigyCodeModal({
     most.
   */
   const [density, toggleDensity] = useDensity();
+
+  /*
+    A place in the transcript, opened in the editor.
+
+    This window has no editor and may never have had one, so it cannot
+    call `openPath`: it asks for one. `editor://open-path` is the
+    channel the shell already listens on — it opens the editor, mounts
+    it if this is the first time, and hands the request down — and it
+    is the same channel a clicked path in terminal output uses. To
+    *this* window only: `emit` reaches them all, and every one of them
+    would open an editor onto a file that, for most of them, is in a
+    folder they do not have open.
+
+    `undefined` with no project, so the views draw plain text rather
+    than links that could not resolve a relative path anyway.
+  */
+  const openInEditor = useMemo(() => {
+    if (!activeRoot) return undefined;
+    return (path: string, line?: number, column?: number) => {
+      const target = openTarget(activeRoot, path, line, column);
+      if (target) void emitToSelf("editor://open-path", target);
+    };
+  }, [activeRoot]);
 
   useEffect(() => {
     if (dialog !== "project") return;
@@ -1167,6 +1192,7 @@ export function FigyCodeModal({
             <Transcript
               blocks={session.blocks}
               running={session.running}
+              at={openInEditor}
               onAction={send}
               onClosePlan={closePlan}
               onPermissions={() => show("permissions")}

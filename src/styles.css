@@ -14472,6 +14472,43 @@ body > .cm-api-completions .cm-completionDetail {
   font-size: 10.5px;
 }
 
+/* ── Somewhere to go ── */
+
+/*
+  A path or a line number that opens the editor there.
+
+  It is a `<button>` wearing whatever class the thing it replaced
+  wore, so the column it sits in is unchanged — a grep's numbers stay
+  right-aligned and tabular, a changed file's path stays in the middle
+  column — and all this adds is that it answers. The underline is on
+  hover rather than always: twenty line numbers underlined down a
+  result is a result that reads as a form.
+
+  Reset rather than styled, for the same reason. A browser's button
+  brings a font, a background and a border, and the whole point here
+  is to bring none of them.
+*/
+.figy-goto {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.figy-goto:hover {
+  color: var(--ft-accent-hover);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.figy-goto:focus-visible {
+  outline: 1px solid var(--ft-accent-hover);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+
 /* The line-number column every view that has one shares, so a grep
    and a diagnostic line up against each other down the transcript. */
 .figy-view-no {

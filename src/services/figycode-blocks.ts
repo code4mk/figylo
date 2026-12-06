@@ -97,8 +97,16 @@ export type ToolClass = "read" | "write" | "exec" | "net";
 export type ToolView =
   /** `grep` — where something is, grouped by file. */
   | { kind: "matches"; hits: Hit[]; more: number }
-  /** `diagnostics` — errors before warnings. */
-  | { kind: "problems"; items: Problem[] }
+  /**
+   * `diagnostics` — errors before warnings.
+   *
+   * The path is on the view rather than on each item because every
+   * problem in one result is in one file: the tool is asked about a
+   * file. It is here at all so a problem can be clicked, which needs
+   * somewhere to go, and the row's own target is not reachable from
+   * inside the view.
+   */
+  | { kind: "problems"; path: string; items: Problem[] }
   /** The `bash` family — a shell block with its exit code. */
   | { kind: "terminal"; cmd: string; status: number | null; lines: string[]; more: number }
   /** `git_status`, `git_show`, `git_commit`. */

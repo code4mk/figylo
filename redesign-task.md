@@ -6,12 +6,13 @@ document is the argument and the evidence; this one is the order and the state.
 Same rule as `docs/figy-harness-plan/TASKS.md`: **checked means written and tested.**
 A task with no test is not done.
 
-**Where it stands (2026-12-06): phases 0 to 6 are done.** The four bugs are fixed, the
-consent card is rebuilt, the nine consent types are in, grants are per project and
-visible, the plan is pinned, the transcript is made of turns you can fold away, and
-four more results are drawn as the things they are; the tree is green — `npm test`
-`fail 0`, `npx tsc --noEmit` clean, `cargo test --lib` 1036 passing. Every phase
-leaves the tree working and is shippable on its own.
+**Where it stands (2026-12-06): all seven phases are done.** The four bugs are fixed,
+the consent card is rebuilt, the nine consent types are in, grants are per project and
+visible, the plan is pinned, the transcript is made of turns you can fold away, four
+more results are drawn as the things they are, and the places they name open the
+editor. The tree is green — `npm test` `fail 0`, `npx tsc --noEmit` clean,
+`cargo test --lib` 1036 passing. Every phase left the tree working and shipped on its
+own.
 
 **How this gets built:** one phase at a time, committed straight to `main`, and I stop
 and check in with you between phases even if you have approved the batch. Verification
@@ -346,14 +347,39 @@ costs no tokens: `detail` never enters the conversation.
 
 ---
 
-## 7 · `path:line` opens the editor — *next, and last: it crosses surfaces*
+## 7 · `path:line` opens the editor — *done*
 
-- [ ] A `requestOpen(path, line)` callback passed down from each surface: the panel
-      opens the buffer it already owns; the window raises the editor and asks it to.
-      `FigyToolViews.tsx:36` explains why this is not a span with an `onClick`
-- [ ] Every `matches`, `problems`, `locations` and `files` view links its numbers
-- [ ] The largest single improvement to "a transcript you can act on", and the only
-      item here that touches code outside the harness
+- [x] An `at(path, line, column)` callback passed down from each surface: the panel
+      opens the buffer it already owns; the window emits `editor://open-path`, which
+      the shell hears, opens the editor with and hands the request to — the channel a
+      clicked path in terminal output has used all along. To *this* window only: a
+      plain `emit` opens an editor in every window onto a file most of them have no
+      folder for
+- [x] Every `matches`, `problems`, `locations` and `files` view links its numbers, and
+      the grouped views link their file headings too — a per-file jump beside a
+      per-line one
+- [x] `figycode-open.ts`, tested: what a path *means*. Every tool prints
+      `ctx.display(&path)`, which is relative to the project — right for the model,
+      unusable by the editor — so the root is the missing half and only the surface
+      knows it. A relative path with no project resolves to `null`, and `GoTo` draws
+      plain text for it: a line number that looks like a control and does nothing is
+      worse than a line number
+- [x] `parsePathTarget` and `isAbsolutePath` moved out of `xterm.ts`, which the
+      transcript cannot import, and are re-exported from it. The terminal's link
+      provider and the transcript's now share one reading of `src/a.ts:42:7`
+- [x] The `problems` view carries its file. Every problem in one result is in one file
+      — the tool is asked about a file — and the row's own target is not reachable
+      from inside the view
+
+**Found on the way.** `.figy-goto` had to be declared *above* the per-view column
+rules: it resets a button, and a `text-align` in the reset would have beaten
+`.figy-view-no`'s right alignment purely by coming later in the file. Also, test files
+are excluded from `tsc` — `tsconfig.json` says why — so a fixture missing a new
+required field is caught only by the test that reads it.
+
+**`read`'s gutter deliberately does not link.** Two hundred numbered lines is two
+hundred controls, for the file already in front of whoever is reading. The views that
+link are the ones whose numbers point somewhere *else*.
 
 ---
 

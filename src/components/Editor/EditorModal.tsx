@@ -3814,6 +3814,16 @@ export function EditorModal({
                       root={root}
                       look={lookAtEditor}
                       mention={askMention}
+                      /*
+                        A place in a tool's result, opened in the pane
+                        beside the column. The same `openPath` the
+                        tree, quick open and a search hit use, so an
+                        agent naming a file arrives the way every
+                        other route into a buffer does.
+                      */
+                      onOpenFile={(path, line, column) =>
+                        void openPath(path, line, column)
+                      }
                       onClose={() => setRightPane("none")}
                     />
                   ) : (

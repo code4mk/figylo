@@ -1509,6 +1509,31 @@ test("a view with nothing in it is no view at all", () => {
   assert.equal(viewOf({ view: "commits", items: [] }), null);
 });
 
+test("a diagnostic carries the file it is about, so it can be clicked", () => {
+  // Every problem in one result is in one file — the tool is asked
+  // about a file — so the path is on the view, not on each item. It
+  // is there at all so a problem has somewhere to go: the row's own
+  // target is not reachable from inside the view.
+  const view = viewOf({
+    view: "problems",
+    path: "src/a.ts",
+    items: [{ line: 7, severity: "error", message: "cannot find value" }],
+  });
+  if (view?.kind !== "problems") throw new Error("expected problems");
+  assert.equal(view.path, "src/a.ts");
+});
+
+test("a diagnostic from a backend that sends no path still draws", () => {
+  // Older backend, or a result about the whole project. The view is
+  // worth having without the links.
+  const view = viewOf({
+    view: "problems",
+    items: [{ line: 7, severity: "error", message: "nope" }],
+  });
+  if (view?.kind !== "problems") throw new Error("expected problems");
+  assert.equal(view.path, "", "and an empty path draws plain text, not a dead link");
+});
+
 test("a file comes back as its lines and the number they start at", () => {
   const view = viewOf({
     view: "file",
@@ -1657,7 +1682,11 @@ test("one hit, one place, one problem: each opens on its own", () => {
   assert.equal(
     shouldOpen(
       finished({
-        view: { kind: "problems", items: [{ line: 7, severity: "error", message: "nope" }] },
+        view: {
+          kind: "problems",
+          path: "src/a.ts",
+          items: [{ line: 7, severity: "error", message: "nope" }],
+        },
       })
     ),
     true

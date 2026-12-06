@@ -13,6 +13,7 @@ import type { FitAddon } from "@xterm/addon-fit";
 import { languageFor } from "./editor-lang";
 import { emitToSelf } from "./windows";
 import { PATH_SEP } from "./paths";
+import { isAbsolutePath, parsePathTarget } from "./figycode-open";
 
 export const DARK_THEME: ITheme = {
   background: "#1a1d23",
@@ -174,24 +175,16 @@ function looksLikePath(candidate: string): boolean {
   return languageFor(withoutPosition) !== "plaintext";
 }
 
-/** Splits `src/app.ts:42:7` into its path, line and column. */
-export function parsePathTarget(candidate: string): {
-  path: string;
-  line?: number;
-  column?: number;
-} {
-  const match = /^(.*?):(\d+)(?::(\d+))?$/.exec(candidate);
-  if (!match) return { path: candidate };
-  return {
-    path: match[1],
-    line: Number(match[2]),
-    column: match[3] ? Number(match[3]) : undefined,
-  };
-}
+/*
+  Both moved to `figycode-open.ts`, and re-exported from here.
 
-export function isAbsolutePath(path: string): boolean {
-  return /^([A-Za-z]:[\\/]|[\\/]|~)/.test(path);
-}
+  The transcript needs exactly this parsing — a grep hit is
+  `src/a.ts:42` wherever it is drawn — and importing it from this
+  file would pull xterm in behind it. They are re-exported rather
+  than relocated silently so that anything reading the link provider
+  still finds them where it expects.
+*/
+export { isAbsolutePath, parsePathTarget } from "./figycode-open";
 
 /**
  * Turns file paths in output into links that open the editor.

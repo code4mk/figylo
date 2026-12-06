@@ -55,6 +55,7 @@ import {
 import { screenFor, type Screen } from "../../services/figycode-views";
 import { projectLabel } from "../../services/figycode-projects";
 import { PlanBar, Transcript, useDensity } from "../FigyCode/FigyBlocks";
+import { openTarget } from "../../services/figycode-open";
 import { PromptCard, PromptDetails } from "../FigyCode/FigyPrompt";
 import { hasDetails } from "../../services/figycode-proposal";
 import {
@@ -96,10 +97,22 @@ export interface AgentPanelProps {
    * the one above it" answerable two messages later.
    */
   mention?: { text: string; id: number } | null;
+  /**
+   * A place in a result, opened in the buffer beside this column.
+   *
+   * The editor's own `openPath`, handed down. The panel is *inside* an
+   * editor, so unlike the FigyCode window it has nothing to ask and
+   * nothing to raise: the file opens in the pane one column to the
+   * left, which is the whole reason this surface exists.
+   *
+   * The path arrives as the tool printed it — relative to the project
+   * — so it is resolved here against the root this panel was given.
+   */
+  onOpenFile?: (path: string, line?: number, column?: number) => void;
   onClose: () => void;
 }
 
-export function AgentPanel({ root, look, mention, onClose }: AgentPanelProps) {
+export function AgentPanel({ root, look, mention, onOpenFile, onClose }: AgentPanelProps) {
   const scroll = useRef<HTMLDivElement>(null);
   /** Which compact screen is over the transcript, if any. */
   const [sheet, setSheet] = useState<Sheet>(null);
@@ -343,6 +356,22 @@ export function AgentPanel({ root, look, mention, onClose }: AgentPanelProps) {
     and this follows, in the same page, immediately.
   */
   const [density] = useDensity();
+
+  /*
+    Relative in, absolute out. See `openTarget`.
+
+    `undefined` when there is no folder or no editor to open into, so
+    the views draw plain text — a line number that looks like a
+    control and does nothing is worse than one that looks like a
+    number.
+  */
+  const openInEditor = useMemo(() => {
+    if (!root || !onOpenFile) return undefined;
+    return (path: string, line?: number, column?: number) => {
+      const target = openTarget(root, path, line, column);
+      if (target) onOpenFile(target.path, target.line, target.column);
+    };
+  }, [root, onOpenFile]);
 
   /* The plan, and whether it is open. Shut by default. */
   const [planOpen, setPlanOpen] = useState(false);
@@ -646,6 +675,7 @@ export function AgentPanel({ root, look, mention, onClose }: AgentPanelProps) {
             <Transcript
               blocks={session.blocks}
               running={session.running}
+              at={openInEditor}
               onAction={ask}
               onPermissions={() => show("permissions")}
             />

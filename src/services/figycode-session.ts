@@ -1470,7 +1470,9 @@ export function viewOf(detail: unknown): ToolView | null {
           raw === "error" || raw === "warning" || raw === "note" ? raw : "hint";
         return { line, severity, message: str(row.message) ?? "" };
       });
-      return items.length > 0 ? { kind: "problems", items } : null;
+      return items.length > 0
+        ? { kind: "problems", path: str(d.path) ?? "", items }
+        : null;
     }
 
     case "terminal": {

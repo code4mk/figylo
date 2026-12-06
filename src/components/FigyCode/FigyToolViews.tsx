@@ -38,14 +38,26 @@
  * of a code block with no code in it; and Markdown, with its
  * backticks, drawn as monospace.
  *
+ * ## Places are clickable, and that is why `at` is a prop
+ *
+ * A grep hit, a diagnostic, a definition and a changed file all name
+ * somewhere, and for a long time every one of them was a string you
+ * read and then typed into quick open. They open the editor now — but
+ * not with an `onClick` on a span, because the two surfaces reach an
+ * editor by routes that have nothing in common. The panel is *inside*
+ * one and calls `openPath`. The window may have no editor open at
+ * all, so it emits `editor://open-path` and the shell opens one. Both
+ * hand this file one callback, and `GoTo` draws plain text when there
+ * is none — a line number that looks like a control and does nothing
+ * is worse than a line number.
+ *
  * ## What is deliberately not here
  *
- * **Nothing here is clickable.** A `path:line` that opened the editor
- * at that line is the obvious next thing and it is a bigger change
- * than it looks: the editor's `openFile` wants a loaded buffer rather
- * than a path, and the FigyCode *window* may have no editor open at
- * all. That is `open_file` in `TOOLS.md` §G — a tool and a
- * cross-surface request — not a span with an `onClick`.
+ * **`read`'s gutter does not link.** Two hundred numbered lines is
+ * two hundred controls, for a file that is already open in front of
+ * whoever is reading it — the row above names the file, and that is
+ * where a click belongs. The views that link are the ones whose
+ * numbers point *somewhere else*.
  */
 
 import { useState } from "react";
@@ -65,6 +77,60 @@ import type {
   WebResult,
 } from "../../services/figycode-blocks";
 
+/* ─── Somewhere to go ───────────────────────────────────────────── */
+
+/**
+ * What every surface hands the views so a place can be opened.
+ *
+ * The path is as the tool printed it — relative to the project — and
+ * resolving it is the surface's job, because the surface is what knows
+ * the root. `undefined` is a transcript with nowhere to send anybody:
+ * no folder chosen, or a surface that has no editor to reach.
+ */
+export type OpenAt = ((path: string, line?: number, column?: number) => void) | undefined;
+
+/**
+ * A path or a line number, as a control when there is anywhere to go.
+ *
+ * A span otherwise, and that is the whole reason this is a component:
+ * a transcript with no project open would otherwise be full of things
+ * that look clickable and are not, which is worse than a transcript
+ * with none. Nothing about the text changes either way — only whether
+ * it answers.
+ */
+function GoTo({
+  at,
+  path,
+  line,
+  column,
+  className,
+  children,
+}: {
+  at: OpenAt;
+  path: string;
+  line?: number;
+  column?: number;
+  className: string;
+  children: React.ReactNode;
+}) {
+  if (!at || !path) return <span className={className}>{children}</span>;
+  return (
+    <button
+      type="button"
+      className={`${className} figy-goto`}
+      title={line ? `Open ${path}:${line}` : `Open ${path}`}
+      onClick={(e) => {
+        // The row behind it is a toggle. Clicking a line number to go
+        // there should not also fold the result away.
+        e.stopPropagation();
+        at(path, line, column);
+      }}
+    >
+      {children}
+    </button>
+  );
+}
+
 /* ─── Matches ─────────────────────────────────────────────────────────────── */
 
 /**
@@ -79,7 +145,7 @@ import type {
  * the whole trick: a column of numbers can be scanned for distance
  * between hits, and `src/a.ts:12: const x` repeated cannot.
  */
-function Matches({ hits, more }: { hits: Hit[]; more: number }) {
+function Matches({ hits, more, at }: { hits: Hit[]; more: number; at: OpenAt }) {
   const byFile: { path: string; lines: Hit[] }[] = [];
   for (const hit of hits) {
     const last = byFile[byFile.length - 1];
@@ -91,10 +157,14 @@ function Matches({ hits, more }: { hits: Hit[]; more: number }) {
     <div className="figy-view">
       {byFile.map((file) => (
         <div className="figy-view-group" key={file.path}>
-          <div className="figy-view-path">{file.path}</div>
+          <GoTo at={at} path={file.path} line={file.lines[0]?.line} className="figy-view-path">
+            {file.path}
+          </GoTo>
           {file.lines.map((hit, i) => (
             <div className="figy-view-hit" key={`${hit.line}-${i}`}>
-              <span className="figy-view-no">{hit.line}</span>
+              <GoTo at={at} path={hit.path} line={hit.line} className="figy-view-no">
+                {hit.line}
+              </GoTo>
               <span className="figy-view-code">{hit.text}</span>
             </div>
           ))}
@@ -130,7 +200,7 @@ const SEVERITY_ORDER: Record<Severity, number> = {
  * only distinction that matters here in a channel that not everyone
  * can read.
  */
-function Problems({ items }: { items: Problem[] }) {
+function Problems({ path, items, at }: { path: string; items: Problem[]; at: OpenAt }) {
   const sorted = [...items].sort(
     (a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity] || a.line - b.line
   );
@@ -148,7 +218,9 @@ function Problems({ items }: { items: Problem[] }) {
               <Info size={12} strokeWidth={1.75} />
             )}
           </span>
-          <span className="figy-view-no">{problem.line}</span>
+          <GoTo at={at} path={path} line={problem.line} className="figy-view-no">
+            {problem.line}
+          </GoTo>
           <span className="figy-view-severity">{problem.severity}</span>
           <span className="figy-view-message">{problem.message}</span>
         </div>
@@ -272,13 +344,15 @@ function ShowCommand({ cmd }: { cmd: string }) {
  * already reads, and expanding them would make a twenty-file list
  * three times as tall for no new fact.
  */
-function Files({ items }: { items: ChangedFile[] }) {
+function Files({ items, at }: { items: ChangedFile[]; at: OpenAt }) {
   return (
     <div className="figy-view">
       {items.map((file, i) => (
         <div className="figy-view-file" key={`${file.path}-${i}`}>
           <span className="figy-view-status">{file.status ?? ""}</span>
-          <span className="figy-view-filepath">{file.path}</span>
+          <GoTo at={at} path={file.path} className="figy-view-filepath">
+            {file.path}
+          </GoTo>
           <span className="figy-view-weight">
             {file.added !== undefined && <span className="figy-add">+{file.added}</span>}
             {file.removed !== undefined && <span className="figy-del">-{file.removed}</span>}
@@ -491,7 +565,7 @@ function PageView({
  * The column is kept and kept quiet: it is what tells two uses on one
  * line apart, and it is not what anybody is reading for.
  */
-function Locations({ items, more }: { items: Location[]; more: number }) {
+function Locations({ items, more, at }: { items: Location[]; more: number; at: OpenAt }) {
   const byFile: { path: string; places: Location[] }[] = [];
   for (const place of items) {
     const last = byFile[byFile.length - 1];
@@ -503,10 +577,26 @@ function Locations({ items, more }: { items: Location[]; more: number }) {
     <div className="figy-view">
       {byFile.map((file) => (
         <div className="figy-view-group" key={file.path}>
-          <div className="figy-view-path">{file.path}</div>
+          <GoTo
+            at={at}
+            path={file.path}
+            line={file.places[0]?.line}
+            column={file.places[0]?.column}
+            className="figy-view-path"
+          >
+            {file.path}
+          </GoTo>
           {file.places.map((place, i) => (
             <div className="figy-view-place" key={`${place.line}-${place.column}-${i}`}>
-              <span className="figy-view-no">{place.line}</span>
+              <GoTo
+                at={at}
+                path={place.path}
+                line={place.line}
+                column={place.column}
+                className="figy-view-no"
+              >
+                {place.line}
+              </GoTo>
               {place.column > 0 && <span className="figy-view-col">col {place.column}</span>}
             </div>
           ))}
@@ -565,12 +655,12 @@ function TaskAnswer({
 /* ─── The dispatcher ──────────────────────────────────────────────────────── */
 
 /** The union, drawn. Keeps the switch out of the row. */
-export function ToolViewBody({ view }: { view: ToolView }) {
+export function ToolViewBody({ view, at }: { view: ToolView; at?: OpenAt }) {
   switch (view.kind) {
     case "matches":
-      return <Matches hits={view.hits} more={view.more} />;
+      return <Matches hits={view.hits} more={view.more} at={at} />;
     case "problems":
-      return <Problems items={view.items} />;
+      return <Problems path={view.path} items={view.items} at={at} />;
     case "terminal":
       return (
         <TerminalView
@@ -581,7 +671,7 @@ export function ToolViewBody({ view }: { view: ToolView }) {
         />
       );
     case "files":
-      return <Files items={view.items} />;
+      return <Files items={view.items} at={at} />;
     case "commits":
       return <Commits items={view.items} />;
     case "tree":
@@ -595,7 +685,7 @@ export function ToolViewBody({ view }: { view: ToolView }) {
         <PageView url={view.url} title={view.title} body={view.body} more={view.more} />
       );
     case "locations":
-      return <Locations items={view.items} more={view.more} />;
+      return <Locations items={view.items} more={view.more} at={at} />;
     case "task":
       return (
         <TaskAnswer prompt={view.prompt} answer={view.answer} costUsd={view.costUsd} />

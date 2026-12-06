@@ -47,7 +47,7 @@ import {
 } from "lucide-react";
 import { Markdown } from "../Updates/Markdown";
 import { splitReasoning, gist } from "../../services/figycode-reasoning";
-import { ToolViewBody, viewAsText } from "./FigyToolViews";
+import { ToolViewBody, viewAsText, type OpenAt } from "./FigyToolViews";
 import { groupRuns, type Rendered } from "../../services/figycode-session";
 import {
   loadDensity,
@@ -287,9 +287,19 @@ export function ToolCall({
    * permission — and this window has no row menus to put it in.
    */
   onPermissions,
+  /**
+   * Going to a place the result names. See `OpenAt`.
+   *
+   * Threaded from the surface rather than read from a context,
+   * because the two surfaces reach an editor by different routes and
+   * one of them may have no editor at all — so this is sometimes
+   * genuinely absent, and the views draw plain text when it is.
+   */
+  at,
 }: {
   tool: ToolRow;
   onPermissions?: () => void;
+  at?: OpenAt;
 }) {
   /*
     `null` until somebody clicks: a diff opens itself and output does not.
@@ -537,7 +547,7 @@ export function ToolCall({
               */
               <div className="figy-output-wrap">
                 <CopyButton text={viewAsText(tool.view)} label="Copy this result" />
-                <ToolViewBody view={tool.view} />
+                <ToolViewBody view={tool.view} at={at} />
               </div>
             ) : (
               <div className="figy-output-wrap">
@@ -964,9 +974,11 @@ export const AssistantTurn = memo(function AssistantTurn({ text }: { text: strin
 function ToolRun({
   run,
   onPermissions,
+  at,
 }: {
   run: Extract<Rendered, { kind: "run" }>;
   onPermissions?: () => void;
+  at?: OpenAt;
 }) {
   const [open, setOpen] = useState(false);
 
@@ -983,7 +995,7 @@ function ToolRun({
           {run.rows.length} {run.name} calls
         </button>
         {run.rows.map((row, i) => (
-          <ToolCall tool={row} onPermissions={onPermissions} key={`${run.id}-${i}`} />
+          <ToolCall tool={row} onPermissions={onPermissions} at={at} key={`${run.id}-${i}`} />
         ))}
       </>
     );
@@ -1223,12 +1235,15 @@ export function Transcript({
   onClosePlan,
   /** Opening what this project has allowed. See `ToolCall`. */
   onPermissions,
+  /** Going to a place a result names. See `OpenAt`. */
+  at,
 }: {
   blocks: Block[];
   running?: boolean;
   onAction: (label: string) => void;
   onClosePlan?: () => void;
   onPermissions?: () => void;
+  at?: OpenAt;
 }) {
   const [shut, setShut] = useState<ReadonlySet<number>>(() => new Set<number>());
   const groups = useMemo(() => groupTurns(blocks), [blocks]);
@@ -1265,13 +1280,19 @@ export function Transcript({
             {!folded &&
               groupRuns(group.body).map((item) =>
                 item.kind === "run" ? (
-                  <ToolRun run={item} onPermissions={onPermissions} key={`run-${item.id}`} />
+                  <ToolRun
+                    run={item}
+                    onPermissions={onPermissions}
+                    at={at}
+                    key={`run-${item.id}`}
+                  />
                 ) : (
                   <BlockView
                     block={item.block}
                     onAction={onAction}
                     onClosePlan={onClosePlan}
                     onPermissions={onPermissions}
+                    at={at}
                     key={item.block.id}
                   />
                 )
@@ -1290,11 +1311,13 @@ export function BlockView({
   onAction,
   onClosePlan,
   onPermissions,
+  at,
 }: {
   block: Block;
   onAction: (label: string) => void;
   onClosePlan?: () => void;
   onPermissions?: () => void;
+  at?: OpenAt;
 }) {
   switch (block.kind) {
     /*
@@ -1308,7 +1331,7 @@ export function BlockView({
     case "assistant":
       return <AssistantTurn text={block.text} />;
     case "tool":
-      return <ToolCall tool={block.tool} onPermissions={onPermissions} />;
+      return <ToolCall tool={block.tool} onPermissions={onPermissions} at={at} />;
     case "notice":
       return <NoticeBlock notice={block.notice} onAction={onAction} />;
     case "todos":
