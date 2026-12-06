@@ -309,6 +309,20 @@ export interface ToolRow {
   /** Still going: the row is drawn with a spinner rather than a glyph. */
   running?: boolean;
   /**
+   * Asked about, and not yet answered.
+   *
+   * Distinct from `running`, which it is the opposite of: nothing is
+   * happening, and a spinner here would be the window claiming work
+   * it has not been allowed to start. The row names the call and
+   * waits; the card under it asks.
+   *
+   * The row used to be deleted for the duration instead — see the
+   * reducer's `needsApproval` — which was the right call while the
+   * card was pinned somewhere else and had to carry the command
+   * itself.
+   */
+  waiting?: boolean;
+  /**
    * When it started, so a row can say how long it has been going.
    *
    * On the row rather than on the turn, because the turn's clock

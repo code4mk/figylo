@@ -21,6 +21,7 @@ import {
   Bot,
   Check,
   ChevronRight,
+  CircleDashed,
   Copy,
   Crosshair,
   FilePlus,
@@ -356,22 +357,31 @@ export function ToolCall({
   const size = rowScale(tool);
 
   /*
-    Which of the five a row is in, said once.
+    Which of the six a row is in, said once.
 
-    Running, failed, refused, empty, done. They were a handful of
-    booleans read in four places, and `empty` was not one of them at
-    all — a call that found nothing looked exactly like a call whose
-    result nobody had drawn yet.
+    Running, waiting, failed, refused, empty, done. They were a
+    handful of booleans read in four places, and `empty` was not one
+    of them at all — a call that found nothing looked exactly like a
+    call whose result nobody had drawn yet.
+
+    `waiting` is newest and arrived for the same reason: the row for
+    a call the card is asking about has no result and is not running,
+    so it fell through to `empty` and wore the finished mark. A row
+    that says `Bash  rm -rf build` with a tick on it, above a card
+    asking whether to run it, is the window answering its own
+    question.
   */
   const state = tool.running
     ? "running"
-    : tool.failed
-      ? "failed"
-      : tool.refused
-        ? "refused"
-        : !expandable
-          ? "empty"
-          : "done";
+    : tool.waiting
+      ? "waiting"
+      : tool.failed
+        ? "failed"
+        : tool.refused
+          ? "refused"
+          : !expandable
+            ? "empty"
+            : "done";
 
   const Icon = iconFor(tool.tool);
 
@@ -395,10 +405,17 @@ export function ToolCall({
           shape and not only by colour — a refusal is plan mode
           working, and somebody who cannot tell the reds from the
           greys should still see that it is not a crash.
+
+          A dashed circle while it waits: the outline of the mark it
+          will have, with nothing in it yet. Not a spinner, which
+          would be the window claiming work it has not been allowed
+          to start.
         */}
         <span className="figy-tool-icon" aria-hidden>
           {state === "running" ? (
             <span className="figy-tool-spinner" />
+          ) : state === "waiting" ? (
+            <CircleDashed size={13} strokeWidth={1.75} />
           ) : state === "failed" ? (
             <AlertCircle size={13} strokeWidth={1.75} />
           ) : state === "refused" ? (
@@ -1237,6 +1254,12 @@ export function Transcript({
   onPermissions,
   /** Going to a place a result names. See `OpenAt`. */
   at,
+  /*
+    There was a `children` here, briefly, for the consent card while
+    it lived at the end of the transcript. The card is by the
+    composer now, which both surfaces own directly, so a transcript
+    that takes something to put last has nothing left to put there.
+  */
 }: {
   blocks: Block[];
   running?: boolean;

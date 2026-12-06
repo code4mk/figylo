@@ -11,18 +11,11 @@
  * reason: one way to choose between a few things.
  */
 
-import {
-  Map,
-  MessageCircleQuestion,
-  PenLine,
-  Terminal,
-  TriangleAlert,
-  type LucideIcon,
-} from "lucide-react";
+import { TriangleAlert } from "lucide-react";
 
 import type { Prompt, PromptOption } from "../../services/figycode-blocks";
 import { fitProposal, footerFor } from "../../services/figycode-proposal";
-import { Diff, iconFor } from "./FigyBlocks";
+import { Diff } from "./FigyBlocks";
 import { Dialog } from "./FigyDialog";
 
 /* ─── The numbered list ───────────────────────────────────────────────────── */
@@ -70,25 +63,17 @@ export function ChoiceList({
 
 /* ─── The card ────────────────────────────────────────────────────────────── */
 
-/**
- * The mark on the proposal, which is the row's mark.
- *
- * This was `◆ ▲ ?` — a fourth glyph vocabulary, after the transcript's,
- * the notices' and the to-do list's. The comment below has always said
- * the card should look like the row it becomes; it now does, because
- * both take the icon from the same place.
- *
- * `tool` is the call being approved, so an `edit` card wears the pen
- * the edit row will wear and a `bash` card wears the terminal. The
- * variant is the fallback for the two cards that are not about a
- * tool at all: a question the model asked, and a plan.
- */
-const VARIANT_ICON: Record<Prompt["variant"], LucideIcon> = {
-  edit: PenLine,
-  bash: Terminal,
-  question: MessageCircleQuestion,
-  plan: Map,
-};
+/*
+  The card's own icon vocabulary used to be here.
+
+  `VARIANT_ICON` and `iconFor` gave the proposal the same mark the
+  transcript row would wear, which replaced an older `◆ ▲ ?` — a
+  fourth set of glyphs after the transcript's, the notices' and the
+  to-do list's. Both are gone with `ProposalHead`: the row itself is
+  now directly above the card, wearing that mark, so the card drawing
+  a second one was the duplication the icons were chosen to avoid.
+*/
+
 
 /**
  * The proposal's own content, at whatever length it happens to be.
@@ -101,6 +86,17 @@ const VARIANT_ICON: Record<Prompt["variant"], LucideIcon> = {
 function ProposalBody({ prompt }: { prompt: Prompt }) {
   return (
     <>
+      {/*
+        The command, always.
+
+        It was briefly dropped on the card, on the argument that the
+        tool row directly above already said `Bash pnpm build` and a
+        `$ pnpm build` two lines below was the same words twice. That
+        held only while the card sat under the row. It sits by the
+        composer now, a transcript's length away from it, and a card
+        that asks "Run this command?" without naming the command is
+        asking you to agree to something you cannot see.
+      */}
       {prompt.command && (
         <div className="figy-prompt-command">
           <span className="figy-dollar">$</span>
@@ -136,36 +132,21 @@ function ProposalBody({ prompt }: { prompt: Prompt }) {
   );
 }
 
-/**
- * The headline, which is the transcript's own row.
- *
- * Deliberately not a dialog heading: the same glyph and the same
- * verb-bold-path-not weight the row will have when it has run, so what
- * you approved and what happened are visibly the same object.
- */
-function ProposalHead({ prompt }: { prompt: Prompt }) {
-  return (
-    <div className="figy-proposal-head">
-      <span className={`figy-prompt-glyph ${prompt.variant}`} aria-hidden>
-        {(() => {
-          // The tool's own icon where there is a tool, so what you
-          // approved and what ran wear the same mark.
-          const Icon = prompt.tool ? iconFor(prompt.tool) : VARIANT_ICON[prompt.variant];
-          return <Icon size={13} strokeWidth={1.75} />;
-        })()}
-      </span>
-      {prompt.variant === "edit" ? (
-        <>
-          <span className="figy-prompt-title">{prompt.title.split(" ")[0]}</span>
-          <span className="figy-prompt-path">{prompt.title.split(" ").slice(1).join(" ")}</span>
-        </>
-      ) : (
-        <span className="figy-prompt-title">{prompt.title}</span>
-      )}
-      {prompt.subtitle && <span className="figy-prompt-sub">{prompt.subtitle}</span>}
-    </div>
-  );
-}
+/*
+  `ProposalHead` used to be here.
+
+  It drew the card's own headline — the glyph, the verb bold and the
+  path not — deliberately in the weight the transcript row would use
+  once the call had run, so that what you approved and what happened
+  were visibly the same object.
+
+  That argument was right and it outgrew the component. The card sits
+  in the transcript now, directly under the row it is about, so the
+  row *is* the headline: drawing a copy of it three lines above the
+  question announced the same call twice. The details dialog, which is
+  the other place this was used, has its own title and never needed it.
+*/
+
 
 /**
  * The whole proposal, and the same decision at its foot.
@@ -275,7 +256,18 @@ export function PromptCard({
 
       {hasProposal && (
         <div className="figy-proposal">
-          <ProposalHead prompt={prompt} />
+          {/*
+            No `ProposalHead` here any more.
+
+            It drew the glyph, the verb and the path — deliberately in
+            the row's own weight, so that what you approved and what
+            happened were visibly the same object. That was the right
+            idea and it is now literally true: the row *is* above the
+            card, and the head was a drawing of it. Two of them, three
+            lines apart, read as the call having been announced twice.
+
+            It is still in the details dialog, which has no row.
+          */}
 
           {/*
             Whole, or one line standing in for it.

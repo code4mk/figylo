@@ -679,6 +679,10 @@ export function AgentPanel({ root, look, mention, onOpenFile, onClose }: AgentPa
               onAction={ask}
               onPermissions={() => show("permissions")}
             />
+            {/* The card was here, at the end of the scroll. It is by
+                the composer now, as in the window and for the same
+                reason — see `FigyCodeModal`, which carries the long
+                version. */}
           </div>
         )}
       </div>
@@ -747,9 +751,33 @@ export function AgentPanel({ root, look, mention, onOpenFile, onClose }: AgentPa
       )}
 
       <div className="figy-panel-bottom">
+        {/* First in the bar, directly above the composer. At 320px
+            this matters more than it does in the window: a card in
+            the scroll is most of the column, and scrolled past it is
+            a turn that has quietly stopped. */}
+        {session.live && (
+          <div className="figy-prompt-in-flow">
+            <PromptCard
+              prompt={session.live.prompt}
+              selected={choice}
+              onSelect={setChoice}
+              onChoose={answer}
+              onDetails={() => setDetails(true)}
+            />
+          </div>
+        )}
+
         {!atBottom && session.blocks.length > 0 && (
           <button type="button" className="figy-to-bottom" onClick={toBottom}>
-            {session.running ? "Jump to the live answer" : "Jump to the end"} ↓
+            {/* The window's three cases, which this column never had.
+                The card is in the bar, so a waiting question is never
+                off screen; what is off screen is the call it is about. */}
+            {session.live
+              ? "Jump to the call in question"
+              : session.running
+                ? "Jump to the live answer"
+                : "Jump to the end"}{" "}
+            ↓
           </button>
         )}
 
@@ -776,21 +804,6 @@ export function AgentPanel({ root, look, mention, onOpenFile, onClose }: AgentPa
             >
               ✕
             </button>
-          </div>
-        )}
-
-        {/* Pinned, so a question does not resize the column. Same
-            reason as the window's, and more pressing at 320px, where
-            there is less transcript to lose. */}
-        {session.live && (
-          <div className="figy-prompt-pin">
-            <PromptCard
-              prompt={session.live.prompt}
-              selected={choice}
-              onSelect={setChoice}
-              onChoose={answer}
-              onDetails={() => setDetails(true)}
-            />
           </div>
         )}
 

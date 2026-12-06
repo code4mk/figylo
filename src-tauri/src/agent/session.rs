@@ -129,8 +129,17 @@ const MAX_STEPS: usize = 40;
 /// this is what the row shows *before* anything has happened, and
 /// the window's copy is what it shows afterwards from the tool's own
 /// `detail`. They agree because they are reading the same fields.
+///
+/// `command` sits beside `cmd` because `bash.rs` accepts both — see
+/// its `arg_str_any(args, &["cmd", "command"], …)`. A model that
+/// spells it the long way runs fine and produced a row reading
+/// `Bash` with nothing next to it, which is the one case where the
+/// row has to carry the subject: while a card is asking about it,
+/// there is no result yet for the window's own copy to read.
 fn subject_of(arguments: &Value) -> String {
-    for key in ["cmd", "path", "pattern", "url", "query", "prompt", "from", "id"] {
+    for key in [
+        "cmd", "command", "path", "pattern", "url", "query", "prompt", "from", "id",
+    ] {
         if let Some(found) = arguments.get(key).and_then(Value::as_str) {
             let flat = found.split_whitespace().collect::<Vec<_>>().join(" ");
             if !flat.is_empty() {
@@ -398,6 +407,21 @@ pub enum TurnEvent {
         id: String,
         name: String,
         arguments: Value,
+        /// What the row says while the card waits on an answer.
+        ///
+        /// The same `subject_of` the `ToolRunning` event uses, sent
+        /// here because the row has to name the call *before* it is
+        /// allowed to run — `ToolRunning` only fires after a yes, so
+        /// until this existed the window had a row saying `Bash` with
+        /// nothing beside it and had to delete it and let the card
+        /// carry the command instead.
+        ///
+        /// Derived here rather than in the window, though the window
+        /// is sent the arguments and could: the key order in
+        /// `subject_of` is the definition of what a call's subject
+        /// is, and a second copy of it in TypeScript is a second
+        /// thing to forget.
+        target: String,
     },
     /// A question of the model's own, with the answers it will accept.
     ///
@@ -1540,6 +1564,7 @@ impl Session {
                     id: call.id.clone(),
                     name: call.name.clone(),
                     arguments: arguments.clone(),
+                    target: subject_of(&arguments),
                 });
                 if !approver.approve(call, &arguments).await {
                     let refused =
@@ -3081,14 +3106,41 @@ mod tests {
         .unwrap();
         assert_eq!(finished["kind"], "finished");
 
+        let arguments = json!({ "cmd": "ls" });
         let asked = serde_json::to_value(TurnEvent::NeedsApproval {
             id: "c1".into(),
             name: "bash".into(),
-            arguments: json!({ "cmd": "ls" }),
+            target: subject_of(&arguments),
+            arguments,
         })
         .unwrap();
         assert_eq!(asked["kind"], "needsApproval");
         assert_eq!(asked["arguments"]["cmd"], "ls");
+        // The row names the call while the card waits, so it has to
+        // arrive with the question rather than with the result.
+        assert_eq!(asked["target"], "ls");
+    }
+
+    #[test]
+    fn a_command_is_found_under_either_name_the_bash_tool_takes() {
+        // `bash.rs` reads `&["cmd", "command"]`, so a model that
+        // spells it the long way runs — and used to leave the row
+        // reading `Bash` with nothing beside it.
+        assert_eq!(subject_of(&json!({ "cmd": "tree -a" })), "tree -a");
+        assert_eq!(subject_of(&json!({ "command": "tree -a" })), "tree -a");
+    }
+
+    #[test]
+    fn a_subject_is_one_line_however_it_arrived() {
+        // Rows are one line. A heredoc or a wrapped argument that
+        // keeps its newlines makes the row as tall as the command.
+        assert_eq!(
+            subject_of(&json!({ "cmd": "git commit -m 'one\n\ntwo'" })),
+            "git commit -m 'one two'"
+        );
+        // Blank is not an answer: the next key gets its turn.
+        assert_eq!(subject_of(&json!({ "cmd": "  ", "path": "src/a.rs" })), "src/a.rs");
+        assert_eq!(subject_of(&json!({ "why": "because" })), "");
     }
 
     #[test]

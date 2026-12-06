@@ -795,10 +795,14 @@ export function applyEvent(
     */
     case "toolRunning": {
       /*
-        The row may not exist: an approved call had its row removed
-        while the card was up, and this is the event that follows a
-        yes. Re-made here rather than restored, because what it needs
-        is exactly what this event carries.
+        The row may not exist: a backend that sends this without a
+        `toolStarted` first, which is every older one. Made here
+        rather than assumed, because what it needs is exactly what
+        this event carries.
+
+        It used to be the normal path for an approved call, whose row
+        was deleted while the card was up. The row stays now, so an
+        allowed call arrives here with one already waiting.
       */
       if (!state.blocks.some((b) => b.kind === "tool" && b.callId === event.id)) {
         return {
@@ -829,6 +833,27 @@ export function applyEvent(
         target: event.target || tool.target,
         why: event.why || tool.why,
         allowedBy: event.allowedBy ?? tool.allowedBy,
+        /*
+          This is where a row that was asked about starts.
+
+          It used to be true already — `toolStarted` set it, and a row
+          waiting on a card did not exist to need it. A row that was
+          waiting has `running: false`, so without these two a call
+          you had just approved would sit there looking like it was
+          still waiting for you.
+        */
+        running: true,
+        waiting: false,
+        /*
+          And its clock starts here too, if it had been waiting.
+
+          `toolStarted` set `startedAt` when the call was announced,
+          which for an approved call is before the card went up. Left
+          alone, a row you took a minute to think about would come
+          back reading `1m` the instant it began — the elapsed time of
+          your own deliberation, drawn as the tool's.
+        */
+        startedAt: tool.waiting ? Date.now() : tool.startedAt ?? Date.now(),
       }));
     }
 
@@ -890,21 +915,36 @@ export function applyEvent(
       }));
 
     /*
-      The row for this call goes while the card is up.
+      The row stays, and the card stops repeating it.
 
-      It is the same call said twice: a spinner labelled `Bash` with
-      nothing beside it, and immediately under it a card naming the
-      command, the folder and the question. The card is the better of
-      the two and the row comes back the moment it is answered —
-      running if it was allowed, refused if it was not.
+      The row used to be deleted here. The reason was real: `Bash`
+      with nothing beside it, under a card naming the same command,
+      is one call said twice — and the row had nothing beside it
+      because the command arrives on `toolRunning`, which only fires
+      after a yes.
+
+      `NeedsApproval` carries the subject now, so the row can name
+      the call while the question is still open. That is the division
+      the card was missing: the row says *what* is being proposed, in
+      the same words it will use once it has run, and the card says
+      only what the row cannot — the risk, any flags, the diff, and
+      the question itself. Before this the card had to be both, which
+      is why it read as a second copy of a row sitting underneath one.
+
+      `waiting`, not `running`: nothing is happening yet. A spinner
+      here would be the window claiming work it has not been allowed
+      to start.
     */
     case "needsApproval":
       return {
         ...state,
         live: promptFor(event.id, event.name, event.arguments, context),
-        blocks: state.blocks.filter(
-          (block) => !(block.kind === "tool" && block.callId === event.id)
-        ),
+        blocks: patchTool(state, event.id, (tool) => ({
+          ...tool,
+          running: false,
+          waiting: true,
+          target: event.target,
+        })).blocks,
       };
 
     /*

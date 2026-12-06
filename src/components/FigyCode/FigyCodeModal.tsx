@@ -1197,11 +1197,59 @@ export function FigyCodeModal({
               onClosePlan={closePlan}
               onPermissions={() => show("permissions")}
             />
+            {/*
+              The card used to be here, at the end of the transcript.
+
+              That was the third of three homes and it is worth
+              writing down why none of the first two worked and this
+              one did not either. In the bottom bar it shrank the
+              transcript on every question. Lifted out as an overlay
+              it covered the conversation instead. Put in the flow at
+              the end of the transcript it covered nothing — and
+              scrolled away with the work, which on a short
+              conversation left it stranded in the middle of the
+              window with a screen of nothing under it.
+
+              It is by the composer again (see `figy-bottom` below),
+              because that is where you answer: either by choosing a
+              numbered option or by typing a reason, and those two
+              should not be at opposite ends of the window. The thing
+              that made the first version bad was its size, not its
+              place — `fitProposal` caps the proposal at three lines
+              now, so the card no longer takes 40% of the window.
+            */}
           </div>
         )}
       </div>
 
       <div className="figy-bottom">
+        {/*
+          The question, where the answer is typed.
+
+          First in the bar, so it is directly above the composer and
+          directly under the transcript it came from — in the flow,
+          not over it. The bar grows by the height of the card and
+          the transcript gives up exactly that much; nothing is
+          covered, and when the answer is given the bar goes back to
+          the height it was.
+
+          The tool row up in the transcript still names the call and
+          wears its waiting mark, so the two are findable from each
+          other. The card repeats the command because it has to: it
+          is a transcript away from that row.
+        */}
+        {session.live && (
+          <div className="figy-prompt-in-flow">
+            <PromptCard
+              prompt={session.live.prompt}
+              selected={choice}
+              onSelect={setChoice}
+              onChoose={answer}
+              onDetails={() => setDialog("details")}
+            />
+          </div>
+        )}
+
         {/*
           Only while there is something to catch up with. A button that is
           always there is a button nobody reads.
@@ -1209,14 +1257,18 @@ export function FigyCodeModal({
         {!atBottom && session.blocks.length > 0 && (
           <button type="button" className="figy-to-bottom" onClick={toBottom}>
             {/*
-              The card is pinned, so a decision is never off screen —
-              what is off screen when one arrives is the work that led
-              to it, which is what you read to answer. So the pill says
-              a decision is waiting and goes to the rows it is about,
-              rather than to a card already in front of you.
+              Where the question came from, not that there is one.
+
+              While the card lived at the end of the transcript this
+              said `A decision is waiting`, because scrolled away
+              there was no other sign of it. The card is in the bar
+              now, under this pill and impossible to miss, so saying
+              so here would be a notice about something already on
+              screen. What is off screen is the call — so the offer
+              is to go to it.
             */}
             {session.live
-              ? "A decision is waiting"
+              ? "Jump to the call in question"
               : session.running
                 ? "Jump to the live answer"
                 : "Jump to the end"}{" "}
@@ -1250,27 +1302,6 @@ export function FigyCodeModal({
           </div>
         )}
 
-        {/*
-          Pinned, so the conversation does not move.
-
-          `.figy-bottom` is `flex-shrink: 0` over a `flex-1 min-h-0`
-          body, so every question used to shrink the transcript and
-          every answer grew it back — the scroll jumping twice per
-          decision, forty times a session, always just as you were
-          reading. Lifted out of the flow it costs the layout nothing:
-          one position change per session instead of one per question.
-        */}
-        {session.live && (
-          <div className="figy-prompt-pin">
-            <PromptCard
-              prompt={session.live.prompt}
-              selected={choice}
-              onSelect={setChoice}
-              onChoose={answer}
-              onDetails={() => setDialog("details")}
-            />
-          </div>
-        )}
 
         {/*
           Not while it is waiting on you.

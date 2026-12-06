@@ -14000,6 +14000,18 @@ body > .cm-api-completions .cm-completionDetail {
 }
 
 /*
+  Asked about, and holding.
+
+  The accent, over the class's colour, because it is the one row on
+  the screen that is about you: the card under it is asking, and this
+  says which call it is asking about. The dashed outline carries the
+  "not yet"; the colour carries "and it is your turn".
+*/
+.figy-tool-row.waiting .figy-tool-icon {
+  color: var(--ft-accent);
+}
+
+/*
   A call that found nothing is a third thing, and it used to look like
   a row whose result had not arrived. Quieter than a row with
   something in it, and not quiet enough to miss.
@@ -15491,13 +15503,6 @@ a.figy-view-page-url:hover {
   width: 100%;
 }
 
-.figy-proposal-head {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  margin-bottom: 8px;
-}
-
 /* ─── A call worth looking at twice ─────────────────────────────────────────
 
    The red edge, and the reason for it in words.
@@ -15538,40 +15543,14 @@ a.figy-view-page-url:hover {
   margin-top: 2px;
 }
 
-/* An icon now, the same one the row will wear once this has run. It
-   holds a 13px box like the row's does, so the card's heading and the
-   transcript's rows share a left edge. */
-.figy-prompt-glyph {
-  display: flex;
-  align-items: center;
-  flex: none;
-  width: 16px;
-  height: 13px;
-  transform: translateY(2px);
-  color: var(--figy-teal);
-}
+/* The card's own headline used to be styled here.
 
-.figy-prompt-glyph.bash {
-  color: var(--figy-amber);
-}
-
-.figy-prompt-glyph.question,
-.figy-prompt-glyph.plan {
-  color: var(--ft-accent-hover);
-}
-
-.figy-prompt-title {
-  color: var(--ft-text);
-  font-weight: 700;
-}
-
-.figy-prompt-path {
-  color: var(--ft-text-secondary);
-}
-
-.figy-prompt-sub {
-  color: var(--ft-text-muted);
-}
+   `.figy-prompt-glyph` and its three colours, `.figy-prompt-title`,
+   `.figy-prompt-path` and `.figy-prompt-sub` dressed `ProposalHead`
+   deliberately in the transcript row's weights, so that what was
+   approved and what happened looked like one object. They are gone
+   with the component: the card sits under the real row now, and the
+   head was a drawing of it. */
 
 .figy-prompt-command {
   display: flex;
@@ -15956,38 +15935,51 @@ a.figy-view-page-url:hover {
   border-color: var(--ft-accent);
 }
 
-/* ─── The question, pinned ──────────────────────────────────────────────────
+/* ─── The question, above the composer ──────────────────────────────────────
 
-   Lifted out of the flow, so asking costs the layout nothing.
+   The card is the first thing in the bottom bar, and getting here
+   took four tries. The three that failed are worth keeping, because
+   each one is a reasonable-sounding idea this is the answer to.
 
-   `.figy-bottom` is `flex-shrink: 0` over a `flex-1 min-h-0` body, so
-   while the card lived inside it every question shrank the transcript
-   and every answer grew it back — the scroll jumping twice per
-   decision, forty times a session, always just as something was being
-   read. Hanging it off the top of the composer costs one position
-   change per session instead of one per question.
+   1. Inside `.figy-bottom`, unbounded. The bar is `flex-shrink: 0`
+      over a `flex-1 min-h-0` body, so a card carrying a 200-line
+      diff shrank the transcript by up to 40% of the window and the
+      answer grew it back: the scroll jumping twice per decision.
 
-   It floats over the last rows of the transcript rather than beside
-   them. That is the trade, and it is the right way round: those rows
-   are the call being proposed, and they are still there the moment it
-   is answered.
+   2. Hung off the top of the composer as an overlay, to stop the
+      jumping. It stopped the jumping by covering the conversation
+      instead, once per question — six times on a turn with six
+      commands. Consent behaving like a modal was the complaint.
+
+   3. In the flow at the end of the transcript. Covered nothing, and
+      scrolled with the work: on a short conversation that left the
+      question stranded mid-window with a screenful of nothing under
+      it, a long way from the box you answer it in.
+
+   So it is back where it started, with the thing that was actually
+   wrong fixed. (1) failed on the card's *size*, not its place —
+   `fitProposal` now caps the proposal at three lines and sends
+   anything longer to ⌘D, so there is no 200-line card left to shrink
+   the transcript with. The bar grows by a bounded amount, gives it
+   back on the answer, and the question sits where both ways of
+   answering it are: the numbered list, and the composer under it.
+
+   The tool row stays up in the transcript wearing its waiting mark,
+   so the call and the question about it can be found from each
+   other, and the pill offers to go to the call rather than
+   announcing a card that is already on screen.
    ──────────────────────────────────────────────────────────────────────────── */
 
-.figy-prompt-pin {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 100%;
-  padding: 0 22px 9px;
-  /* The padded gutter is not a surface; only the card itself takes a
-     click, so the transcript beside it stays scrollable. */
-  pointer-events: none;
-}
+/*
+  The composer's own 2px, so the card's left edge lines up with the
+  box the alternative answer is typed into.
 
-.figy-prompt-pin > * {
-  pointer-events: auto;
-  /* It is in front of the transcript now, and has to read that way. */
-  box-shadow: 0 10px 30px -12px rgba(0, 0, 0, 0.7);
+  No shadow and no lift. It is in the bar, not in front of it, and a
+  drop shadow on something sitting in the flow is a surface
+  pretending to float.
+*/
+.figy-prompt-in-flow {
+  margin-left: 2px;
 }
 
 /* ─── The bottom of the window ───────────────────────────────────────────── */
@@ -15997,7 +15989,6 @@ a.figy-view-page-url:hover {
   flex-direction: column;
   gap: 9px;
   flex-shrink: 0;
-  /* The pinned card hangs off the top of this. */
   position: relative;
   padding: 11px 22px 13px;
   background: var(--ft-bg);
@@ -18231,10 +18222,6 @@ a.figy-view-page-url:hover {
   box-shadow: 0 -10px 22px -20px rgba(15, 23, 42, 0.22);
 }
 
-.light .figy-prompt-pin > * {
-  box-shadow: 0 10px 30px -12px rgba(15, 23, 42, 0.2);
-}
-
 .light .figy-dialog {
   box-shadow: 0 18px 44px -14px rgba(15, 23, 42, 0.2);
 }
@@ -18420,18 +18407,20 @@ a.figy-view-page-url:hover {
   flex-direction: column;
   gap: 7px;
   flex-shrink: 0;
-  /* The pinned card hangs off the top of this, as in the window. */
   position: relative;
   padding: 8px;
   border-top: 1px solid var(--ft-border-subtle);
   background: var(--ft-bg);
 }
 
-/* The column's gutter is narrower than the window's, and the pin's
-   padding has to match the bottom bar it hangs off or the card sits
-   inset from the composer under it. */
-.figy-panel-bottom .figy-prompt-pin {
-  padding: 0 8px 7px;
+/* The column has no gutter to spare: at 320px the card takes the
+   full width, as every other block in this column does. The gap
+   under it is a margin rather than the bar's own `gap`, because this
+   bar has no `display: flex` to hang one on and giving it one would
+   re-space four things to fix the spacing of one. */
+.figy-panel-bottom .figy-prompt-in-flow {
+  margin-left: 0;
+  margin-bottom: 8px;
 }
 
 /*

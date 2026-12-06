@@ -474,20 +474,38 @@ test("approving a plan is what lifts plan mode, and only approving it", () => {
   assert.equal(modeAfterPlan(NONE_OF_THESE), null);
 });
 
-test("the row makes way for the card, and comes back when it is answered", () => {
-  // A spinner labelled `Bash` with nothing beside it, directly above
-  // a card naming the command, the folder and the question: the same
-  // call said twice, and the card is the better of the two.
+test("the row names the call while the card asks about it", () => {
+  // The row used to be deleted for the duration, because it would
+  // have read `Bash` with nothing beside it: the command arrives on
+  // `toolRunning`, which only fires after a yes. The card had to
+  // carry the command itself, and once the card moved into the
+  // transcript that made it a second copy of a row.
+  //
+  // `needsApproval` carries the subject now, so the two divide the
+  // work: the row says what is being proposed, the card says only
+  // what the row cannot.
   let state = play(
     { kind: "toolStarted", id: "t1", name: "bash" },
-    { kind: "needsApproval", id: "t1", name: "bash", arguments: { cmd: "tree -a" } }
+    {
+      kind: "needsApproval",
+      id: "t1",
+      name: "bash",
+      arguments: { cmd: "tree -a" },
+      target: "tree -a",
+    }
   );
-  assert.equal(
-    state.blocks.filter((block) => block.kind === "tool").length,
-    0,
-    "the card is standing in its place"
-  );
+  const asked = state.blocks.find((block) => block.kind === "tool");
+  assert.ok(asked && asked.kind === "tool", "the row stays");
+  assert.equal(asked.tool.target, "tree -a", "and it names the call before it is allowed");
+
+  // Not a spinner. Nothing is happening: a turn waiting on a person
+  // is not a turn doing work, and a row that span would be the window
+  // claiming it had started something it had not been allowed to.
+  assert.equal(asked.tool.running, false);
+  assert.equal(asked.tool.waiting, true);
+
   assert.ok(state.live);
+  assert.equal(state.live?.id, "t1", "and the card is about that row");
 
   state = applyEvent(state, {
     kind: "toolRunning",
@@ -497,9 +515,15 @@ test("the row makes way for the card, and comes back when it is answered", () =>
     why: "listing the tree",
   });
   const row = state.blocks.find((block) => block.kind === "tool");
-  assert.ok(row && row.kind === "tool", "and it is back the moment it is allowed");
+  assert.ok(row && row.kind === "tool");
+  assert.equal(
+    state.blocks.filter((block) => block.kind === "tool").length,
+    1,
+    "one row throughout — saying yes does not add a second"
+  );
   assert.equal(row.tool.target, "tree -a");
-  assert.equal(row.tool.running, true);
+  assert.equal(row.tool.running, true, "and it starts the moment it is allowed");
+  assert.ok(!row.tool.waiting);
 });
 
 /* ─── A tool that takes two minutes ────────────────────────────────────────── */

@@ -133,7 +133,14 @@ export type TurnEvent =
   | { kind: "toolProgress"; id: string; line: string }
   | { kind: "toolFailed"; id: string; name: string; error: string }
   | { kind: "toolRefused"; id: string; name: string; reason: string }
-  | { kind: "needsApproval"; id: string; name: string; arguments: Record<string, unknown> }
+  | {
+      kind: "needsApproval";
+      id: string;
+      name: string;
+      arguments: Record<string, unknown>;
+      /** What the row says while the card waits. See `subject_of`. */
+      target: string;
+    }
   /** A question of the model's own, from `ask_user`. */
   | {
       kind: "askingUser";
