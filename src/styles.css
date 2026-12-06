@@ -14843,12 +14843,23 @@ body > .cm-api-completions .cm-completionDetail {
   white-space: nowrap;
 }
 
+/* `inline-flex`, not `flex`: it is a link now, and a full-width row
+   is a click target stretching across empty space to the right of a
+   short host. The box ends where the address does. */
 .figy-view-result-url {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: 5px;
   color: var(--figy-violet);
   font-size: 10.5px;
+  text-decoration: none;
+}
+
+/* On the `a`, not the class: a URL the opener would refuse is drawn
+   as a span, and a span that underlines on hover is a link that does
+   nothing. */
+a.figy-view-result-url:hover {
+  text-decoration: underline;
 }
 
 .figy-view-snippet {
@@ -14914,7 +14925,8 @@ body > .cm-api-completions .cm-completionDetail {
   text-decoration: none;
 }
 
-.figy-view-page-url:hover {
+/* As above: the `a` underlines, the fallback span does not. */
+a.figy-view-page-url:hover {
   text-decoration: underline;
 }
 

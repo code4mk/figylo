@@ -3,6 +3,7 @@ import { Terminal as XTerm } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { listenToSelf } from "../../services/windows";
+import { openExternal } from "../../services/external-url";
 import { SearchAddon } from "@xterm/addon-search";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { invoke } from "@tauri-apps/api/core";
@@ -697,11 +698,7 @@ export function Terminal({ instanceId, isActive, initialCwd, onSessionCreated, o
     const fitAddon = new FitAddon();
     const searchAddon = new SearchAddon();
     const unicode11Addon = new Unicode11Addon();
-    const webLinksAddon = new WebLinksAddon((_event, uri) => {
-      invoke("plugin:shell|open", { path: uri }).catch(() => {
-        window.open(uri, "_blank");
-      });
-    });
+    const webLinksAddon = new WebLinksAddon((_event, uri) => openExternal(uri));
 
     xterm.loadAddon(fitAddon);
     xterm.loadAddon(searchAddon);

@@ -51,6 +51,11 @@
  * is none — a line number that looks like a control and does nothing
  * is worse than a line number.
  *
+ * A URL is the same idea with a different destination and no prop,
+ * because every surface opens the browser the same way. `WebLink`
+ * keeps the `href` for "copy link address" and takes the click, since
+ * a navigation honoured in a webview replaces the app with the page.
+ *
  * ## What is deliberately not here
  *
  * **`read`'s gutter does not link.** Two hundred numbered lines is
@@ -64,6 +69,7 @@ import { useState } from "react";
 import { AlertCircle, AlertTriangle, Code2, ExternalLink, Folder, Info } from "lucide-react";
 
 import { Markdown } from "../Updates/Markdown";
+import { externalUrl, openExternal } from "../../services/external-url";
 import { formatCost } from "../../services/figycode-blocks";
 import type {
   ChangedFile,
@@ -128,6 +134,46 @@ function GoTo({
     >
       {children}
     </button>
+  );
+}
+
+/**
+ * A URL, as a link out of the app.
+ *
+ * Still an `<a href>`, for the one thing a button cannot do: the
+ * context menu's "copy link address", which is what somebody wants
+ * from a search result about half the time. But the click is taken,
+ * because this is a webview — honouring the navigation would replace
+ * FigyCode with the page, in a window that has no address bar and no
+ * way back. `openExternal` refuses anything that is not plainly the
+ * web, so a page that declared a `javascript:` URL gets drawn and
+ * ignored rather than drawn and run.
+ */
+function WebLink({
+  url,
+  className,
+  children,
+}: {
+  url: string;
+  className: string;
+  children: React.ReactNode;
+}) {
+  const safe = externalUrl(url);
+  if (!safe) return <span className={className}>{children}</span>;
+  return (
+    <a
+      className={className}
+      href={safe}
+      title={url}
+      onClick={(e) => {
+        e.preventDefault();
+        // As in `GoTo`: the row behind this is a toggle.
+        e.stopPropagation();
+        openExternal(safe);
+      }}
+    >
+      {children}
+    </a>
   );
 }
 
@@ -442,10 +488,10 @@ function Results({ items }: { items: WebResult[] }) {
             <span className="figy-view-result-title">{result.title}</span>
             {result.published && <span className="figy-view-date">{result.published}</span>}
           </div>
-          <div className="figy-view-result-url">
+          <WebLink url={result.url} className="figy-view-result-url">
             <ExternalLink size={10} strokeWidth={1.75} aria-hidden />
             {host(result.url)}
-          </div>
+          </WebLink>
           {result.snippet && <div className="figy-view-snippet">{result.snippet}</div>}
         </div>
       ))}
@@ -529,16 +575,10 @@ function PageView({
     <div className="figy-view">
       <div className="figy-view-page-head">
         {title && <div className="figy-view-page-title">{title}</div>}
-        <a
-          className="figy-view-page-url"
-          href={url}
-          target="_blank"
-          rel="noreferrer noopener"
-          title={url}
-        >
+        <WebLink url={url} className="figy-view-page-url">
           <ExternalLink size={10} strokeWidth={1.75} aria-hidden />
           {host(url)}
-        </a>
+        </WebLink>
       </div>
       {body.length > 0 && <div className="figy-view-page-body">{body.join("\n")}</div>}
       {more > 0 && (

@@ -467,10 +467,22 @@ than forbidding the work.
       rather than added to the model's: folding them together makes a
       search-heavy session look like an expensive model, and the two are
       bought from different people
-- [ ] Locations in a `definition` or `references` result, and URLs in a
-      search result, are text. Clicking a `path:line` to open the editor
-      there, and a URL to open the browser window, is the obvious next
-      thing the transcript should do
+- [x] Locations in a `definition` or `references` result are text.
+      Clicking a `path:line` to open the editor there is the obvious
+      next thing the transcript should do. *Done in the redesign's
+      phase 7, as `figycode-open.ts` and `GoTo` — the path a tool
+      prints is relative and only the surface knows the root, so the
+      pure half resolves it and the surface routes it: `openPath` in
+      the panel, `editor://open-path` from the window*
+- [x] URLs in a search result or a fetched page, the same. They open
+      the browser rather than the editor, through one helper rather
+      than a prop, because every surface opens the browser the same
+      way. *Found on the way: the page view's URL was an `<a
+      target="_blank">`, which in a webview is a navigation that
+      replaces the app with the page; the three terminals had always
+      known that and each inlined the same two lines of shell opener.
+      One `openExternal`, and a scheme check in front of it, because
+      the URL came from a page rather than from a person*
 
 ---
 

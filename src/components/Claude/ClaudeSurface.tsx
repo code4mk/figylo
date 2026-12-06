@@ -3,7 +3,7 @@ import { Terminal as XTerm } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { WebLinksAddon } from "@xterm/addon-web-links";
-import { invoke } from "@tauri-apps/api/core";
+import { openExternal } from "../../services/external-url";
 import {
   closeTerminalSession,
   resizeTerminalSession,
@@ -160,11 +160,7 @@ export function ClaudeSurface({
 
       const fitAddon = new FitAddon();
       const unicode11 = new Unicode11Addon();
-      const webLinks = new WebLinksAddon((_event, uri) => {
-        invoke("plugin:shell|open", { path: uri }).catch(() => {
-          window.open(uri, "_blank");
-        });
-      });
+      const webLinks = new WebLinksAddon((_event, uri) => openExternal(uri));
 
       xterm.loadAddon(fitAddon);
       xterm.loadAddon(unicode11);
