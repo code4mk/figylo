@@ -146,6 +146,60 @@ pub fn compaction_split(history: &[Message], keep_turns: usize) -> Option<usize>
 /// `Bash` with nothing next to it, which is the one case where the
 /// row has to carry the subject: while a card is asking about it,
 /// there is no result yet for the window's own copy to read.
+/// As much of a message as is worth sending to have it named.
+///
+/// Counted in `char`s, which is both what keeps the cost honest for a
+/// prompt written in Bengali and what stops the slice landing in the
+/// middle of one. The opening is what carries the subject — a question
+/// says what it is about in its first sentence, and the forty lines of
+/// pasted log underneath it do not.
+fn clip_for_name(message: &str, chars: usize) -> String {
+    let trimmed = message.trim();
+    if trimmed.chars().count() <= chars {
+        return trimmed.to_string();
+    }
+    trimmed.chars().take(chars).collect::<String>().trim_end().to_string()
+}
+
+/// A model's answer, made safe to put in a list.
+///
+/// Models asked for a bare title hand one back wrapped in quotes,
+/// prefixed with `Title:`, or as a paragraph beginning "Sure — how
+/// about…". The first is cosmetic, the second is cosmetic, and the
+/// third is the one that matters: a sentence where a name was asked
+/// for is not a name, and it is better to keep the first thing the
+/// person typed than to put the model's chatter in the list.
+///
+/// So: first line only, stripped of the wrappers, and rejected if what
+/// is left is empty or too long to be a title at all.
+fn tidy_name(answer: &str) -> Option<String> {
+    let line = answer.lines().map(str::trim).find(|line| !line.is_empty())?;
+    let line = line
+        .trim_start_matches("Title:")
+        .trim_start_matches("title:")
+        .trim()
+        .trim_matches(|c| c == '"' || c == '\'' || c == '`' || c == '*')
+        .trim_end_matches('.')
+        .trim();
+    /*
+      Two bars, and the second one was bought by a test.
+
+      Eight words is a little over the six that were asked for: slack
+      for a model that padded the answer, tight enough that a sentence
+      does not become the name of the conversation. It started at
+      twelve, and twelve let `Sure! Here are some names you might
+      consider for this conversation:` through at eleven.
+
+      So also: a name does not end in a colon. That is the shape of a
+      lead-in to a list — the commonest way this answer goes wrong —
+      and no title anybody would type ends that way.
+    */
+    if line.is_empty() || line.ends_with(':') || line.split_whitespace().count() > 8 {
+        return None;
+    }
+    Some(line.to_string())
+}
+
 fn subject_of(arguments: &Value) -> String {
     for key in [
         "cmd", "command", "path", "pattern", "url", "query", "prompt", "from", "id",
@@ -660,6 +714,19 @@ pub struct Session {
     /// thirty carrying thirty freshness lines, most of them contradicting
     /// each other.
     seed: Option<String>,
+    /// What this conversation is called. See `Snapshot::name`.
+    ///
+    /// Set from the first thing asked the moment it is asked, so a
+    /// conversation that crashes in its first turn is still something
+    /// you can find in the list; replaced by `name_it` once the model
+    /// has an exchange to name, and by a person typing one whenever
+    /// they like.
+    name: Option<String>,
+    /// Whether the model has already been asked for a name, so a turn
+    /// that fails to produce one does not ask again on every turn after
+    /// it. Not stored: a conversation reaches this once, in its first
+    /// turn, and a resumed one is past it by definition.
+    named: bool,
     history: Vec<Message>,
     turn: u32,
 }
@@ -673,6 +740,8 @@ impl Session {
             config,
             system: system.into(),
             seed: None,
+            name: None,
+            named: false,
             history: Vec::new(),
             offered: BTreeSet::new(),
             tools: None,
@@ -711,6 +780,7 @@ impl Session {
             turn: self.turn,
             spent: self.spent,
             context_used: self.context_used,
+            name: self.name.clone(),
         }
     }
 
@@ -741,6 +811,17 @@ impl Session {
             // would also put today's branch in the middle of a conversation
             // held yesterday, dated as if it had been there all along.
             seed: None,
+            // Unlike the seed, this one does come back: a name is a
+            // fact about the conversation rather than about the day it
+            // was held, and a resumed session that forgot it would
+            // write the first line of the first message over it on the
+            // next save.
+            name: snapshot.name,
+            // A conversation on its way back in has had its first turn
+            // and whatever name came of it. Asking again would spend a
+            // request to rename something somebody may have renamed on
+            // purpose.
+            named: true,
             history: snapshot.history,
             spent: snapshot.spent,
             context_used: snapshot.context_used,
@@ -984,6 +1065,94 @@ impl Session {
         Ok(true)
     }
 
+    /// What this conversation is called, as it stands.
+    pub fn name(&self) -> Option<&str> {
+        self.name.as_deref()
+    }
+
+    /// Gives it the name a person typed.
+    pub fn rename(&mut self, title: &str) {
+        let title = title.trim();
+        if !title.is_empty() {
+            self.name = Some(title.to_string());
+        }
+    }
+
+    /// Whether the model has yet to be asked for a name.
+    ///
+    /// One user message is the moment: there is an exchange to name and
+    /// there has only ever been one, so this is true exactly once per
+    /// conversation and the caller does not have to remember whether it
+    /// has already asked.
+    pub fn wants_a_name(&self) -> bool {
+        !self.named && self.history.iter().filter(|m| m.role == Role::User).count() == 1
+    }
+
+    /// Asks the model what this conversation should be called.
+    ///
+    /// The second place the agent talks to the provider about something
+    /// other than the user's task — `compact` is the first, and this is
+    /// written the same way and for the same reason: a separate request
+    /// with no tools, rather than an instruction bolted onto a turn
+    /// where it would end up in the transcript and in the cached prefix
+    /// of every request after it.
+    ///
+    /// **What it costs.** One request, once per conversation, carrying
+    /// a clipped copy of two messages rather than the history — a few
+    /// hundred tokens and no tool definitions, which is the cheapest
+    /// request this app makes. It buys a list somebody can read: the
+    /// alternative is eighteen rows of `fix the thing in the panel` and
+    /// `now the other one`, which is what the first line of a first
+    /// message usually is.
+    ///
+    /// Failure is silent on purpose. The conversation already has a
+    /// name — the first thing asked — so there is nothing to tell
+    /// anybody and nothing to retry: a provider that was down when the
+    /// first turn ended has no bearing on a list of old conversations.
+    pub async fn name_it(&mut self, provider: &impl Provider) -> Option<String> {
+        self.named = true;
+
+        let asked = self
+            .history
+            .iter()
+            .find(|m| m.role == Role::User)
+            .map(|m| clip_for_name(&m.content, 800))?;
+        let answered = self
+            .history
+            .iter()
+            .find(|m| m.role == Role::Assistant && !m.content.trim().is_empty())
+            .map(|m| clip_for_name(&m.content, 400))
+            .unwrap_or_default();
+
+        let (events, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let (_cancel, cancel_rx) = oneshot::channel();
+        let answer = provider
+            .complete(
+                TurnRequest {
+                    messages: vec![Message::user(format!(
+                        "Name this conversation so somebody can find it in a list later.\n\n\
+                         Asked:\n{asked}\n\nAnswered:\n{answered}\n\n\
+                         Reply with the name and nothing else: at most six words, no quotes, \
+                         no trailing full stop, no prefix like \"Title:\". Name the work, not \
+                         the exchange — \"Fix the resume list titles\", not \"A question about \
+                         titles\"."
+                    ))],
+                    // No tools. This is not a turn, and offering them
+                    // invites the model to go and look at the project
+                    // before answering a question about two messages.
+                    tools: Value::Array(Vec::new()),
+                },
+                events,
+                cancel_rx,
+            )
+            .await
+            .ok()?;
+
+        let title = tidy_name(&answer.content)?;
+        self.name = Some(title.clone());
+        Some(title)
+    }
+
     /// Answers any tool call left hanging, so the conversation can
     /// still be sent.
     ///
@@ -1134,6 +1303,30 @@ impl Session {
             Some(seed) => format!("{seed}\n\n{prompt}"),
             None => prompt.to_string(),
         };
+        /*
+          Named from the unseeded prompt, here, before anything can go
+          wrong with the turn.
+
+          The same mistake the seed caused in the resume list is
+          avoidable twice over: the list used to read the first line of
+          the stored message — which is the seed's first line, the
+          branch — and now the name is taken from `prompt`, which is
+          the person's own words and has never had the seed on it.
+
+          Taken at the first message rather than at the end of the
+          turn, because a turn that crashes, is interrupted or runs out
+          of budget still produces a conversation in the list, and `git:
+          on main` is no better a name for that one than for any other.
+          `name_it` improves on it a moment later.
+        */
+        if self.name.is_none() {
+            let first = prompt
+                .lines()
+                .map(str::trim)
+                .find(|line| !line.is_empty())
+                .unwrap_or("");
+            self.name = (!first.is_empty()).then(|| first.to_string());
+        }
         self.history.push(Message::user_seeing(seeded, images));
         let pick = picker.tools_for(prompt).await;
         let mut picker_cost = pick.cost_usd;
@@ -1979,6 +2172,103 @@ mod tests {
         assert!(events
             .iter()
             .any(|e| matches!(e, TurnEvent::Finished { reason } if reason == "stop")));
+    }
+
+    #[test]
+    fn a_model_that_answers_with_a_title_and_nothing_else_is_taken_as_it_is() {
+        assert_eq!(tidy_name("Fix the resume list titles").unwrap(), "Fix the resume list titles");
+    }
+
+    #[test]
+    fn the_wrappers_a_model_puts_round_a_title_come_off() {
+        assert_eq!(tidy_name("\"Fix the resume list\"").unwrap(), "Fix the resume list");
+        assert_eq!(tidy_name("Title: Fix the resume list").unwrap(), "Fix the resume list");
+        assert_eq!(tidy_name("**Fix the resume list**").unwrap(), "Fix the resume list");
+        assert_eq!(tidy_name("Fix the resume list.").unwrap(), "Fix the resume list");
+    }
+
+    #[test]
+    fn a_sentence_where_a_title_was_asked_for_is_not_a_title() {
+        /*
+          The case that matters: a model that opens with "Sure, here
+          are a few ideas…" would otherwise become the name of the
+          conversation, which is worse than the first thing the person
+          typed. Refused, and the caller keeps what it had.
+        */
+        assert!(tidy_name(
+            "Sure! Here are a few options you might like for naming this conversation:"
+        )
+        .is_none());
+        assert!(tidy_name("   ").is_none());
+        assert!(tidy_name("").is_none());
+    }
+
+    #[tokio::test]
+    async fn the_first_thing_asked_names_the_conversation_before_the_turn_can_fail() {
+        let ctx = scratch("named-early");
+        let provider = answers(vec![text_turn("Here is the answer.")]);
+        let mut session = session(Mode::Ask);
+
+        let (result, _) = run(&mut session, &provider, &Yes, &ctx, None).await;
+        assert!(result.is_ok());
+        assert_eq!(session.name(), Some("do the thing"));
+    }
+
+    #[tokio::test]
+    async fn the_model_is_asked_for_a_name_once_and_its_answer_is_kept() {
+        let ctx = scratch("named-by-model");
+        let provider = answers(vec![
+            text_turn("Here is the answer."),
+            // The naming request, which is the second thing this
+            // provider is asked for.
+            text_turn("Fix the resume list titles"),
+        ]);
+        let mut session = session(Mode::Ask);
+
+        let (result, _) = run(&mut session, &provider, &Yes, &ctx, None).await;
+        assert!(result.is_ok());
+
+        assert!(session.wants_a_name(), "one user message in, nothing has named it yet");
+        session.name_it(&provider).await;
+        assert_eq!(session.name(), Some("Fix the resume list titles"));
+
+        // And not again: the flag is what stops a failed naming
+        // request being retried on every turn for the rest of the
+        // conversation.
+        assert!(!session.wants_a_name());
+    }
+
+    #[tokio::test]
+    async fn a_name_the_model_will_not_give_leaves_the_one_it_had() {
+        let ctx = scratch("named-badly");
+        let provider = answers(vec![
+            text_turn("Here is the answer."),
+            text_turn("Sure! Here are some names you might consider for this conversation:"),
+        ]);
+        let mut session = session(Mode::Ask);
+
+        let (result, _) = run(&mut session, &provider, &Yes, &ctx, None).await;
+        assert!(result.is_ok());
+        session.name_it(&provider).await;
+
+        assert_eq!(session.name(), Some("do the thing"));
+    }
+
+    #[tokio::test]
+    async fn a_name_somebody_typed_is_the_one_that_is_kept() {
+        let ctx = scratch("renamed");
+        let provider = answers(vec![text_turn("Here is the answer.")]);
+        let mut session = session(Mode::Ask);
+        let (_, _) = run(&mut session, &provider, &Yes, &ctx, None).await;
+
+        session.rename("  The Linux build  ");
+        assert_eq!(session.name(), Some("The Linux build"));
+        assert_eq!(session.snapshot("/repo").title(), "The Linux build");
+
+        // Blank is not a rename. The way back to the old name is not a
+        // row with nothing on it.
+        session.rename("   ");
+        assert_eq!(session.name(), Some("The Linux build"));
     }
 
     #[tokio::test]

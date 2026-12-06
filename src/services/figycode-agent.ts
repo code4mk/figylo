@@ -958,6 +958,19 @@ export function agentResume(surface: Surface, sessionId: string): Promise<Resume
   return invoke<Resumed>("agent_resume", { surface, sessionId });
 }
 
+/**
+ * Gives a stored conversation the name somebody typed for it.
+ *
+ * The model writes one after the first turn and it is usually right;
+ * this is for the times it is not, and for the long-running task
+ * somebody wants to be able to find by the name they think of it by.
+ * Rejected by the backend if the name is blank — a row with no words on
+ * it cannot be picked out of a list.
+ */
+export function agentRenameConversation(sessionId: string, title: string): Promise<void> {
+  return invoke("agent_rename_conversation", { sessionId, title });
+}
+
 /** Removes a stored conversation. What is on screen stays on screen. */
 export function agentForgetConversation(sessionId: string): Promise<void> {
   return invoke("agent_forget_conversation", { sessionId });

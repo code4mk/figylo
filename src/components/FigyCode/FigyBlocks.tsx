@@ -14,40 +14,24 @@
  */
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+/*
+  Six icons, where there were twenty-eight.
+
+  Twenty-two of them were the per-tool table on the tool row, which is
+  a dot now — the transcript draws pictures only where there are no
+  words for the thing, and a tool row's words are the whole row.
+*/
 import {
   AlertCircle,
   AlertTriangle,
-  ArrowRight,
-  Bot,
   ChevronRight,
-  CircleDashed,
-  Crosshair,
-  FilePlus,
-  FileSearch,
-  FileText,
-  Folder,
-  GitBranch,
-  GitCommitHorizontal,
-  Globe,
-  Hammer,
-  History,
   Info,
-  Link,
-  ListChecks,
-  Map,
-  MessageCircleQuestion,
-  PenLine,
-  Search,
-  ShieldOff,
   Sparkles,
   Square,
-  Terminal,
-  Trash2,
   type LucideIcon,
 } from "lucide-react";
 import { Markdown } from "../Updates/Markdown";
 import { CopyButton, CopyHost } from "../Shared/CopyButton";
-import { Spinner } from "../Shared/Spinner";
 import { Coloured, useHighlight, Writing } from "./Coloured";
 import { splitReasoning, gist } from "../../services/figycode-reasoning";
 import { ToolViewBody, viewAsText, type OpenAt } from "./FigyToolViews";
@@ -219,70 +203,27 @@ export function Diff({
 /* ─── A tool call ─────────────────────────────────────────────────────────── */
 
 /**
- * One icon per tool, and the colour comes from somewhere else.
+ * The mark every tool row leads with: one dot, the same on all of them.
  *
- * This was two hollow and three filled Unicode glyphs — `◇ ◆` — chosen
- * so the shape would say whether anything changed. The idea was right
- * and the execution had two problems. The glyphs render at different
- * weights and baselines on every platform at 10px, and the mapping
- * behind them was a five-value guess the window made for itself,
- * which defaulted twelve read-only tools into the mark that means
- * *this changed something*.
+ * There was a table here mapping thirty tools to thirty lucide icons,
+ * and four permission classes to four colours — a `FileText` in grey
+ * for a read, a `PenLine` in teal for an edit, a `Terminal` in amber
+ * for a command. It was built to say *what kind of work* and *what it
+ * does to the world* without reading the row, and what it actually
+ * produced was a column of small coloured pictures down the left of
+ * the transcript, every one of them competing with the sentence
+ * beside it that says the same thing in words.
  *
- * So the icon says **what kind of work** and the colour says **what it
- * does to the world** — and the colour comes from the backend's own
- * `Class`, the thing the permission model already runs on. Two signals
- * that cannot disagree with each other, because neither is invented
- * here.
+ * The words win. `Edit  fixing the path check` does not need a pen
+ * drawn next to it, and a reader scanning for the call that failed
+ * was scanning past teal, amber and violet to find the red one.
  *
- * `lucide-react` is already a dependency and is used throughout the
- * rest of the app, so this costs nothing and finally makes the
- * transcript look like the same program as the window around it.
+ * So: a dot. It marks where a row starts, it is the same shape in
+ * every state so nothing is ever swapped out mid-call, and the only
+ * colour it takes is one that means something — a failure, or a
+ * question waiting on you. It breathes while the call runs and goes
+ * still when it ends, which is the whole of what the spinner was for.
  */
-const ICON: Record<string, LucideIcon> = {
-  read: FileText,
-  ls: Folder,
-  grep: Search,
-  // Finding a file by its name rather than its contents.
-  glob: FileSearch,
-  definition: Crosshair,
-  references: Crosshair,
-  diagnostics: AlertTriangle,
-  edit: PenLine,
-  write: FilePlus,
-  move: ArrowRight,
-  delete: Trash2,
-  bash: Terminal,
-  bash_output: Terminal,
-  bash_wait: Terminal,
-  bash_kill: Square,
-  git_status: GitBranch,
-  git_diff: GitBranch,
-  git_log: History,
-  git_blame: History,
-  git_show: GitCommitHorizontal,
-  git_commit: GitCommitHorizontal,
-  search_web: Globe,
-  fetch_url: Link,
-  todo_write: ListChecks,
-  ask_user: MessageCircleQuestion,
-  plan: Map,
-  task: Bot,
-};
-
-/** A tool nothing recognises, which is a model inventing one. */
-const UNKNOWN_ICON = Hammer;
-
-/**
- * A tool's icon, for anything that draws one.
- *
- * Exported because the approval card needs the same answer: the mark
- * on "may I edit this file?" should be the mark on the row that
- * appears when you say yes.
- */
-export function iconFor(tool: string): LucideIcon {
-  return ICON[tool] ?? UNKNOWN_ICON;
-}
 
 /**
  * Views that print their own subject, so a headline above them is a
@@ -403,8 +344,6 @@ export function ToolCall({
             ? "empty"
             : "done";
 
-  const Icon = iconFor(tool.tool);
-
   return (
     <div className={`figy-tool ${state}`}>
       <button
@@ -417,26 +356,22 @@ export function ToolCall({
         aria-expanded={expandable ? open : undefined}
       >
         {/*
-          Column one: which tool, and never anything else.
+          Column one: a dot, and nothing is ever swapped into it.
 
           It used to be column one *and* the state — a ring while the
           call ran, then a dashed circle, an alert, a shield or the
           tool's own glyph when it ended — so the leftmost mark on
           every row changed shape and colour at the moment the work
-          finished. A dozen rows doing that down a transcript is a
-          column that twitches while you are reading the one above it,
-          and the thing it twitched *away* from was the only mark that
-          said what the call was.
+          finished. A dozen rows doing that is a column that twitches
+          while you read the one above it.
 
-          So the glyph is the tool's, from the first frame to the
-          last, and the state lives in column four where the clock and
-          the caret already are. Colour still carries the outcome
-          here — red for a failure, the accent for a question waiting
-          on you — because colour can change without moving anything.
+          One element now, in every state. The call starting does not
+          replace it, the call ending does not replace it: it breathes
+          while the work is happening and is still when it is not, and
+          that is the only difference between a row mid-flight and a
+          row that is done.
         */}
-        <span className="figy-tool-icon" aria-hidden>
-          <Icon size={13} strokeWidth={1.75} />
-        </span>
+        <span className={`figy-tool-dot ${state}`} aria-hidden />
 
         {/* Column two: the verb, in a column of its own so twenty
             rows start their subject in the same place. */}
@@ -491,24 +426,17 @@ export function ToolCall({
         </span>
 
         {/*
-          Column four: the numbers and the state, right-aligned and
-          tabular, so the carets line up down the edge of a run of
-          calls.
+          Column four: the numbers, right-aligned and tabular, so the
+          carets line up down the edge of a run of calls.
 
-          The state mark sits here rather than in column one because
-          this column is already where a row changes while you watch
-          it — the clock ticks, the counts land when the call returns.
-          One more thing appearing and going beside them reads as part
-          of that, where the same change on the left edge read as the
-          row rebuilding itself.
-
-          A dashed circle while it waits: the outline of a mark with
-          nothing in it yet, which is the honest shape for a call that
-          has been asked about and not allowed to start. The failure
-          and the refusal keep glyphs of their own, so the two are
-          told apart by shape and not only by colour — a refusal is
-          plan mode working, and somebody who cannot tell the reds
-          from the greys should still see that it is not a crash.
+          The state glyphs that briefly lived here — a spinner, a
+          dashed circle, an alert, a shield — have gone back to being
+          one thing in column one. Four marks for four states is four
+          shapes to learn for facts the row is already carrying: the
+          clock below says it is running, the error line below says it
+          failed, the card below says it is asking. The dot only has
+          to say *which* of those is going on, and a colour does that
+          without adding a picture to every row.
         */}
         <span className="figy-tool-scale">
           {tool.added !== undefined && <span className="figy-add">+{tool.added}</span>}
@@ -517,23 +445,6 @@ export function ToolCall({
           {state === "running" && seconds > 0 && (
             <span className="figy-tool-seconds">{formatElapsed(seconds * 1000)}</span>
           )}
-          {state === "running" ? (
-            <span className="figy-tool-mark running">
-              <Spinner size={10} />
-            </span>
-          ) : state === "waiting" ? (
-            <span className="figy-tool-mark waiting" aria-hidden>
-              <CircleDashed size={12} strokeWidth={1.75} />
-            </span>
-          ) : state === "failed" ? (
-            <span className="figy-tool-mark failed" aria-hidden>
-              <AlertCircle size={12} strokeWidth={1.75} />
-            </span>
-          ) : state === "refused" ? (
-            <span className="figy-tool-mark refused" aria-hidden>
-              <ShieldOff size={12} strokeWidth={1.75} />
-            </span>
-          ) : null}
           {expandable && (
             <>
               {size && <span className="figy-tool-size">{size}</span>}
@@ -1217,7 +1128,6 @@ function ToolRun({
     );
   }
 
-  const Icon = iconFor(run.tool);
   const cls = run.rows[0]?.cls ?? "unknown";
 
   return (
@@ -1228,9 +1138,9 @@ function ToolRun({
         onClick={() => setOpen(true)}
         aria-expanded={false}
       >
-        <span className="figy-tool-icon" aria-hidden>
-          <Icon size={13} strokeWidth={1.75} />
-        </span>
+        {/* The same dot the rows inside it have, at rest: a folded run
+            is four finished calls, whatever they were. */}
+        <span className="figy-tool-dot done" aria-hidden />
         <span className="figy-tool-name">{run.name}</span>
         {/*
           What they were, not how many there were. Four paths is the

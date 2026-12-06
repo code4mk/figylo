@@ -60,31 +60,88 @@ pub struct Snapshot {
     pub turn: u32,
     pub spent: f64,
     pub context_used: u32,
+    /// What this conversation is called, when something has named it.
+    ///
+    /// Three things can: the session, from the first thing asked, the
+    /// moment it is asked; the model, once the first turn has finished
+    /// and there is an exchange to name; and the person, by typing one
+    /// in the resume list. Later wins, in that order, because that is
+    /// also the order of how much each of them knows.
+    ///
+    /// `None` is a conversation saved before any of that existed, and
+    /// falls back to reading the history — see `title`.
+    pub name: Option<String>,
 }
 
 impl Snapshot {
-    /// The first thing that was asked, as one line.
+    /// What the conversation is called.
     ///
-    /// The list needs a name and nobody is going to type one. The first
-    /// user message is what the conversation was *for*, and it survives
-    /// compaction, which keeps the first request at the front precisely
-    /// so the model does not forget what it was doing either.
+    /// The stored name if there is one, and otherwise the first thing
+    /// that was asked: the list needs a name, and a conversation that
+    /// crashed before the model could suggest one still has to appear
+    /// in it.
     pub fn title(&self) -> String {
-        let first = self
-            .history
-            .iter()
-            .find(|m| m.role == Role::User)
-            .map(|m| m.content.as_str())
-            .unwrap_or_default();
-        let line = first
-            .lines()
-            .map(str::trim)
-            .find(|line| !line.is_empty())
-            .unwrap_or("");
-        if line.is_empty() {
-            return "Untitled".into();
+        if let Some(name) = self.name.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
+            return clip(name, TITLE_CHARS);
         }
-        clip(line, TITLE_CHARS)
+        title_of(&self.history)
+    }
+}
+
+/// The first thing that was asked, as one line.
+///
+/// The fallback, and the one every conversation saved before names
+/// existed is still using. The first user message is what a
+/// conversation was *for*, and it survives compaction, which keeps the
+/// first request at the front precisely so the model does not forget
+/// what it was doing either.
+fn title_of(history: &[Message]) -> String {
+    let first = history
+        .iter()
+        .find(|m| m.role == Role::User)
+        .map(|m| m.content.as_str())
+        .unwrap_or_default();
+    let line = without_seed(first)
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("");
+    if line.is_empty() {
+        return "Untitled".into();
+    }
+    clip(line, TITLE_CHARS)
+}
+
+/// The message without the context the window rode in on it.
+///
+/// This is the bug that made every row in the resume list read `git: on
+/// main`. The seed — the branch, the atlas's file count — is prepended
+/// to the *first* user message rather than put in the system prompt,
+/// deliberately, so it cannot move the cached prefix (see `Session::
+/// send`). The title then read the first line of the first user
+/// message and found the window's own note instead of the question.
+///
+/// A seed is one or more `key: value` lines followed by a blank line,
+/// with lower-case ASCII keys — which is what `agent.rs` builds and is
+/// narrow enough that a person opening with `TODO: fix the build` keeps
+/// their own words.
+fn without_seed(message: &str) -> &str {
+    let Some((head, rest)) = message.split_once("\n\n") else {
+        return message;
+    };
+    let seeded = !head.trim().is_empty()
+        && head.lines().all(|line| {
+            line.split_once(": ").is_some_and(|(key, _)| {
+                !key.is_empty()
+                    && key
+                        .chars()
+                        .all(|c| c.is_ascii_lowercase() || c == '_' || c == '-')
+            })
+        });
+    if seeded {
+        rest
+    } else {
+        message
     }
 }
 
@@ -158,6 +215,7 @@ impl Store {
                    ON conversations(root, surface, updated_at DESC);",
             )
             .map_err(|e| format!("The conversation store would not open: {e}"))?;
+        retitle(&connection)?;
         Ok(Self {
             connection: Mutex::new(connection),
         })
@@ -270,7 +328,7 @@ impl Store {
         let row = connection
             .query_row(
                 "SELECT session_id, surface, root, model, system, history,
-                        turn, spent_usd, context_used
+                        turn, spent_usd, context_used, title
                  FROM conversations WHERE session_id = ?1",
                 params![session_id],
                 |row| {
@@ -284,14 +342,25 @@ impl Store {
                         row.get::<_, u32>(6)?,
                         row.get::<_, f64>(7)?,
                         row.get::<_, u32>(8)?,
+                        row.get::<_, String>(9)?,
                     ))
                 },
             )
             .optional()
             .map_err(|e| format!("The conversation could not be read: {e}"))?;
 
-        let Some((session_id, surface, root, model, system, history, turn, spent, context_used)) =
-            row
+        let Some((
+            session_id,
+            surface,
+            root,
+            model,
+            system,
+            history,
+            turn,
+            spent,
+            context_used,
+            title,
+        )) = row
         else {
             return Ok(None);
         };
@@ -308,7 +377,44 @@ impl Store {
             turn,
             spent,
             context_used,
+            /*
+              The name comes back with it, so picking a conversation up
+              does not rename it. Without this the resumed session has
+              no name, the next save derives one from the history, and
+              a title somebody typed — or the model wrote — is quietly
+              replaced by the first line of the first message again.
+            */
+            name: Some(title).filter(|t| !t.trim().is_empty()),
         }))
+    }
+
+    /// Gives one a name, which is a person typing it in the resume list.
+    ///
+    /// Only the title. The conversation is not loaded, rewritten or
+    /// touched in any other way — renaming the thing in the list is not
+    /// an edit to what was said, and a rename that re-saved a snapshot
+    /// would move `updated_at` and reorder the list somebody is looking
+    /// at while they type.
+    ///
+    /// An empty name is refused rather than stored: a row with no words
+    /// on it cannot be picked out of a list, and the way to get the old
+    /// title back is not to have a blank one.
+    pub fn rename(&self, session_id: &str, title: &str) -> Result<(), String> {
+        let title = title.trim();
+        if title.is_empty() {
+            return Err("A conversation needs a name to be found by.".into());
+        }
+        let connection = self.connection.lock().map_err(|e| e.to_string())?;
+        let changed = connection
+            .execute(
+                "UPDATE conversations SET title = ?2 WHERE session_id = ?1",
+                params![session_id, clip(title, TITLE_CHARS)],
+            )
+            .map_err(|e| format!("The conversation could not be renamed: {e}"))?;
+        if changed == 0 {
+            return Err("That conversation is no longer here.".into());
+        }
+        Ok(())
     }
 
     /// Removes one, for good.
@@ -322,6 +428,54 @@ impl Store {
             .map_err(|e| format!("The conversation could not be removed: {e}"))?;
         Ok(())
     }
+}
+
+/// Re-derives the title of every conversation already in the store, once.
+///
+/// Because they are all wrong. Titles were read from the first line of
+/// the first user message, the seed rides on the front of that message,
+/// and the seed's first line is the branch — so a store with a hundred
+/// conversations in it is a list of a hundred rows reading `git: on
+/// main`, with no way to tell any of them apart. The fix to `title_of`
+/// only helps conversations saved after it, and a list that heals one
+/// row per new conversation is a list that is wrong for a month.
+///
+/// `PRAGMA user_version`, so it happens once rather than on every open.
+/// A row whose history will not parse is skipped and keeps whatever it
+/// had: the migration is a repair, and a repair that errors on one bad
+/// row and takes the rest of the store with it is worse than the thing
+/// it was fixing.
+fn retitle(connection: &Connection) -> Result<(), String> {
+    let version: u32 = connection
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .unwrap_or(0);
+    if version >= 1 {
+        return Ok(());
+    }
+
+    let rows: Vec<(String, String)> = {
+        let mut statement = connection
+            .prepare("SELECT session_id, history FROM conversations")
+            .map_err(|e| e.to_string())?;
+        let found = statement
+            .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))
+            .map_err(|e| e.to_string())?;
+        found.filter_map(Result::ok).collect()
+    };
+
+    for (session_id, history) in rows {
+        let Ok(history) = serde_json::from_str::<Vec<Message>>(&history) else {
+            continue;
+        };
+        let _ = connection.execute(
+            "UPDATE conversations SET title = ?2 WHERE session_id = ?1",
+            params![session_id, title_of(&history)],
+        );
+    }
+
+    connection
+        .execute_batch("PRAGMA user_version = 1;")
+        .map_err(|e| format!("The conversation titles could not be repaired: {e}"))
 }
 
 fn now_ms() -> i64 {
@@ -347,6 +501,7 @@ mod tests {
             turn: 3,
             spent: 0.42,
             context_used: 18_000,
+            name: None,
         }
     }
 
@@ -448,6 +603,139 @@ mod tests {
             ],
         );
         assert_eq!(one.title(), "make the composer");
+    }
+
+    #[test]
+    fn the_seed_is_not_the_title() {
+        /*
+          The bug the whole naming change exists for. Every row in the
+          resume list read `git: on main`, because that is the first
+          line of the first user message once the seed is on the front
+          of it, and the title read the first line.
+        */
+        let one = snapshot(
+            "s1",
+            "/repo",
+            vec![Message::user(
+                "git: on main\natlas: 496 files · 5,242 symbols · indexed 4 min ago\n\n\
+                 why is the resume list all the same",
+            )],
+        );
+        assert_eq!(one.title(), "why is the resume list all the same");
+    }
+
+    #[test]
+    fn a_colon_in_the_first_line_of_a_real_question_is_left_alone() {
+        // The narrowness of the seed rule, asserted: a person opening
+        // with their own `key: value` line keeps their own words,
+        // because what follows is not a blank line.
+        let one = snapshot(
+            "s1",
+            "/repo",
+            vec![Message::user("TODO: fix the build\nit has been red since Friday")],
+        );
+        assert_eq!(one.title(), "TODO: fix the build");
+    }
+
+    #[test]
+    fn a_name_wins_over_the_first_message() {
+        let mut one = snapshot("s1", "/repo", vec![Message::user("fix the build")]);
+        one.name = Some("Make the Linux build green".into());
+        assert_eq!(one.title(), "Make the Linux build green");
+    }
+
+    #[test]
+    fn an_empty_name_falls_back_rather_than_leaving_a_blank_row() {
+        let mut one = snapshot("s1", "/repo", vec![Message::user("fix the build")]);
+        one.name = Some("   ".into());
+        assert_eq!(one.title(), "fix the build");
+    }
+
+    #[test]
+    fn a_rename_sticks_and_comes_back_with_the_conversation() {
+        let store = Store::in_memory().unwrap();
+        store
+            .save(&snapshot("s1", "/repo", vec![Message::user("fix the build")]))
+            .unwrap();
+
+        store.rename("s1", "  Make the Linux build green  ").unwrap();
+
+        let listed = store.list("/repo", Surface::Window, 10).unwrap();
+        assert_eq!(listed[0].title, "Make the Linux build green");
+
+        // And the conversation comes back carrying it, which is what
+        // stops the next save writing the first message over it.
+        let back = store.load("s1").unwrap().unwrap();
+        assert_eq!(back.name.as_deref(), Some("Make the Linux build green"));
+        assert_eq!(back.title(), "Make the Linux build green");
+    }
+
+    #[test]
+    fn a_rename_to_nothing_is_refused() {
+        let store = Store::in_memory().unwrap();
+        store
+            .save(&snapshot("s1", "/repo", vec![Message::user("fix the build")]))
+            .unwrap();
+        assert!(store.rename("s1", "   ").is_err());
+        assert_eq!(
+            store.list("/repo", Surface::Window, 10).unwrap()[0].title,
+            "fix the build"
+        );
+    }
+
+    #[test]
+    fn a_rename_of_something_that_is_not_there_says_so() {
+        let store = Store::in_memory().unwrap();
+        assert!(store.rename("nobody", "A name").is_err());
+    }
+
+    #[test]
+    fn the_titles_already_on_disk_are_repaired_once() {
+        /*
+          The migration, which is the half of this that matters to
+          somebody who has been using the app: without it a hundred
+          rows go on reading `git: on main` until each is replaced.
+
+          Written through a raw connection, because the point is a
+          store whose rows were saved by the old code.
+        */
+        let path = std::env::temp_dir().join(format!("figy-retitle-{}.sqlite", now_ms()));
+        let _ = std::fs::remove_file(&path);
+        {
+            let store = Store::open(&path).unwrap();
+            store
+                .save(&snapshot(
+                    "s1",
+                    "/repo",
+                    vec![Message::user("git: on main\n\nwhy is the list all the same")],
+                ))
+                .unwrap();
+            // Put the old, wrong title back and wind the version down,
+            // which between them is a store written by the old code.
+            let held = store.connection.lock().unwrap();
+            held.execute(
+                "UPDATE conversations SET title = 'git: on main' WHERE session_id = 's1'",
+                [],
+            )
+            .unwrap();
+            held.execute_batch("PRAGMA user_version = 0;").unwrap();
+        }
+
+        let store = Store::open(&path).unwrap();
+        assert_eq!(
+            store.list("/repo", Surface::Window, 10).unwrap()[0].title,
+            "why is the list all the same"
+        );
+
+        // And again, to show the repair is not paid for on every open:
+        // the row is renamed by hand and survives the next one.
+        store.rename("s1", "Repaired by hand").unwrap();
+        let store = Store::open(&path).unwrap();
+        assert_eq!(
+            store.list("/repo", Surface::Window, 10).unwrap()[0].title,
+            "Repaired by hand"
+        );
+        let _ = std::fs::remove_file(&path);
     }
 
     /// A prompt in Bengali is one of the ones most worth finding again,

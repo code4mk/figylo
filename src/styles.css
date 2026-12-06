@@ -13887,12 +13887,32 @@ body > .cm-api-completions .cm-completionDetail {
   turn, and the one row anybody was actually reading was the one under
   the cursor by accident.
 
-  So nothing moves and nothing fills: the tool's name takes the accent
-  and the caret comes up to full, which is enough to say "this opens"
-  and is confined to the two things on the row that the click is about.
+  So nothing moves and nothing fills. What lights up is the subject —
+  `seeing project structure for file list`, or the path when there is
+  no reason — which deepens and takes an underline, and the caret
+  comes up to full.
+
+  The subject rather than the verb, because the verb is not what the
+  click opens. `List` is a label: it is the same word on every row of
+  its kind, it is already the brightest thing on the row, and
+  underlining it says a tool has a link to it. What the row opens is
+  *this* call's result, and the sentence saying what this call was for
+  is the only part of the row that identifies it.
+
+  The decoration is set on the subject's own box rather than on the
+  row, because `text-decoration` on an ancestor paints through every
+  descendant: on the row it would underline the name, the counts and
+  the `allowed by you` chip as well, and a row underlined end to end
+  is a row that looks like one long link.
 */
-.figy-tool-row.expandable:hover .figy-tool-name {
-  color: var(--ft-accent-hover);
+.figy-tool-row.expandable:hover .figy-tool-why,
+.figy-tool-row.expandable:hover .figy-tool-target {
+  color: var(--ft-text);
+  text-decoration: underline;
+  /* Clear of the descenders in a path, and thin enough not to read as
+     a rule under the line. */
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2.5px;
 }
 
 /* The row the pointer is over owns its triangle; the others keep theirs
@@ -13907,126 +13927,122 @@ body > .cm-api-completions .cm-completionDetail {
 }
 
 /*
-  Column one. The icon sits on the text baseline rather than in the
-  middle of the row, so a column of them reads with the words.
+  Column one: one dot per row, and it is the whole of the left edge.
+
+  It was a 13px lucide icon in one of five colours — a `FileText` in
+  grey, a `PenLine` in teal, a `Terminal` in amber, a `Globe` in
+  violet, a `Hammer` in red for a tool nobody recognised. The colour
+  came from the backend's permission class, which was the good part of
+  it: the row could not disagree with the dialog that asks about it.
+
+  What it cost was the left edge of the transcript. Twenty rows of
+  work meant twenty small coloured pictures in a column, each one
+  drawn at the exact size that makes a glyph hard to read and
+  impossible to ignore, all of it restating a word that was already
+  two characters to the right. Teal, amber and violet are three
+  attention-grabbing colours spent on a fact nobody needs grabbing
+  about — and they left nothing in reserve for the one row that had
+  failed.
+
+  So: a dot, 7px, in the muted grey both themes already define for
+  text nobody has to read. Colour is kept for the two states that are
+  about *you* — a failure and a question — and spent nowhere else.
 */
-.figy-tool-icon {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 16px;
-  height: 13px;
-  transform: translateY(2px);
+.figy-tool-dot {
+  flex: none;
+  box-sizing: border-box;
+  justify-self: center;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  /* The row aligns on the baseline and this is an empty box, so it
+     has none of its own: nudged onto the one the words sit on. */
+  transform: translateY(-1px);
   color: var(--ft-text-muted);
 }
 
 /*
-  Colour is the permission class, and nothing else.
+  Working, said without anything moving across the screen.
 
-  Four values the backend already has — the ones the permission card
-  is built on — so the row cannot disagree with the dialog that asks
-  about it. `read` recedes because most of a transcript is reading and
-  a column of coloured icons is a column nobody scans.
+  Opacity only. A dot that also grew would be a dot whose edges move,
+  and the ring this replaced was removed for exactly that: motion in
+  the corner of the eye is motion you cannot help tracking, which is
+  the wrong thing to ask of somebody reading the sentence beside it.
+
+  It breathes between a third and full rather than from nothing, so
+  the row never reads as empty at the bottom of the cycle, and the
+  two-second cycle is slow enough to be peripheral — a fast pulse is
+  a blink, and a blink is an alarm.
 */
-.figy-tool-row.read .figy-tool-icon {
-  color: var(--ft-text-muted);
-}
-
-.figy-tool-row.write .figy-tool-icon {
-  color: var(--figy-teal);
-}
-
-.figy-tool-row.exec .figy-tool-icon {
-  color: var(--figy-amber);
-}
-
-.figy-tool-row.net .figy-tool-icon {
-  color: var(--figy-violet);
-}
-
-/* A tool the registry does not have, which is a model inventing one. */
-.figy-tool-row.unknown .figy-tool-icon {
-  color: var(--figy-del);
-}
-
-/*
-  The state, at the other end of the row.
-
-  There is no rule here making a running icon a different colour from
-  a finished one, and that absence is the point: the class's colour is
-  set once, when the row appears, and the call returning does not
-  change it. Everything that is *about* the call's progress lives in
-  `.figy-tool-mark`, in the trailing column, beside the clock.
-*/
-.figy-tool-mark {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 12px;
-  height: 12px;
-  /* The column aligns on the baseline and these are boxes, so they
-     need nudging down onto it the way the leading icon is. */
-  transform: translateY(2px);
-  color: var(--ft-text-muted);
-}
-
-/* A shade up from muted, to sit level with the clock it turns beside
-   rather than behind it. Still not the accent: a ring that is the
-   brightest thing on the row is a row shouting while it works. */
-.figy-tool-mark.running {
+.figy-tool-dot.running {
   color: var(--ft-text-secondary);
+  animation: figy-pulse 2s ease-in-out infinite;
 }
 
-/* The one row on screen that is about you: a call the card below is
-   asking about. The colour carries "and it is your turn". */
-.figy-tool-mark.waiting {
+/* Asked about and holding: the one row on screen that is about you,
+   with a card underneath it asking the question. */
+.figy-tool-dot.waiting {
   color: var(--ft-accent);
+  animation: figy-pulse 2s ease-in-out infinite;
 }
 
-.figy-tool-mark.failed {
+/* The only red on the left edge, which is the point of having spent
+   none of it anywhere else. */
+.figy-tool-dot.failed {
   color: var(--figy-del);
 }
 
-/* A failure and a refusal keep their own colours, over the class's. */
-.figy-tool-row.failed .figy-tool-icon {
-  color: var(--figy-del);
+/* A call that found nothing, and a call plan mode would not run.
+   Both are quieter than a row with something in it, and neither is a
+   fault: they keep the grey and lose a little of it. */
+.figy-tool-dot.empty,
+.figy-tool-dot.refused {
+  opacity: 0.55;
 }
 
-.figy-tool-row.refused .figy-tool-icon {
-  color: var(--ft-text-muted);
+@keyframes figy-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.32;
+  }
+}
+
+/* A transcript can hold several of these at once, and anything that
+   repeats forever is something somebody may need stopped. Held at a
+   steady three-quarters rather than frozen at full, so a running row
+   still reads differently from a finished one. */
+@media (prefers-reduced-motion: reduce) {
+  .figy-tool-dot.running,
+  .figy-tool-dot.waiting {
+    animation: none;
+    opacity: 0.75;
+  }
 }
 
 /*
-  Asked about, and holding.
+  A call that found nothing, said on the words rather than the mark.
 
-  The accent, over the class's colour, because it is the one row on
-  the screen that is about you: the card under it is asking, and this
-  says which call it is asking about. The dashed mark at the row's
-  other end carries the "not yet"; the colour carries "and it is your
-  turn".
+  The dot has its own `.empty`, and this is the other half: the
+  subject fades with it, so a `Grep` that matched nothing reads as a
+  row with nothing in it instead of a row whose result has not
+  arrived yet.
 */
-.figy-tool-row.waiting .figy-tool-icon {
-  color: var(--ft-accent);
-}
-
-/*
-  A call that found nothing is a third thing, and it used to look like
-  a row whose result had not arrived. Quieter than a row with
-  something in it, and not quiet enough to miss.
-*/
-.figy-tool-row.empty .figy-tool-icon,
 .figy-tool-row.empty .figy-tool-what {
   opacity: 0.62;
 }
 
-/* Column two. It carries the hover for the whole row, so it is the one
-   thing on it that is allowed to change colour under the pointer. */
+/* Column two. Deliberately untouched by the row's hover: it is a
+   label, the same word on every row of its kind, and the pointer is
+   not asking about it. */
 .figy-tool-name {
   color: var(--ft-text);
   font-weight: 650;
   letter-spacing: -0.01em;
   white-space: nowrap;
-  transition: color 0.1s ease;
 }
 
 /* Column three: what it acted on, then why, sharing the room. */
@@ -14050,6 +14066,7 @@ body > .cm-api-completions .cm-completionDetail {
   white-space: nowrap;
   direction: rtl;
   text-align: left;
+  transition: color 0.1s ease;
 }
 
 /*
@@ -14073,6 +14090,7 @@ body > .cm-api-completions .cm-completionDetail {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--ft-text-secondary);
+  transition: color 0.1s ease;
 }
 
 /*
@@ -16096,16 +16114,16 @@ a.figy-view-page-url:hover {
 }
 
 /*
-  The one spinner, wherever something is working — see `Spinner.tsx`.
+  The ring on the running line — see `Spinner.tsx`, which carries the
+  reasoning for why this is a ring and the transcript's tool dots are
+  a heartbeat. Short version: there is one of these and you are
+  waiting on it; there are a dozen of those and you are reading past
+  them.
 
-  Built out of `currentColor` and nothing else: the ring is the colour
-  of the text it sits beside, so it cannot be the one element that
-  changes colour at the moment the work *finishes*. A caller that wants
-  it louder sets `color` on it, which is one line and visible from the
-  rule that does it.
-
-  `box-sizing` is stated because the border is the whole shape: without
-  it an 11px spinner is 14px and lines up with nothing.
+  Built out of `currentColor` and nothing else, so it is the colour of
+  the text beside it. `box-sizing` is stated because the border is the
+  whole shape: without it an 11px spinner is 14px and lines up with
+  nothing.
 */
 .figy-spinner {
   flex: none;
@@ -16131,6 +16149,8 @@ a.figy-view-page-url:hover {
   }
 }
 
+/* Slowed rather than stopped: a still ring reads as something that
+   has finished, which is the one thing it must not say. */
 @media (prefers-reduced-motion: reduce) {
   .figy-spinner {
     animation-duration: 2.4s;
@@ -18258,6 +18278,34 @@ a.figy-view-page-url:hover {
   opacity: 1;
 }
 
+/*
+  The same row, with its name being typed.
+
+  Deliberately the same height and the same left edge as the row it
+  replaces: renaming should look like writing on the row, not like a
+  form opening in the middle of a list. The icon and the meta figures
+  go while it is open — they are facts about the conversation, and the
+  question on screen is only what it is called.
+*/
+.figy-resume-row.editing {
+  background: rgb(var(--ft-accent-rgb) / 0.06);
+}
+
+.figy-resume-input {
+  flex: 1;
+  min-width: 0;
+  /* 21px rather than 6: the text lands where the title it is replacing
+     was, under the icon's gutter, so nothing shifts sideways when the
+     box opens. */
+  padding: 8px 6px 8px 21px;
+  border: none;
+  background: transparent;
+  color: var(--ft-text);
+  font-family: var(--figy-mono);
+  font-size: 12px;
+  outline: none;
+}
+
 .light .figy-resume-row:hover {
   background: rgba(15, 17, 23, 0.05);
 }
@@ -19444,6 +19492,28 @@ a.figy-view-page-url:hover {
   color: var(--ft-text-muted);
   font-family: var(--figy-mono);
   font-size: 9.5px;
+}
+
+/*
+  A conversation's name, being typed.
+
+  Shaped like the row it stands in for — same padding, same radius,
+  same type as `.figy-sheet-list-title` — so renaming reads as writing
+  on the row rather than as a form opening inside the list. Tinted
+  rather than outlined, because a 320px column has no width to spend
+  on a border and the tint says "this one" from across it.
+*/
+.figy-sheet-list-input {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 8px;
+  border: 1px solid rgb(var(--ft-accent-rgb) / 0.35);
+  border-radius: 7px;
+  background: rgb(var(--ft-accent-rgb) / 0.09);
+  color: var(--ft-text);
+  font-size: 11.5px;
+  font-weight: 550;
+  outline: none;
 }
 
 .figy-sheet-tag {

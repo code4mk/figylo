@@ -41,6 +41,7 @@
  * stays exact beside the label.
  */
 
+import { useState } from "react";
 import {
   Boxes,
   ChevronLeft,
@@ -48,6 +49,7 @@ import {
   Cpu,
   FolderOpen,
   Layers,
+  Pencil,
   Trash2,
   Wallet,
   X,
@@ -131,6 +133,7 @@ export function PanelSheet({
   index,
   rules,
   onResume,
+  onRename,
   onForget,
   onPick,
   onTest,
@@ -152,6 +155,7 @@ export function PanelSheet({
   index: ProjectInfo | null;
   rules: ProjectRules | null;
   onResume: (sessionId: string) => void;
+  onRename: (sessionId: string, title: string) => void;
   onForget: (sessionId: string) => void;
   onPick: (next: AgentSettings) => void;
   onTest: () => Promise<RouterCheck>;
@@ -220,7 +224,14 @@ export function PanelSheet({
         {sheet === "context" && <ContextView context={context} />}
         {sheet === "usage" && <UsageView totals={totals} />}
         {sheet === "tools" && <ToolsView tools={tools} context={context} />}
-        {sheet === "resume" && <ResumeView past={past} onResume={onResume} onForget={onForget} />}
+        {sheet === "resume" && (
+          <ResumeView
+            past={past}
+            onResume={onResume}
+            onRename={onRename}
+            onForget={onForget}
+          />
+        )}
         {sheet === "settings" && (
           <ModelView status={status} onPick={onPick} onTest={onTest} onNotice={onNotice} />
         )}
@@ -676,12 +687,18 @@ const CLASS_TINT: Record<ToolInfo["class"], string> = {
 function ResumeView({
   past,
   onResume,
+  onRename,
   onForget,
 }: {
   past: Conversation[];
   onResume: (sessionId: string) => void;
+  onRename: (sessionId: string, title: string) => void;
   onForget: (sessionId: string) => void;
 }) {
+  /* Which row is being renamed, by id. The window's list does the
+     same thing with the same three gestures — see `ResumeDialog`. */
+  const [editing, setEditing] = useState<string | null>(null);
+
   if (past.length === 0) return <Empty>{RESUME_EMPTY}</Empty>;
 
   return (
@@ -689,6 +706,21 @@ function ResumeView({
       <ul className="figy-sheet-list">
         {past.map((one) => {
           const row = conversationRow(one);
+
+          if (editing === one.sessionId) {
+            return (
+              <li key={one.sessionId}>
+                <RenameRow
+                  title={row.title}
+                  onDone={(title) => {
+                    setEditing(null);
+                    if (title && title !== row.title) onRename(one.sessionId, title);
+                  }}
+                />
+              </li>
+            );
+          }
+
           return (
             <li key={one.sessionId}>
               <button
@@ -699,6 +731,15 @@ function ResumeView({
               >
                 <span className="figy-sheet-list-title">{row.title}</span>
                 <span className="figy-sheet-list-meta">{row.meta}</span>
+              </button>
+              <button
+                type="button"
+                className="figy-sheet-icon"
+                onClick={() => setEditing(one.sessionId)}
+                title="Rename this conversation"
+                aria-label={`Rename ${row.title}`}
+              >
+                <Pencil size={11} />
               </button>
               <button
                 type="button"
@@ -716,6 +757,48 @@ function ResumeView({
 
       <p className="figy-sheet-note">{RESUME_NOTE}</p>
     </>
+  );
+}
+
+/**
+ * One row of the list, while its name is being typed.
+ *
+ * The column's own copy of the window's `RenameRow`: same gestures —
+ * Enter keeps, Escape drops, clicking away keeps — and a different
+ * row to sit in, because the two lists are different markup. What is
+ * shared is `agentRenameConversation` at the other end of both.
+ */
+function RenameRow({ title, onDone }: { title: string; onDone: (title: string) => void }) {
+  const [text, setText] = useState(title);
+  const [done, setDone] = useState(false);
+
+  const finish = (keep: boolean) => {
+    if (done) return;
+    setDone(true);
+    onDone(keep ? text.trim() : "");
+  };
+
+  return (
+    <input
+      className="figy-sheet-list-input"
+      value={text}
+      autoFocus
+      onChange={(e) => setText(e.target.value)}
+      onBlur={() => finish(true)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          finish(true);
+        } else if (e.key === "Escape") {
+          e.preventDefault();
+          /* Or the panel takes it as "close the sheet" and the list
+             goes away under the thing being renamed. */
+          e.stopPropagation();
+          finish(false);
+        }
+      }}
+      aria-label="Conversation name"
+    />
   );
 }
 

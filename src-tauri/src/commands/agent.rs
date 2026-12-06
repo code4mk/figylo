@@ -2149,6 +2149,28 @@ pub async fn agent_send(
         .remove(&session_key);
 
     /*
+      What to call this, asked once, when there is something to call it.
+
+      After the turn rather than before it: a name wants the answer as
+      well as the question, because "can you look at the panel?" is not
+      a name for anything and "Fix the panel's resume list" is. And
+      after the turn rather than during it, so the request cannot delay
+      the answer somebody is sitting watching.
+
+      Only on a turn that worked. A turn that failed has an error where
+      the answer should be, and the conversation is already called the
+      first thing that was asked — which is the right name for a
+      conversation that never got anywhere.
+
+      `wants_a_name` is true exactly once per conversation, so this is
+      one small request in the life of each, and the failure case is to
+      keep the name it already has.
+    */
+    if result.is_ok() && session.wants_a_name() {
+        let _ = session.name_it(&provider).await;
+    }
+
+    /*
       Written down after every turn, not at shutdown.
 
       The case this exists for is the one where there is no shutdown: a
@@ -2592,6 +2614,35 @@ pub fn agent_resume(
         .insert(key(window.label(), surface), session);
 
     Ok(resumed)
+}
+
+/// Gives a stored conversation the name somebody typed for it.
+///
+/// Both halves, where there are two. The row on disk is what the list
+/// reads, and a session still open in memory would write its own name
+/// over that on its next save — so the live one is told as well, and
+/// only when the write worked. A rename that took on screen and not on
+/// disk is the kind of thing somebody finds out about a week later.
+#[tauri::command]
+pub fn agent_rename_conversation(
+    app: AppHandle,
+    state: State<AgentState>,
+    session_id: String,
+    title: String,
+) -> Result<(), String> {
+    let Some(store) = store(&app, &state) else {
+        return Err("There is nowhere to keep conversations on this machine.".into());
+    };
+    store.rename(&session_id, &title)?;
+
+    if let Ok(mut sessions) = state.sessions.lock() {
+        for session in sessions.values_mut() {
+            if session.id() == session_id {
+                session.rename(&title);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Removes a stored conversation. The live one, if it is this one, stays

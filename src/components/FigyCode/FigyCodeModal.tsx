@@ -375,6 +375,7 @@ export function FigyCodeModal({
     newConversation: clearConversation,
     resume: resumeConversation,
     forgetConversation,
+    renameConversation,
   } = agent;
 
   /*
@@ -1584,6 +1585,7 @@ export function FigyCodeModal({
         <ResumeDialog
           conversations={past}
           onResume={resume}
+          onRename={renameConversation}
           onForget={forgetConversation}
           onClose={() => setDialog(null)}
         />

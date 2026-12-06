@@ -1,23 +1,23 @@
 /**
- * The one spinner.
+ * The ring on the running line, and the one place a ring is right.
  *
- * There were four, each written where it was needed and none of them
- * agreeing: a 10px ring in the transcript at 0.7s, an 11px one above
- * the composer at 0.8s, an 18px one in the Claude window, a sky-blue
- * one on a browser tab. Four speeds and four weights is four different
- * answers to "is this thing still working", and a window that answers
- * that question differently in every corner is a window people stop
- * trusting about it.
+ * The transcript's tool rows breathe a dot instead, and the two are
+ * deliberately different things rather than an inconsistency:
  *
- * It takes its colour from `currentColor` and nothing else, so a caller
- * sets `color` on the thing it sits in and the ring matches the text it
- * is beside. That is deliberate: a spinner in the accent colour over a
- * row of muted text is the one element that changes colour the moment
- * the work *finishes*, which is the moment nothing should move.
+ * - A tool row is something you **read past**. There can be a dozen on
+ *   screen, and rotation is motion you cannot help tracking — a dozen
+ *   rings turning beside the sentences you are trying to read is the
+ *   worst version of this. They get the heartbeat, which says "still
+ *   going" without anything moving across the screen.
+ * - The running line is the one thing you are **waiting on**. There is
+ *   exactly one of it, it sits above the composer where you are about
+ *   to type, and it answers "has this hung?". A ring answers that
+ *   better than a fade does: it has a position as well as a state, so
+ *   it is visibly *turning* rather than merely still on screen.
  *
- * `aria-hidden` by default. Every place it is used has words next to it
- * saying what is happening; a ring announcing itself as well would read
- * the same fact twice.
+ * Built on `currentColor`, so a caller sets `color` on the thing it
+ * sits in and the ring matches the text beside it. `aria-hidden`: the
+ * line it sits on says what is happening in words.
  */
 
 import type { CSSProperties } from "react";

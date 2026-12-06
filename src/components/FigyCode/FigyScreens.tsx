@@ -16,7 +16,15 @@
  */
 
 import { useState } from "react";
-import { FolderOpen, FolderPlus, FolderSearch, MessageSquare, Trash2, X } from "lucide-react";
+import {
+  FolderOpen,
+  FolderPlus,
+  FolderSearch,
+  MessageSquare,
+  Pencil,
+  Trash2,
+  X,
+} from "lucide-react";
 import { collapseHome } from "../../services/recent-dirs";
 import { Dialog } from "./FigyDialog";
 import { projectLabel, type FigyProject } from "../../services/figycode-projects";
@@ -444,14 +452,20 @@ export function ProjectDialog({
 export function ResumeDialog({
   conversations,
   onResume,
+  onRename,
   onForget,
   onClose,
 }: {
   conversations: Conversation[];
   onResume: (sessionId: string) => void;
+  onRename: (sessionId: string, title: string) => void;
   onForget: (sessionId: string) => void;
   onClose: () => void;
 }) {
+  /* Which row is being renamed, by id. One at a time: two open boxes
+     is two things that could be half-typed when the dialog closes. */
+  const [editing, setEditing] = useState<string | null>(null);
+
   return (
     <Dialog title="Earlier in this folder" onClose={onClose}>
       <div className="figy-dialog-body">
@@ -466,6 +480,22 @@ export function ResumeDialog({
                  panel's list shows — it said "turns" where this said
                  "messages", about the same number. */
               const row = conversationRow(conversation);
+
+              if (editing === conversation.sessionId) {
+                return (
+                  <RenameRow
+                    key={conversation.sessionId}
+                    title={row.title}
+                    onDone={(title) => {
+                      setEditing(null);
+                      if (title && title !== row.title) {
+                        onRename(conversation.sessionId, title);
+                      }
+                    }}
+                  />
+                );
+              }
+
               return (
                 <div className="figy-resume-row" key={conversation.sessionId}>
                   <button
@@ -477,6 +507,26 @@ export function ResumeDialog({
                     <MessageSquare size={12} className="figy-resume-icon" />
                     <span className="figy-resume-title truncate">{row.title}</span>
                     <span className="figy-resume-meta">{row.meta}</span>
+                  </button>
+                  {/*
+                    Renaming, for the conversation whose name the model
+                    got wrong — or the one somebody thinks of by a name
+                    nothing in its first turn would have produced.
+
+                    Beside "forget" rather than on the title itself: a
+                    click on the row opens the conversation, which is
+                    what a click on a row in a list of conversations
+                    should do, and a title that turned into a text box
+                    when you clicked it would cost that.
+                  */}
+                  <button
+                    type="button"
+                    className="figy-iconbtn"
+                    onClick={() => setEditing(conversation.sessionId)}
+                    title="Rename this conversation"
+                    aria-label={`Rename ${row.title}`}
+                  >
+                    <Pencil size={11} />
                   </button>
                   <button
                     type="button"
@@ -494,6 +544,56 @@ export function ResumeDialog({
         )}
       </div>
     </Dialog>
+  );
+}
+
+/**
+ * One row, while its name is being typed.
+ *
+ * Its own component so the text is its own state: held in the dialog it
+ * would be one `editing` value doing two jobs, and every keystroke
+ * would redraw every other row in the list.
+ *
+ * Enter keeps it, Escape and clicking away drop it — the three gestures
+ * everything else in this window uses, so nothing has to be learned
+ * here. Blur commits rather than cancels, because the commonest way to
+ * finish typing in a box is to click somewhere else, and a rename that
+ * vanished when you did that would be a rename you had to do twice.
+ */
+function RenameRow({ title, onDone }: { title: string; onDone: (title: string) => void }) {
+  const [text, setText] = useState(title);
+  /* So Escape's answer is not undone by the blur that follows it. */
+  const [done, setDone] = useState(false);
+
+  const finish = (keep: boolean) => {
+    if (done) return;
+    setDone(true);
+    onDone(keep ? text.trim() : "");
+  };
+
+  return (
+    <div className="figy-resume-row editing">
+      <input
+        className="figy-resume-input"
+        value={text}
+        autoFocus
+        onChange={(e) => setText(e.target.value)}
+        onBlur={() => finish(true)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            finish(true);
+          } else if (e.key === "Escape") {
+            e.preventDefault();
+            /* Stopped here, or the dialog takes it as "close me" and
+               the list goes away under the thing being renamed. */
+            e.stopPropagation();
+            finish(false);
+          }
+        }}
+        aria-label="Conversation name"
+      />
+    </div>
   );
 }
 

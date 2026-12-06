@@ -179,6 +179,7 @@ pub fn run() {
             commands::agent::atlas_forget,
             commands::agent::agent_conversations,
             commands::agent::agent_resume,
+            commands::agent::agent_rename_conversation,
             commands::agent::agent_forget_conversation,
             commands::autocomplete::list_path_completions,
             commands::autocomplete::get_home_dir,

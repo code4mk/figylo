@@ -67,6 +67,7 @@ import {
   agentContext,
   agentConversations,
   agentForgetConversation,
+  agentRenameConversation,
   agentResume,
   agentRules,
   agentSend,
@@ -500,6 +501,36 @@ export function useAgentSurface(options: AgentSurfaceOptions) {
       setPast((list) => list.filter((one) => one.sessionId !== sessionId));
     });
   }, []);
+
+  /**
+   * Renames one in the list.
+   *
+   * The list is updated from the name that was sent rather than by
+   * asking the backend for the list again: the row is on screen under
+   * the pointer, and a reload would reorder nothing and cost a round
+   * trip to tell the window what it just said.
+   *
+   * A refusal — a blank name, a conversation deleted in another window
+   * — is said out loud, because the thing somebody typed disappearing
+   * with no explanation is the worst version of this.
+   */
+  const renameConversation = useCallback(
+    (sessionId: string, title: string) =>
+      agentRenameConversation(sessionId, title)
+        .then(() => {
+          setPast((list) =>
+            list.map((one) => (one.sessionId === sessionId ? { ...one, title } : one))
+          );
+        })
+        .catch((error: unknown) => {
+          notice({
+            tone: "warn",
+            title: "That conversation was not renamed",
+            body: String(error),
+          });
+        }),
+    [notice]
+  );
 
   const loadContext = useCallback(
     () => agentContext(surface).then((breakdown) => (setContext(breakdown), breakdown)),
@@ -1390,6 +1421,7 @@ export function useAgentSurface(options: AgentSurfaceOptions) {
     newConversation,
     resume,
     forgetConversation,
+    renameConversation,
   };
 }
 

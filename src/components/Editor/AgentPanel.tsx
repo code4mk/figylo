@@ -188,6 +188,7 @@ export function AgentPanel({ root, look, mention, onOpenFile, onClose }: AgentPa
     newConversation,
     resume,
     forgetConversation,
+    renameConversation,
   } = useAgentSurface({
     surface: SURFACE,
     system: PANEL_SYSTEM,
@@ -721,6 +722,7 @@ export function AgentPanel({ root, look, mention, onOpenFile, onClose }: AgentPa
           index={index}
           rules={rules}
           onResume={(id) => void resume(id).then(() => setSheet(null))}
+          onRename={renameConversation}
           onForget={forgetConversation}
           /*
             Picking a model leaves the sheet open.
