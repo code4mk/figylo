@@ -13249,31 +13249,10 @@ body > .cm-api-completions .cm-completionDetail {
   border-bottom: 1px solid var(--ft-border-subtle);
 }
 
-/* The mark, in a tile of its own — the one place the product's own colour
-   appears in the chrome, so the window is identifiable at a glance in a
-   stack of five that are otherwise the same grey. */
-.figy-mark {
-  display: grid;
-  place-items: center;
-  width: 22px;
-  height: 22px;
-  border-radius: 7px;
-  background: linear-gradient(160deg, var(--ft-accent-hover), var(--ft-accent));
-  color: #fff;
-  font-size: 13px;
-  font-style: italic;
-  font-weight: 700;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
-}
-
-.figy-brand-title {
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
-  font-size: 11.5px;
-  font-weight: 650;
-  letter-spacing: -0.01em;
-  color: var(--ft-text);
-  white-space: nowrap;
-}
+/* The mark and the brand title used to be drawn here. The title bar
+   mounts the app's shared `ServiceTitle` now, which brings its own,
+   and these two rules outlived the markup they styled — the only
+   figy- rules in the file that match nothing at all. */
 
 /* A hairline, wherever one group of controls ends and another begins. */
 .figy-sep {
@@ -14581,7 +14560,24 @@ body > .cm-api-completions .cm-completionDetail {
   margin-top: 7px;
 }
 
+/*
+  `display: block`, and it is load-bearing.
+
+  This was a `<div>` until the paths became clickable, and `GoTo`
+  made it a `<button>` — which is `inline-block`, so it shrink-wraps
+  to its content. Shrink-to-fit on a `nowrap` element is its own
+  max-content width, so the box grew past the view instead of being
+  clipped by it: `text-overflow: ellipsis` has nothing to do until
+  something constrains the width, and a long path ran off the right
+  edge of the transcript rather than ellipsising.
+
+  The sibling `.figy-view-filepath` survived the same change without
+  this, because it is a flex item and flex items are blockified and
+  shrink — which is exactly why this one was easy to miss.
+*/
 .figy-view-path {
+  display: block;
+  width: 100%;
   margin-bottom: 1px;
   color: var(--ft-accent-hover);
   overflow: hidden;
@@ -14899,11 +14895,15 @@ body > .cm-api-completions .cm-completionDetail {
   white-space: nowrap;
 }
 
-/* `inline-flex`, not `flex`: it is a link now, and a full-width row
-   is a click target stretching across empty space to the right of a
-   short host. The box ends where the address does. */
+/* `width: fit-content`, not `display: inline-flex`: it is a link now,
+   and a full-width row is a click target stretching across empty
+   space to the right of a short host — but an inline-level box would
+   also pick up a line box's leading, which a block-level flex
+   container never had. This ends where the address does and changes
+   nothing about the spacing above and below it. */
 .figy-view-result-url {
-  display: inline-flex;
+  display: flex;
+  width: fit-content;
   align-items: center;
   gap: 5px;
   color: var(--figy-violet);
@@ -18172,17 +18172,54 @@ a.figy-view-page-url:hover {
   background: linear-gradient(180deg, rgba(0, 0, 0, 0.022), rgba(0, 0, 0, 0.006));
 }
 
+/*
+  Every hover in the window lands here, and five of them were missing.
+
+  A hover wash is the only thing that says a row can be opened before
+  you click it, and these were written as white-on-dark — so in light
+  mode hovering a tool run, a thought, a command head, a settings tab
+  or the status bar's right end did nothing at all. The transcript's
+  whole hover vocabulary was dark-only, which is most of what tells
+  somebody the rows are not just text.
+
+  `.figy-run-head` and `.figy-view-command-head` are the same gesture
+  as `.figy-tool-row.expandable` and take its value, not their own
+  dark 0.05: ink at a given alpha reads heavier than white at it, and
+  every tuned pair above lands on 0.06.
+*/
 .light .figy-locator-project:hover,
 .light .figy-iconbtn:hover:not(:disabled),
 .light .figy-tool-row.expandable:hover,
 .light .figy-welcome-resume:hover,
-.light .figy-tool-btn:hover {
+.light .figy-tool-btn:hover,
+.light .figy-run-head:hover,
+.light .figy-thought-head:hover,
+.light .figy-view-command-head:hover,
+.light .figy-tab:hover,
+.light .figy-status-right:hover {
   background: rgba(15, 17, 23, 0.06);
 }
 
 .light .figy-statusbar,
 .light .figy-popup-hint {
   background: rgba(15, 17, 23, 0.02);
+}
+
+/* The quiet surfaces, which have to stay quiet: the plan strip's hover
+   and the sub-agent's brief are both meant to be felt rather than
+   seen, so they take the 0.025/0.04 the other washes of their weight
+   were tuned to rather than a hover's 0.06. */
+.light .figy-plan-head:hover {
+  background: rgba(15, 17, 23, 0.025);
+}
+
+.light .figy-view-prompt {
+  background: rgba(15, 17, 23, 0.04);
+}
+
+/* A chip keeps its weight in both themes, as `.figy-sheet-tag` does. */
+.light .figy-tab-count {
+  background: rgba(15, 17, 23, 0.07);
 }
 
 /* The inline chip only — a bare `code` here is what used to outrank
