@@ -125,7 +125,7 @@ function ProposalBody({ prompt }: { prompt: Prompt }) {
       )}
       {prompt.diff && (
         <div className="figy-proposal-diff">
-          <Diff lines={prompt.diff} counts />
+          <Diff lines={prompt.diff} counts path={prompt.path} />
         </div>
       )}
     </>

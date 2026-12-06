@@ -13871,15 +13871,28 @@ body > .cm-api-completions .cm-completionDetail {
   font-size: 11.5px;
   text-align: left;
   cursor: default;
-  transition: background 0.1s ease;
 }
 
 .figy-tool-row.expandable {
   cursor: pointer;
 }
 
-.figy-tool-row.expandable:hover {
-  background: rgba(255, 255, 255, 0.05);
+/*
+  The hover is the name going deeper, not the row lighting up.
+
+  It was a full-width panel of `rgba(255,255,255,.05)` behind the row,
+  which is the gesture a list of buttons uses — and a transcript is not
+  a list of buttons, it is a record you read with the pointer sitting
+  wherever you left it. Dragging across six rows lit six rectangles in
+  turn, and the one row anybody was actually reading was the one under
+  the cursor by accident.
+
+  So nothing moves and nothing fills: the tool's name takes the accent
+  and the caret comes up to full, which is enough to say "this opens"
+  and is confined to the two things on the row that the click is about.
+*/
+.figy-tool-row.expandable:hover .figy-tool-name {
+  color: var(--ft-accent-hover);
 }
 
 /* The row the pointer is over owns its triangle; the others keep theirs
@@ -13937,57 +13950,41 @@ body > .cm-api-completions .cm-completionDetail {
 }
 
 /*
-  In the icon's place while the call is still running: a row with no
-  result yet should not be wearing the mark that means it has one.
+  The state, at the other end of the row.
 
-  It turns in the row's own colour — `currentColor`, which the class
-  rules above have already set on `.figy-tool-icon`. A ring in the
-  accent colour over a column of class-coloured icons was the one
-  thing on the row that changed colour when the call *finished*,
-  which is the moment nothing about a row should move.
+  There is no rule here making a running icon a different colour from
+  a finished one, and that absence is the point: the class's colour is
+  set once, when the row appears, and the call returning does not
+  change it. Everything that is *about* the call's progress lives in
+  `.figy-tool-mark`, in the trailing column, beside the clock.
 */
-.figy-tool-spinner {
-  flex: none;
-  width: 10px;
-  height: 10px;
-  border: 1.5px solid currentColor;
-  /* Three-quarters of a ring: a gap is what makes rotation visible,
-     and the two faded quarters keep the shape readable at 10px. */
-  opacity: 0.85;
-  border-right-color: transparent;
-  border-bottom-color: transparent;
-  border-radius: 50%;
-  animation: figy-spin 0.7s linear infinite;
+.figy-tool-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 12px;
+  height: 12px;
+  /* The column aligns on the baseline and these are boxes, so they
+     need nudging down onto it the way the leading icon is. */
+  transform: translateY(2px);
+  color: var(--ft-text-muted);
 }
 
-/* While it runs there is no class yet on some rows — the call is
-   named before its spec is looked up — so the ring has a colour of
-   its own to fall back on rather than inheriting the muted text. */
-.figy-tool-row.running .figy-tool-icon {
-  color: var(--ft-accent-hover);
+/* A shade up from muted, to sit level with the clock it turns beside
+   rather than behind it. Still not the accent: a ring that is the
+   brightest thing on the row is a row shouting while it works. */
+.figy-tool-mark.running {
+  color: var(--ft-text-secondary);
 }
 
-.figy-tool-row.running.write .figy-tool-icon {
-  color: var(--figy-teal);
+/* The one row on screen that is about you: a call the card below is
+   asking about. The colour carries "and it is your turn". */
+.figy-tool-mark.waiting {
+  color: var(--ft-accent);
 }
 
-.figy-tool-row.running.exec .figy-tool-icon {
-  color: var(--figy-amber);
-}
-
-.figy-tool-row.running.net .figy-tool-icon {
-  color: var(--figy-violet);
-}
-
-/* The same courtesy `.figy-spinner` gets further down this file, which
-   this one missed by being a different class: a transcript can have a
-   dozen of these turning at once, and at 0.8s that is the fastest thing
-   on the screen. Slowed rather than stopped — a still ring reads as a
-   row that has finished and found nothing. */
-@media (prefers-reduced-motion: reduce) {
-  .figy-tool-spinner {
-    animation-duration: 2.4s;
-  }
+.figy-tool-mark.failed {
+  color: var(--figy-del);
 }
 
 /* A failure and a refusal keep their own colours, over the class's. */
@@ -14004,8 +14001,9 @@ body > .cm-api-completions .cm-completionDetail {
 
   The accent, over the class's colour, because it is the one row on
   the screen that is about you: the card under it is asking, and this
-  says which call it is asking about. The dashed outline carries the
-  "not yet"; the colour carries "and it is your turn".
+  says which call it is asking about. The dashed mark at the row's
+  other end carries the "not yet"; the colour carries "and it is your
+  turn".
 */
 .figy-tool-row.waiting .figy-tool-icon {
   color: var(--ft-accent);
@@ -14021,12 +14019,14 @@ body > .cm-api-completions .cm-completionDetail {
   opacity: 0.62;
 }
 
-/* Column two. */
+/* Column two. It carries the hover for the whole row, so it is the one
+   thing on it that is allowed to change colour under the pointer. */
 .figy-tool-name {
   color: var(--ft-text);
   font-weight: 650;
   letter-spacing: -0.01em;
   white-space: nowrap;
+  transition: color 0.1s ease;
 }
 
 /* Column three: what it acted on, then why, sharing the room. */
@@ -14052,38 +14052,27 @@ body > .cm-api-completions .cm-completionDetail {
   text-align: left;
 }
 
-/* The reason, in the model's own words, beside the thing it acted
-   on. Prose where that was a path, so it is set in italic and it is
-   the one that keeps its room: a path is recognisable from its tail
-   and a sentence cut in half is one nobody can finish. */
-.figy-tool-why {
-  /*
-    Takes the leftover room, and gives it back twenty times faster
-    than anything else on the row. It is the only prose here and the
-    only thing that is an opinion rather than a fact, so it is what
-    a tight row should lose.
-  */
-  flex: 1 20 auto;
-  /*
-    Collapses to nothing rather than to `…`.
+/*
+  The reason, in the model's own words — and now the whole of what
+  the row says it is doing.
 
-    It was `3ch`, which in a narrow panel is three characters of a
-    sentence and an ellipsis — noise where the row needs the path.
-    At zero it simply stops being drawn when there is no room, which
-    is the right order of loss: the reason is the most expendable
-    thing on the row and the only prose on it.
-  */
+  It used to share this column with a path or a result headline, and
+  it was the one tuned to lose: italic, muted, `flex: 1 20 auto`, a
+  leading `·` separating it from the fact beside it, collapsing to
+  nothing rather than to an ellipsis. Every one of those settings was
+  about being second.
+
+  It is not second any more. Upright, in the text colour, taking the
+  row — and ellipsised rather than collapsed, because there is now
+  nothing else on the line for the room to go to.
+*/
+.figy-tool-why {
+  flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--ft-text-muted);
-  font-style: italic;
-}
-
-.figy-tool-why::before {
-  content: "· ";
-  font-style: normal;
+  color: var(--ft-text-secondary);
 }
 
 /*
@@ -14110,15 +14099,46 @@ body > .cm-api-completions .cm-completionDetail {
   color: var(--ft-text-secondary);
 }
 
-/* A file being written reads as code rather than as log output. */
+/*
+  A file being written reads as code rather than as log output — and
+  it does not move the page while it arrives.
+
+  This was `max-height`, which is the whole bug. A file streams in
+  over half a minute, so the box grew a line at a time from nothing
+  to two hundred pixels; everything under it moved on every line, the
+  transcript auto-scrolled to follow, and a line long enough to wrap
+  made the box flicker between two heights as the last character
+  landed. You cannot read code that is being pushed down the screen.
+
+  A fixed `height` instead. The box is its full size from the first
+  character, and nothing below it moves again until the file is
+  written. `justify-content: flex-end` fills it from the bottom, so
+  the newest line sits still at the foot of the box and the older
+  ones rise past it — which is the motion of a terminal, and the only
+  motion left.
+
+  18 lines at 1.45 is near enough 230px. Big enough to read what is
+  being written, which is the point of showing it at all.
+*/
 .figy-tool-live.code {
-  max-height: 200px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  height: 230px;
+  max-height: none;
   color: var(--ft-text-secondary);
 }
 
 /* The tail of a command that is still going. Short, dim and
    monospaced — a window onto the work rather than the record of it.
-   The record arrives when the row can be opened. */
+   The record arrives when the row can be opened.
+
+   This one keeps `max-height`: a command's output is read as it
+   scrolls past rather than studied, most commands print two or three
+   lines and then stop, and a fixed 132px box under every `npm test`
+   would be a hole in the transcript. The file above is the opposite
+   case — it always arrives, it always arrives slowly, and it is
+   there to be read. */
 .figy-tool-live {
   margin: 2px 0 6px 21px;
   max-height: 132px;
@@ -14232,6 +14252,27 @@ body > .cm-api-completions .cm-completionDetail {
   font-size: 9px;
 }
 
+
+/*
+  The result's own one-line summary, at the top of what it summarises.
+
+  `dummy-data.md — 1 replacement at line 1`. It was on the row until
+  the row was given over to the model's reason, and it moved here
+  rather than being dropped: it is the only thing that names the file
+  or the count, and the row no longer does.
+
+  Indented to the body's own left edge, in the muted weight the row
+  gave it — it is a label on a box, not a heading over a section.
+*/
+.figy-tool-headline {
+  margin: 6px 0 0 4px;
+  color: var(--ft-text-muted);
+  font-family: var(--figy-mono);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 /* Capped and scrollable, with the lid taken off on request.
 
@@ -14666,71 +14707,46 @@ body > .cm-api-completions .cm-completionDetail {
   background: rgba(255, 255, 255, 0.03);
 }
 
+/*
+  The command, every line of it, wrapped rather than clipped.
+
+  It was a one-line `span` with `text-overflow: ellipsis`, and a
+  second toggle underneath held the rest for anything that did not
+  fit. Both are gone: the row above no longer carries the command, so
+  this is the only copy of what ran and it is shown whole.
+
+  `pre` for the whitespace — the indentation of a heredoc or a `for`
+  loop is the shape that makes it readable — and `overflow-wrap:
+  anywhere` so a 300-character one-liner wraps instead of pushing the
+  exit badge off the end.
+
+  `baseline` on the parent aligns the `$` with the *first* line,
+  which is where it belongs: it is a prompt, not a bullet.
+*/
 .figy-view-cmd {
   flex: 1 1 auto;
   min-width: 0;
+  margin: 0;
   color: var(--ft-text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* Zero is quiet; anything else is not. A build that exited 1 should
-/* ─── A command too long for its prompt line ─────────────────────────────────
-
-  `npm test` fits. A heredoc does not, and used to arrive as forty
-  characters and an ellipsis with the rest unreachable from anywhere in
-  the window — so opening the row showed the output of a command nobody
-  could read.
-
-  Shut, because the prompt line above already answers "what ran", and
-  because thirty lines of script between the command and its output
-  pushes the output off the screen, which is what the row was opened
-  for.
-*/
-.figy-view-command {
-  margin: 2px 0 4px 14px;
-}
-
-.figy-view-command-head {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 1px 5px;
-  border: none;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--ft-text-muted);
   font-family: var(--figy-mono);
-  font-size: 10px;
-  cursor: pointer;
-}
-
-.figy-view-command-head:hover {
-  background: rgba(255, 255, 255, 0.05);
-  color: var(--ft-text-secondary);
-}
-
-/*
-  Wrapped, not clipped: a command is being read here rather than
-  identified, and that is the whole difference from the prompt line.
-*/
-.figy-view-command-text {
-  margin: 3px 0 0;
-  padding: 6px 8px;
-  max-height: 260px;
-  overflow: auto;
-  border-radius: 6px;
-  background: rgba(0, 0, 0, 0.22);
-  color: var(--ft-text-secondary);
   font-size: 11px;
   line-height: 1.5;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
+/*
+  Zero is quiet; anything else is not. A build that exited 1 should
+  not have to be read for.
 
-   not have to be read for. */
+  This rule was dead until now, and the way it died is worth a line:
+  the comment above it used to open with `/*` and never close, and
+  the next section header's `*\/` closed it instead — so `not have to
+  be read for. *\/` was left at the top level, where a browser reads
+  it as the start of a selector and drops the rule attached to it.
+  The badge had no padding, no pill and no tabular figures for
+  months, and nothing could have told you except looking.
+*/
 .figy-view-exit {
   flex: none;
   padding: 1px 6px;
@@ -14749,6 +14765,18 @@ body > .cm-api-completions .cm-completionDetail {
   color: var(--figy-del);
 }
 
+/*
+  What it said, under what was run.
+
+  A wrapper rather than putting the divider on the output itself,
+  because a command that printed nothing still needs the line: with
+  no divider, "this printed nothing" and "the output has not arrived
+  yet" are the same picture.
+*/
+.figy-view-said {
+  border-top: 1px solid var(--figy-line);
+}
+
 .figy-view-output {
   margin: 0;
   padding: 7px 10px;
@@ -14758,6 +14786,16 @@ body > .cm-api-completions .cm-completionDetail {
   line-height: 1.5;
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+/* Said, rather than left blank. In the row's own voice — it is the
+   window talking, not the command. */
+.figy-view-quiet {
+  padding: 7px 10px;
+  color: var(--ft-text-muted);
+  font-family: var(--figy-mono);
+  font-size: 11px;
+  font-style: italic;
 }
 
 .figy-view-terminal .figy-view-more {
@@ -15129,7 +15167,19 @@ a.figy-view-page-url:hover {
 
 /* ─── Copying ───────────────────────────────────────────────────────────── */
 
-.figy-output-wrap {
+/*
+  Anything with a copy button floating in its corner.
+
+  One class instead of a rule per block. There were two —
+  `.figy-output-wrap:hover` and `.figy-diff:hover` — saying the same
+  thing about the same button, and the giveaway that a list of
+  blessed blocks was the wrong shape was what was missing from it: a
+  fenced code block in an answer had no button at all, and the
+  "Copy this answer" button on `.figy-assistant` had no `position:
+  relative` to hang off and no hover to bring it up, so it was
+  measured against some ancestor and never seen.
+*/
+.figy-copy-host {
   position: relative;
 }
 
@@ -15144,7 +15194,13 @@ a.figy-view-page-url:hover {
   position: absolute;
   top: 6px;
   right: 6px;
-  z-index: 1;
+  /*
+    Above the `read` view's line numbers, which are sticky with a
+    `z-index` of their own so they survive a sideways scroll. At the
+    same depth the gutter won — it comes later in the DOM — and
+    scrolling a long line right slid the numbers over the button.
+  */
+  z-index: 2;
   display: grid;
   place-items: center;
   width: 22px;
@@ -15158,8 +15214,7 @@ a.figy-view-page-url:hover {
   transition: opacity 0.12s ease, color 0.12s ease, background 0.12s ease;
 }
 
-.figy-output-wrap:hover .figy-copy,
-.figy-diff:hover .figy-copy,
+.figy-copy-host:hover > .figy-copy,
 .figy-copy:focus-visible {
   opacity: 1;
 }
@@ -15298,57 +15353,42 @@ a.figy-view-page-url:hover {
 /* ─── Notices ────────────────────────────────────────────────────────────── */
 
 /*
-  Five tones, one shape.
+  Four tones, one shape, and the shape is a tool row.
 
-  The left edge carries the severity and nothing else does — no coloured
-  title, no icon in a tinted circle — because five of these stacked in a
-  transcript is a real state (see `/errors`) and anything louder turns the
-  window into a dashboard of alarms.
+  It used to be a card: a tinted fill, a two-pixel coloured edge and a
+  bold title, in four flavours. The reasoning was that the left edge
+  alone was restraint — but a transcript gets four of these in an
+  ordinary session (a model swap, a background job finishing, a
+  compaction, a stopped turn), and four filled panels down a column of
+  hairline rows is a dashboard of alarms whatever the edge is doing.
+  The cost is paid by the one that matters: a turn that actually failed
+  looked like the one announcing which model was answering.
+
+  So it is drawn as what it is — a line the window said, in the same
+  16px glyph column and the same type as the rows around it. The only
+  colour is the glyph, and only when the tone has earned it: a warning
+  is amber, a failure is red, and everything else is the muted grey the
+  rest of the transcript's furniture is in.
 */
 .figy-notice {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 9px 12px 9px 14px;
-  border-left-width: 2px;
-}
-
-.figy-notice.stop {
-  border-left-color: var(--ft-text-muted);
-}
-
-.figy-notice.warn {
-  border-left-color: var(--figy-amber);
-  background: rgba(227, 179, 65, 0.06);
-}
-
-.figy-notice.info {
-  border-left-color: var(--ft-accent);
-  background: rgb(var(--ft-accent-rgb) / 0.07);
-}
-
-.figy-notice.error {
-  border-left-color: var(--figy-del);
-  background: rgba(248, 81, 73, 0.06);
-}
-
-.figy-notice-main {
-  min-width: 0;
-  flex: 1;
-}
-
-.figy-notice-title {
-  display: flex;
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
   align-items: baseline;
   gap: 8px;
-  color: var(--ft-text);
-  font-weight: 650;
+  padding: 2px 8px 2px 6px;
+  margin-left: -6px;
+  font-size: 11.5px;
 }
 
 .figy-notice-glyph {
-  flex: none;
-  width: 9px;
-  font-size: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 13px;
+  /* Sits on the text baseline, the way the tool rows' icons do, so a
+     notice between two of them keeps the column straight. */
+  transform: translateY(2px);
   color: var(--ft-text-muted);
 }
 
@@ -15356,19 +15396,34 @@ a.figy-view-page-url:hover {
   color: var(--figy-amber);
 }
 
-.figy-notice.info .figy-notice-glyph {
-  color: var(--ft-accent-hover);
-}
-
 .figy-notice.error .figy-notice-glyph {
   color: var(--figy-del);
 }
 
-.figy-notice-body {
-  padding-left: 17px;
+.figy-notice-main {
+  min-width: 0;
+}
+
+.figy-notice-title {
   color: var(--ft-text-secondary);
-  font-size: 12px;
+  font-weight: 650;
+}
+
+/*
+  The sentence under it, in the muted grey the `done · 2m 14s` line
+  uses — this is the same register: the window talking about itself
+  rather than the model talking to you.
+
+  `pre-wrap` because a finished background job puts its command on the
+  first line and what happened to it on the second, and that newline
+  was being eaten.
+*/
+.figy-notice-body {
+  margin-top: 1px;
+  color: var(--ft-text-muted);
   line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .figy-notice-actions {
@@ -15434,15 +15489,29 @@ a.figy-view-page-url:hover {
   border-color: rgba(227, 179, 65, 0.45);
 }
 
-/* Fixed height, and the fixing is done upstream.
+/*
+  Bounded, and scrolling inside the bound.
 
-   This used to be `max-height: 34vh; overflow-y: auto` — the decision
-   under it must not be pushed off screen, which was right, but the cure
-   put the evidence in a scrolling pane inside a card inside a window.
-   The card now shows at most three lines because `fitProposal` only
-   gives it three; anything longer is one line and a ⌘D. So there is
-   nothing left to clamp, and nothing to scroll. */
+  This has gone back and forth and it is worth saying where it
+  landed. It was `max-height: 34vh; overflow-y: auto`, which put the
+  evidence in a scrolling pane inside a card inside a window. The
+  cure was to cap the proposal at three lines upstream and send
+  anything longer to ⌘D — so there was nothing to clamp.
+
+  That cure had a cost nobody had priced: writing a new file arrived
+  as `+84 over 84 lines`, and approving a file you cannot see is not
+  consent, it is a formality. The content has to be on the card.
+
+  So the pane is back, with the thing that made it bad fixed. `vh`
+  was the bug — the pane's height tracked the *window's*, so the same
+  card was three lines tall on a laptop and twelve on a monitor, and
+  the options moved as it changed. A fixed pixel height is the same
+  card everywhere, and the options sit still under it the moment the
+  proposal is long enough to fill it.
+*/
 .figy-proposal {
+  max-height: 300px;
+  overflow-y: auto;
   padding: 10px 14px;
   background: var(--ft-elevated);
 }
@@ -16026,14 +16095,34 @@ a.figy-view-page-url:hover {
   flex: 1;
 }
 
+/*
+  The one spinner, wherever something is working — see `Spinner.tsx`.
+
+  Built out of `currentColor` and nothing else: the ring is the colour
+  of the text it sits beside, so it cannot be the one element that
+  changes colour at the moment the work *finishes*. A caller that wants
+  it louder sets `color` on it, which is one line and visible from the
+  rule that does it.
+
+  `box-sizing` is stated because the border is the whole shape: without
+  it an 11px spinner is 14px and lines up with nothing.
+*/
 .figy-spinner {
   flex: none;
-  width: 11px;
-  height: 11px;
-  border: 1.5px solid rgb(var(--ft-accent-rgb) / 0.3);
-  border-top-color: var(--ft-accent-hover);
+  box-sizing: border-box;
+  width: var(--figy-spinner-size, 11px);
+  height: var(--figy-spinner-size, 11px);
+  border: var(--figy-spinner-stroke, 1.5px) solid
+    color-mix(in srgb, currentColor 26%, transparent);
+  border-top-color: currentColor;
   border-radius: 50%;
   animation: figy-spin 0.8s linear infinite;
+}
+
+/* The running line is the window saying *it* is busy rather than a row
+   saying so, and it is the one place the accent is worth spending. */
+.figy-running > .figy-spinner {
+  color: var(--ft-accent-hover);
 }
 
 @keyframes figy-spin {
@@ -17519,15 +17608,148 @@ a.figy-view-page-url:hover {
   font-size: 11.5px;
 }
 
+/* ─── The model changed ─────────────────────────────────────────────────────
+
+   The plan bar's furniture, borrowed on purpose: a thin strip under
+   the header for a fact about the session rather than about the
+   conversation. It leaves after five seconds, because what it reports
+   is over the moment it happens — a permanent bar saying which model
+   is answering is what the picker at the bottom already is.
+
+   The picker is where this used to be announced, and it is the one
+   place nobody looks after using it: you pick a model at the bottom
+   right and then go back to reading the top left.
+   ──────────────────────────────────────────────────────────────────────────── */
+
+.figy-model-bar {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex: none;
+  padding: 6px 22px;
+  border-bottom: 1px solid var(--ft-border-subtle);
+  background: rgb(var(--ft-accent-rgb) / 0.08);
+  color: var(--ft-text-secondary);
+  font-family: var(--figy-mono);
+  font-size: 11.5px;
+  /*
+    Fades in, holds, fades out, and is unmounted a moment later.
+
+    `forwards` so the last frame sticks: without it the strip snaps
+    back to full opacity for the handful of milliseconds between the
+    animation ending and React removing it, which is the flicker this
+    whole strip would otherwise be remembered for.
+
+    4.8s against the hook's 5s, so the fade is finished before the
+    unmount rather than racing it.
+  */
+  animation: figy-model-bar 4.8s ease forwards;
+}
+
+@keyframes figy-model-bar {
+  0% {
+    opacity: 0;
+  }
+  4% {
+    opacity: 1;
+  }
+  88% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+/* No fading for somebody who asked for no motion — but it still goes
+   after five seconds, because the going is the behaviour and the fade
+   is only how it goes. */
+@media (prefers-reduced-motion: reduce) {
+  .figy-model-bar {
+    animation: none;
+  }
+}
+
+.figy-model-bar-label {
+  flex: none;
+  color: var(--ft-text-muted);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+/* The one it was, quietly: it is there for recognition — "yes, that
+   is what I changed from" — not to be read. */
+.figy-model-bar-from {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ft-text-muted);
+}
+
+.figy-model-bar-arrow {
+  flex: none;
+  color: var(--ft-text-muted);
+}
+
+.figy-model-bar-to {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ft-text);
+  font-weight: 650;
+}
+
+/* The column's gutter, which is narrower than the window's. */
+.figy-panel .figy-model-bar {
+  padding: 5px 8px;
+}
+
+/* The head and the ✕ on one row. The head takes what is left, so the
+   strip reads the same width whether or not the ✕ is there. */
+.figy-plan-top {
+  display: flex;
+  align-items: stretch;
+}
+
 .figy-plan-head {
   display: flex;
   align-items: baseline;
   gap: 8px;
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   padding: 6px 22px;
   text-align: left;
   cursor: pointer;
   color: var(--ft-text-secondary);
+}
+
+/*
+  Putting a finished plan away.
+
+  Full strength rather than hidden until hover, which is what the copy
+  buttons do — but they sit on something you are reading and this is
+  the only thing on its row that can be acted on. A ✕ that appears
+  when the mouse is already over it is a ✕ nobody finds.
+
+  Quiet all the same: it is the colour of the count beside it, and
+  only comes up to the text colour under the pointer.
+*/
+.figy-plan-unpin {
+  flex: none;
+  padding: 0 18px;
+  color: var(--ft-text-muted);
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+  transition: color 0.12s ease, background 0.12s ease;
+}
+
+.figy-plan-unpin:hover {
+  color: var(--ft-text);
+  background: rgba(255, 255, 255, 0.04);
 }
 
 .figy-plan-head:hover {
@@ -17581,6 +17803,10 @@ a.figy-view-page-url:hover {
 /* The column's gutter, which is narrower than the window's. */
 .figy-panel .figy-plan-head {
   padding: 5px 8px;
+}
+
+.figy-panel .figy-plan-unpin {
+  padding: 0 8px;
 }
 
 .figy-panel .figy-plan-list {
@@ -18252,19 +18478,22 @@ a.figy-view-page-url:hover {
   whole hover vocabulary was dark-only, which is most of what tells
   somebody the rows are not just text.
 
-  `.figy-run-head` and `.figy-view-command-head` are the same gesture
-  as `.figy-tool-row.expandable` and take its value, not their own
-  dark 0.05: ink at a given alpha reads heavier than white at it, and
-  every tuned pair above lands on 0.06.
+  They take 0.06 rather than the dark side's 0.05: ink at a given alpha
+  reads heavier than white at it, and every tuned pair above lands on
+  0.06.
+
+  `.figy-tool-row.expandable` was in this list and is not any more. It
+  no longer fills under the pointer in either theme — the tool's name
+  takes the accent instead, which is one value and needs no light-mode
+  twin. `.figy-run-head` is still the wash, because a run head is a
+  heading you fold and the whole strip is the target.
 */
 .light .figy-locator-project:hover,
 .light .figy-iconbtn:hover:not(:disabled),
-.light .figy-tool-row.expandable:hover,
 .light .figy-welcome-resume:hover,
 .light .figy-tool-btn:hover,
 .light .figy-run-head:hover,
 .light .figy-thought-head:hover,
-.light .figy-view-command-head:hover,
 .light .figy-tab:hover,
 .light .figy-status-right:hover {
   background: rgba(15, 17, 23, 0.06);
@@ -18281,6 +18510,12 @@ a.figy-view-page-url:hover {
    were tuned to rather than a hover's 0.06. */
 .light .figy-plan-head:hover {
   background: rgba(15, 17, 23, 0.025);
+}
+
+/* Its own alpha, as every tuned pair here has: a white wash on a pale
+   surface is nothing, and the same number read as ink is too much. */
+.light .figy-plan-unpin:hover {
+  background: rgba(15, 17, 23, 0.05);
 }
 
 .light .figy-view-prompt {

@@ -1061,23 +1061,18 @@ export function applyEvent(
         { ...state, running: false, live: null, blocks: settle(state.blocks) },
         (turn) => ({ ...turn, endedAt: Date.now(), ended })
       );
-      if (event.reason !== "step_limit") return base;
-      return {
-        ...base,
-        blocks: [
-          ...base.blocks,
-          {
-            id: base.nextId,
-            kind: "notice",
-            notice: {
-              tone: "warn",
-              title: "Stopped after 40 steps",
-              body: "The work so far is kept. Say what to do next.",
-            },
-          },
-        ],
-        nextId: base.nextId + 1,
-      };
+      /*
+        The `step_limit` notice has gone with the limit.
+
+        It said `Stopped after 40 steps — the work so far is kept, say
+        what to do next`, and a session nobody capped cannot reach it:
+        `session.rs` only counts steps for a sub-agent now, where the
+        answer goes back to the model that asked rather than onto the
+        screen. The reason is still on the wire so an older backend
+        does not produce an unexplained stop — it simply ends the turn
+        like any other ending.
+      */
+      return base;
     }
 
     /*
@@ -1413,11 +1408,24 @@ export type Rendered =
  * **A run is never allowed to hide something.** A call that failed,
  * one that was refused, and one still going all break the run — those
  * are the rows somebody is looking for, and burying the one red row in
- * a run of eight greys is worse than the eight greys. So is folding a
- * row whose result nobody has seen yet: a run that collapses while it
- * grows is a transcript that moves under the reader.
+ * a run of eight greys is worse than the eight greys.
+ *
+ * **And nothing folds in the turn you are watching.** The rule above
+ * used to be the whole of it — a *running* row could not be folded —
+ * which left the case that actually bites: three `Read` rows on
+ * screen, the fourth lands and finishes, and all four vanish into one
+ * line. Three rows of height gone from the middle of the transcript
+ * in the time it takes to land, with everything below jumping up to
+ * meet it, while you were reading one of them.
+ *
+ * So `live` holds the whole turn open. When it ends the turn folds in
+ * one go, at the moment the surface is scrolling to the bottom
+ * anyway — one movement, at the point where movement is expected,
+ * instead of one per fourth call.
  */
-export function groupRuns(blocks: Block[]): Rendered[] {
+export function groupRuns(blocks: Block[], live = false): Rendered[] {
+  if (live) return blocks.map((block) => ({ kind: "block", block }));
+
   const out: Rendered[] = [];
   let run: { id: number; tool: string; name: string; rows: ToolRow[] } | null = null;
 
@@ -1809,6 +1817,22 @@ export function promptFor(
   const type = consentFor(tool, args);
 
   /*
+    "No" is the whole of the last option, on every card.
+
+    It used to carry what happens next — `No, tell FigyCode what to
+    do instead`, `No, tell FigyCode what to change`, `No, leave it
+    running`, `No, leave it alone` — four phrasings of the same
+    answer, each one longer than the question above it.
+
+    They were also a half-truth dressed as an instruction. Declining
+    does not oblige anybody to say anything: the turn stops, the card
+    goes, and the composer is there if there is something to add,
+    which the composer's own line already says. A button that reads
+    like a commitment is a button people hesitate over, and
+    hesitating over *no* is the wrong thing to make expensive.
+  */
+
+  /*
     A flagged call does not offer to stop asking.
 
     Two reasons, and the second is the one that matters. A grant is
@@ -1859,7 +1883,7 @@ export function promptFor(
         facts: job ? `running for ${formatElapsed(job.ms)}` : undefined,
         options: [
           { label: "Yes, stop it", effect: "once" },
-          { label: "No, leave it running", chord: "esc" },
+          { label: "No", chord: "esc" },
         ],
         footer: keys,
         denyIndex: 1,
@@ -1888,7 +1912,7 @@ export function promptFor(
             ...(key && !sharp
               ? [{ label: `Yes, and don't ask again for ${scope}`, effect: "remember" as const }]
               : []),
-            { label: "No, tell FigyCode what to do instead", chord: "esc" },
+            { label: "No", chord: "esc" },
           ],
           footer: keys,
           denyIndex: key && !sharp ? 2 : 1,
@@ -1910,6 +1934,9 @@ export function promptFor(
         // The same view the row will show once it has run, so saying yes
         // does not change what you were looking at.
         diff: old || replacement ? lineDiff(old, replacement) : undefined,
+        // And in the row's colours too: the grammar is picked off
+        // this, so the code you approve looks like the code you get.
+        path,
         options: [
           { label: "Yes", effect: "once" },
           {
@@ -1917,7 +1944,7 @@ export function promptFor(
             chord: "shift+tab",
             effect: "acceptEdits",
           },
-          { label: "No, tell FigyCode what to change", chord: "esc" },
+          { label: "No", chord: "esc" },
         ],
         footer: "↑↓ select · ↵ confirm",
         denyIndex: 2,
@@ -1947,7 +1974,7 @@ export function promptFor(
         facts: size || undefined,
         options: [
           { label: moving ? "Yes, move it" : "Yes, move it to the trash", effect: "once" },
-          { label: "No, leave it alone", chord: "esc" },
+          { label: "No", chord: "esc" },
         ],
         footer: keys,
         denyIndex: 1,

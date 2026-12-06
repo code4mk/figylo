@@ -73,7 +73,7 @@ import {
   type AgentSettings,
   type Totals,
 } from "../../services/figycode-agent";
-import { PlanBar, Transcript, useDensity } from "./FigyBlocks";
+import { ModelBar, PlanBar, Transcript, useDensity, useModelChange } from "./FigyBlocks";
 import { planStrip } from "../../services/figycode-blocks";
 import { openTarget } from "../../services/figycode-open";
 import { emitToSelf } from "../../services/windows";
@@ -706,10 +706,23 @@ export function FigyCodeModal({
     transcript on every session that has a plan at all.
   */
   const [planOpen, setPlanOpen] = useState(false);
+  /*
+    The finished plan that was put away, by id.
+
+    An id rather than a boolean, so that putting *this* plan away is
+    not the same as deciding never to see a plan again. `todo_write`
+    lands a new block every time it is called, so the next plan — or
+    the next update to this one — has a different id and the bar comes
+    back on its own.
+  */
+  const [planAway, setPlanAway] = useState<number | null>(null);
+  /* Five seconds of "you changed model", then gone. See `useModelChange`. */
+  const modelChange = useModelChange(status.model);
   const plan = useMemo(
     () => planStrip(session.blocks, session.planAge),
     [session.blocks, session.planAge]
   );
+  const planShown = plan && plan.id !== planAway ? plan : null;
 
   const onKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
@@ -753,11 +766,16 @@ export function FigyCodeModal({
         key away from somebody typing, to do nothing, for the whole
         session.
       */
-      /* ctrl+t: the plan, as the design notes have said all along. */
+      /* ctrl+t: the plan, as the design notes have said all along.
+         It is also the way back from the ✕ — a finished plan that was
+         put away is still a plan, and this is the key that asks for
+         one. Pressing it when the bar is hidden brings it back rather
+         than toggling a strip nobody can see. */
       if (e.key === "t" && e.ctrlKey && !e.metaKey && !e.altKey) {
         if (plan) {
           stop();
-          setPlanOpen((on) => !on);
+          if (planAway !== null) setPlanAway(null);
+          else setPlanOpen((on) => !on);
         }
         return;
       }
@@ -866,6 +884,7 @@ export function FigyCodeModal({
       text,
       dialog,
       plan,
+      planAway,
     ]
   );
 
@@ -1153,8 +1172,18 @@ export function FigyCodeModal({
         The inline block stays where the planning happened and this
         follows the work.
       */}
-      {plan && (
-        <PlanBar strip={plan} open={planOpen} onToggle={() => setPlanOpen((on) => !on)} />
+      {/* Above the plan bar, because it is newer news. Both are
+          outside the scroll for the same reason: a strip that scrolls
+          away with the transcript is not a strip. */}
+      {modelChange && <ModelBar from={modelChange.from} to={modelChange.to} />}
+
+      {planShown && (
+        <PlanBar
+          strip={planShown}
+          open={planOpen}
+          onToggle={() => setPlanOpen((on) => !on)}
+          onUnpin={() => setPlanAway(planShown.id)}
+        />
       )}
 
       <div

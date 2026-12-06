@@ -24,14 +24,28 @@ import { diffSize, type Prompt } from "./figycode-blocks";
 /**
  * The lines of proposal a card shows before it stops showing any.
  *
- * Three, and the number is doing real work rather than being round. A
- * card has to sit above the composer without moving it, which caps the
- * whole card; the options and the keyboard line are fixed; three is what
- * is left. It is also about what a person reads before deciding — past
- * three lines nobody is reading, they are scrolling, and scrolling is
- * the thing ⌘D is for.
+ * It was three, and the three was doing real work: the card hung off
+ * the top of the composer without moving it, which capped the card,
+ * and once the options and the keyboard line had their fixed share
+ * three was what was left. Past that it collapsed to one line and ⌘D.
+ *
+ * Both halves of that have since stopped being true. The card is in
+ * the bottom bar now, in the flow, so it is free to be taller — and
+ * the proposal is a pane with a `max-height` of its own, so a long
+ * one scrolls inside a card whose height does not change. There is
+ * nothing left for a three-line cap to protect.
+ *
+ * What it costs to be wrong about this is the thing that matters: a
+ * new file collapsed to `+84 over 84 lines`, which is being asked to
+ * approve writing a file whose contents are not on the screen. ⌘D
+ * showed them, and a key you have to know about is not consent.
+ *
+ * So the number is about rendering cost rather than reading: 400 is
+ * `figycode-diff`'s own `MAX_LINES`, the point past which it stops
+ * diffing line by line because nobody reads a change that size one
+ * line at a time. Past it, one line and ⌘D, as before.
  */
-export const CARD_LINES = 3;
+export const CARD_LINES = 400;
 
 /**
  * What a proposal costs in rendered lines.

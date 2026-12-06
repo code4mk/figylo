@@ -54,7 +54,7 @@ import {
 } from "../../services/figycode-panel";
 import { screenFor, type Screen } from "../../services/figycode-views";
 import { projectLabel } from "../../services/figycode-projects";
-import { PlanBar, Transcript, useDensity } from "../FigyCode/FigyBlocks";
+import { ModelBar, PlanBar, Transcript, useDensity, useModelChange } from "../FigyCode/FigyBlocks";
 import { openTarget } from "../../services/figycode-open";
 import { PromptCard, PromptDetails } from "../FigyCode/FigyPrompt";
 import { hasDetails } from "../../services/figycode-proposal";
@@ -375,10 +375,18 @@ export function AgentPanel({ root, look, mention, onOpenFile, onClose }: AgentPa
 
   /* The plan, and whether it is open. Shut by default. */
   const [planOpen, setPlanOpen] = useState(false);
+  /* The finished plan that was put away, by id. See the window, which
+     carries the reasoning; at 320px a strip saying `all done` is a
+     larger share of what there is to look at. */
+  const [planAway, setPlanAway] = useState<number | null>(null);
+  /* The window's five-second strip, in the column too: the picker is
+     further out of the way here than it is there. */
+  const modelChange = useModelChange(status.model);
   const plan = useMemo(
     () => planStrip(session.blocks, session.planAge),
     [session.blocks, session.planAge]
   );
+  const planShown = plan && plan.id !== planAway ? plan : null;
 
   const onKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
@@ -433,11 +441,13 @@ export function AgentPanel({ root, look, mention, onOpenFile, onClose }: AgentPa
         return;
       }
 
-      /* ctrl+t: the plan, the same key as the window's. */
+      /* ctrl+t: the plan, the same key as the window's — including
+         being the way back from the ✕. */
       if (e.key === "t" && e.ctrlKey && !e.metaKey && !e.altKey) {
         if (plan) {
           stop();
-          setPlanOpen((on) => !on);
+          if (planAway !== null) setPlanAway(null);
+          else setPlanOpen((on) => !on);
         }
         return;
       }
@@ -505,6 +515,7 @@ export function AgentPanel({ root, look, mention, onOpenFile, onClose }: AgentPa
       completion.items,
       details,
       plan,
+      planAway,
       enter,
       interrupt,
       session.live,
@@ -637,11 +648,14 @@ export function AgentPanel({ root, look, mention, onOpenFile, onClose }: AgentPa
       {/* One line, no count — at 320px the step is worth more than
           the arithmetic. It opens over the transcript rather than
           pushing it, which is the column's own idiom for a screen. */}
-      {plan && (
+      {modelChange && <ModelBar from={modelChange.from} to={modelChange.to} />}
+
+      {planShown && (
         <PlanBar
-          strip={plan}
+          strip={planShown}
           open={planOpen}
           onToggle={() => setPlanOpen((on) => !on)}
+          onUnpin={() => setPlanAway(planShown.id)}
           compact
         />
       )}

@@ -75,9 +75,22 @@ test("a short proposal is shown whole", () => {
 });
 
 test("a proposal of exactly the cap still fits, because the cap is a cap", () => {
-  const fitted = fitProposal(prompt({ steps: ["one", "two", "three"] }));
-  assert.equal(proposalLines(prompt({ steps: ["one", "two", "three"] })), CARD_LINES);
-  assert.deepEqual(fitted, { kind: "whole" });
+  const steps = Array.from({ length: CARD_LINES }, (_, i) => `step ${i}`);
+  assert.equal(proposalLines(prompt({ steps })), CARD_LINES);
+  assert.deepEqual(fitProposal(prompt({ steps })), { kind: "whole" });
+});
+
+test("a new file's contents are on the card, not behind a key", () => {
+  /*
+    The case the three-line cap got wrong. `write` arrives as a diff
+    of nothing against the whole file, so an 84-line file collapsed
+    to `+84 over 84 lines` — and being asked to approve writing a
+    file whose contents are not on the screen is a formality rather
+    than consent. The pane scrolls; the card's height does not change.
+  */
+  const card = prompt({ variant: "edit", title: "Write src/new.ts", diff: diff(84) });
+  assert.deepEqual(fitProposal(card), { kind: "whole" });
+  assert.equal(hasDetails(card), false, "and no ⌘D, because there is nothing it would add");
 });
 
 test("a card with nothing to propose is whole, not collapsed", () => {
@@ -88,28 +101,42 @@ test("a card with nothing to propose is whole, not collapsed", () => {
   assert.equal(hasDetails(question), false);
 });
 
-test("a 200-line diff collapses to one line", () => {
+test("a 200-line diff is shown, because 200 lines is a thing you read", () => {
+  // It used to collapse, back when the pane did not scroll. Three
+  // lines of a 200-line diff was never the plan; the plan was one
+  // line and ⌘D, and the pane is better than both.
   const card = prompt({ variant: "edit", title: "Edit src/x.ts", diff: diff(200) });
+  assert.deepEqual(fitProposal(card), { kind: "whole" });
+  assert.equal(hasDetails(card), false);
+});
+
+test("a 30-line heredoc is shown whole", () => {
+  const command = ["cat <<'EOF' > notes.md", ...Array(28).fill("some prose"), "EOF"].join("\n");
+  assert.deepEqual(fitProposal(prompt({ command })), { kind: "whole" });
+});
+
+test("past the cap it still collapses, and says what it is made of", () => {
+  /*
+    The cap is about rendering now, not reading: past 400 rendered
+    lines the pane is a thousand DOM rows nobody scrolls through, and
+    `figycode-diff` has already given up diffing line by line.
+  */
+  const card = prompt({ variant: "edit", title: "Edit src/x.ts", diff: diff(500) });
   const fitted = fitProposal(card);
   assert.equal(fitted.kind, "collapsed");
-  assert.equal(fitted.kind === "collapsed" ? fitted.lines : 0, 200);
-  assert.equal(fitted.kind === "collapsed" ? fitted.summary : "", "+200 over 200 lines");
+  assert.equal(fitted.kind === "collapsed" ? fitted.lines : 0, 500);
+  assert.equal(fitted.kind === "collapsed" ? fitted.summary : "", "+500 over 500 lines");
   assert.ok(hasDetails(card));
 });
 
-test("a 30-line heredoc collapses to one line", () => {
-  const command = ["cat <<'EOF' > notes.md", ...Array(28).fill("some prose"), "EOF"].join("\n");
-  const card = prompt({ command });
+test("a long file list is counted as the steps it is drawn as", () => {
+  const card = prompt({
+    variant: "plan",
+    steps: Array.from({ length: 420 }, (_, i) => `file ${i}`),
+  });
   const fitted = fitProposal(card);
   assert.equal(fitted.kind, "collapsed");
-  assert.equal(fitted.kind === "collapsed" ? fitted.summary : "", "30 lines of shell");
-});
-
-test("a long file list collapses, and is counted as the steps it is drawn as", () => {
-  const card = prompt({ variant: "plan", steps: Array.from({ length: 12 }, (_, i) => `file ${i}`) });
-  const fitted = fitProposal(card);
-  assert.equal(fitted.kind, "collapsed");
-  assert.equal(fitted.kind === "collapsed" ? fitted.summary : "", "12 steps");
+  assert.equal(fitted.kind === "collapsed" ? fitted.summary : "", "420 steps");
 });
 
 /* ─── What the one line says ───────────────────────────────────────────────── */
@@ -144,7 +171,11 @@ test("the footer offers ⌘D exactly when ⌘D does something", () => {
   const short = prompt({ command: "npm test" });
   assert.equal(footerFor(short), "↑↓ select · ↵ answer");
 
-  const long = prompt({ diff: diff(40) });
+  // 40 lines is shown on the card now, so ⌘D would open a dialog
+  // holding exactly what is already in front of you.
+  assert.equal(footerFor(prompt({ diff: diff(40) })), "↑↓ select · ↵ answer");
+
+  const long = prompt({ diff: diff(500) });
   assert.equal(footerFor(long), "↑↓ select · ↵ answer · ⌘D details");
 });
 

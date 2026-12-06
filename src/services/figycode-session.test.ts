@@ -229,12 +229,21 @@ test("finishing stops the spinner and clears any question", () => {
   assert.equal(state.live, null);
 });
 
-test("the step limit says so in the transcript", () => {
+test("a step limit ends the turn without a notice, because sessions no longer have one", () => {
+  /*
+    `Stopped after 40 steps — say what to do next` fired on the long
+    real task more often than on a runaway, and handed back a
+    half-finished job having charged for the forty steps. The ceiling
+    is `delegate.rs`'s alone now, where the answer goes back to the
+    model that asked rather than onto somebody's screen.
+
+    The reason stays on the wire, so an older backend that still
+    stops this way ends the turn cleanly rather than stopping
+    unexplained.
+  */
   const state = play({ kind: "finished", reason: "step_limit" });
-  const notice = state.blocks[0];
-  if (notice.kind !== "notice") throw new Error("expected a notice");
-  assert.match(notice.notice.title, /40 steps/);
-  assert.equal(notice.notice.tone, "warn");
+  assert.deepEqual(state.blocks, []);
+  assert.equal(state.running, false);
 });
 
 test("an interruption is quieter than a failure", () => {
@@ -1676,62 +1685,34 @@ test("a refusal stays shut, because its body is the sentence on the row", () => 
   assert.equal(shouldOpen(finished({ refused: true, output: ["Plan mode declined this."] })), false);
 });
 
-test("a row still running opens nothing, so the page does not move under you", () => {
-  assert.equal(shouldOpen(finished({ running: true })), false);
+test("a row opens while it runs, where the thing worth watching is", () => {
+  /*
+    This used to be `false`, on the argument that a row opening when
+    the result lands moves the page under the reader. True, and it
+    hid the one thing worth watching: the build's output arriving,
+    the file being written. Shut, a thirty-second command was a
+    spinner.
+  */
+  assert.equal(shouldOpen(finished({ running: true })), true);
 });
 
-test("a small result opens, because a caret over one line is a tax", () => {
-  assert.equal(shouldOpen(finished({ output: ["one line"] })), true);
-  assert.equal(shouldOpen(finished({ output: ["a", "b", "c", "d", "e", "f"] })), true);
-  assert.equal(shouldOpen(finished({ output: ["a", "b", "c", "d", "e", "f", "g"] })), false);
-  assert.equal(shouldOpen(finished({})), false, "and nothing at all opens nothing");
-});
-
-test("one hit, one place, one problem: each opens on its own", () => {
+test("a finished call lands shut, whatever it found", () => {
+  /*
+    Six cases used to ask whether the result was small enough that a
+    caret cost more than it saved. Each was right on its own and the
+    screen disagreed: a turn of twelve calls came back as four rows
+    and eight open boxes.
+  */
   const one = { path: "src/a.ts", line: 4, text: "const x = 1" };
-  assert.equal(shouldOpen(finished({ view: { kind: "matches", hits: [one], more: 0 } })), true);
-  assert.equal(
-    shouldOpen(finished({ view: { kind: "matches", hits: [one], more: 12 } })),
-    false,
-    "one shown of thirteen is not a small result"
-  );
+  assert.equal(shouldOpen(finished({ output: ["one line"] })), false);
+  assert.equal(shouldOpen(finished({ view: { kind: "matches", hits: [one], more: 0 } })), false);
   assert.equal(
     shouldOpen(
       finished({
         view: { kind: "locations", items: [{ path: "a.ts", line: 7, column: 2 }], more: 0 },
       })
     ),
-    true
-  );
-  assert.equal(
-    shouldOpen(
-      finished({
-        view: {
-          kind: "problems",
-          path: "src/a.ts",
-          items: [{ line: 7, severity: "error", message: "nope" }],
-        },
-      })
-    ),
-    true
-  );
-});
-
-test("a long result stays shut, whatever kind it is", () => {
-  const hits = Array.from({ length: 40 }, (_, i) => ({
-    path: "src/a.ts",
-    line: i + 1,
-    text: "x",
-  }));
-  assert.equal(shouldOpen(finished({ view: { kind: "matches", hits, more: 0 } })), false);
-  assert.equal(
-    shouldOpen(
-      finished({
-        view: { kind: "file", path: "a.rs", from: 1, to: 200, total: 500, lines: ["x"] },
-      })
-    ),
-    false,
-    "three lines of a five-hundred-line file is a window onto a long file"
+    false
   );
   assert.equal(
     shouldOpen(
@@ -1739,14 +1720,13 @@ test("a long result stays shut, whatever kind it is", () => {
         view: { kind: "file", path: "a.rs", from: 1, to: 2, total: 2, lines: ["x", "y"] },
       })
     ),
-    true,
-    "but a whole two-line file is a small result"
+    false,
+    "even a whole two-line file"
   );
-});
-
-test("prose never opens itself", () => {
-  // A page and a sub-agent's answer are both long, and both are read
-  // by choice rather than scanned.
+  assert.equal(
+    shouldOpen(finished({ view: { kind: "terminal", cmd: "ls", status: 0, lines: ["a.rs"], more: 0 } })),
+    false
+  );
   assert.equal(
     shouldOpen(finished({ view: { kind: "page", url: "https://x", title: "X", body: ["a"], more: 0 } })),
     false
@@ -1755,14 +1735,17 @@ test("prose never opens itself", () => {
     shouldOpen(finished({ view: { kind: "task", prompt: "why?", answer: "Because.", costUsd: 0 } })),
     false
   );
+  assert.equal(shouldOpen(finished({})), false, "and nothing at all opens nothing");
 });
 
-test("a command that printed one line opens; one that printed nothing does not", () => {
-  const term = (lines: string[], more = 0) =>
-    finished({ view: { kind: "terminal", cmd: "ls", status: 0, lines, more } });
-  assert.equal(shouldOpen(term(["a.rs"])), true);
-  assert.equal(shouldOpen(term([])), false, "the row already says it printed nothing");
-  assert.equal(shouldOpen(term(["a"], 900)), false, "one kept line of nine hundred is not small");
+test("an edit stays open after it lands, and a new file with it", () => {
+  // The two exceptions to landing shut, and they are the same field:
+  // `write` arrives as a diff of nothing against the whole file.
+  assert.equal(shouldOpen(finished({ diff: [{ no: 1, sign: "+", text: "x" }] })), true);
+  assert.equal(
+    shouldOpen(finished({ running: false, diff: [{ no: 1, sign: "-", text: "old" }] })),
+    true
+  );
 });
 
 test("a tool result carries its view onto the row", () => {
@@ -1840,6 +1823,22 @@ test("four of the same call in a row become one", () => {
   if (grouped[0].kind !== "run") return;
   assert.equal(grouped[0].rows.length, 4);
   assert.equal(grouped[0].tool, "read");
+});
+
+test("nothing folds in the turn you are watching", () => {
+  /*
+    The case that bites: three `Read` rows on screen, the fourth
+    lands, and all four become one line — three rows of height gone
+    out of the middle of what somebody is reading, with everything
+    below jumping up to meet it.
+
+    The turn folds when it ends instead, at the moment the surface
+    scrolls to the bottom anyway.
+  */
+  const four = [row(1, "read"), row(2, "read"), row(3, "read"), row(4, "read")];
+  assert.equal(groupRuns(four, true).length, 4, "four rows while it runs");
+  assert.ok(groupRuns(four, true).every((item) => item.kind === "block"));
+  assert.equal(groupRuns(four).length, 1, "and one line once the turn has ended");
 });
 
 test("three are still three, because three is a list somebody can read", () => {

@@ -16,8 +16,16 @@
 
 import type { DiffLine } from "./figycode-blocks";
 
-/** Lines either side of a change that are shown for context. */
-const CONTEXT = 2;
+/**
+ * Lines either side of a change that are shown for context.
+ *
+ * Three, which is what `diff -u` has defaulted to since 1990 and what
+ * every review tool copies from it. Two was a guess and read as one
+ * line short: a changed line in a function body wants the line above,
+ * the line below, and the brace or signature that says which function
+ * it is in.
+ */
+const CONTEXT = 3;
 
 /**
  * Where the quadratic table stops being free.

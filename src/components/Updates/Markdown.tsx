@@ -1,6 +1,7 @@
 import React from "react";
 import { open as openExternal } from "@tauri-apps/plugin-shell";
 import { Mermaid } from "./Mermaid";
+import { CopyHost } from "../Shared/CopyButton";
 
 /**
  * A GitHub-flavoured Markdown renderer.
@@ -625,17 +626,28 @@ function renderBlocks(lines: string[], ctx: Context, lineOffset = 0): React.Reac
         continue;
       }
 
+      /*
+        The same button, in the same corner, as every other code block.
+
+        A fence in an answer is the one code block in the transcript
+        that had none — so `read` gave you a result you could copy and
+        the paragraph explaining it gave you a snippet you had to
+        select by hand. `CopyHost` is what the tool views use.
+
+        The language label moves left out of the button's corner when
+        both are shown, which is only in `doc`.
+      */
       blocks.push(
-        <div key={ctx.next()} className="relative">
+        <CopyHost key={ctx.next()} text={body.join("\n")} label="Copy this code">
           {/* The fence's language, where it declared one — worth seeing in a
               document full of shell and config snippets. */}
           {doc && language && (
-            <span className="absolute right-2.5 top-2.5 text-[9px] uppercase tracking-wide text-ft-text-muted">
+            <span className="absolute right-9 top-2.5 text-[9px] uppercase tracking-wide text-ft-text-muted">
               {language}
             </span>
           )}
           {source}
-        </div>
+        </CopyHost>
       );
       continue;
     }
@@ -834,10 +846,14 @@ function renderBlocks(lines: string[], ctx: Context, lineOffset = 0): React.Reac
         index++;
       }
       while (body.length > 0 && !body[body.length - 1].trim()) body.pop();
+      // Four spaces or three backticks, it is the same block to the
+      // person reading it, so it gets the same button.
       blocks.push(
-        <pre key={ctx.next()} className={doc ? CODE_DOC : CODE_COMPACT}>
-          <code>{body.join("\n")}</code>
-        </pre>
+        <CopyHost key={ctx.next()} text={body.join("\n")} label="Copy this code">
+          <pre className={doc ? CODE_DOC : CODE_COMPACT}>
+            <code>{body.join("\n")}</code>
+          </pre>
+        </CopyHost>
       );
       continue;
     }

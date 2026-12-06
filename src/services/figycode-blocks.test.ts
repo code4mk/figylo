@@ -214,13 +214,17 @@ test("a row that already shows +n -m does not also count the change", () => {
   );
 });
 
-test("a row does not repeat what its headline already says", () => {
-  // `dummy-data.md — 12 lines` on the left, `12 lines` on the right.
-  assert.equal(rowScale({ meta: "dummy-data.md — 12 lines", scale: "12 lines" }), "");
-  assert.equal(rowScale({ meta: "`x` — 12 matches in 3 files", scale: "12 matches" }), "");
-});
-
-test("a count the headline does not carry is still worth showing", () => {
+test("the headline no longer vetoes the count, because it is not on the row", () => {
+  /*
+    It used to: `dummy-data.md — 12 lines` on the left and `12 lines`
+    on the right is one fact twice. The headline moved into the body
+    when the row was given over to the model's reason, so suppressing
+    the count now hides it on account of something you cannot see
+    until you have opened the row — which is the decision the count
+    exists to help you make.
+  */
+  assert.equal(rowScale({ meta: "dummy-data.md — 12 lines", scale: "12 lines" }), "12 lines");
+  assert.equal(rowScale({ meta: "`x` — 12 matches in 3 files", scale: "12 matches" }), "12 matches");
   assert.equal(rowScale({ meta: "src/main.rs — lines 1–200 of 500", scale: "200 lines" }), "200 lines");
 });
 
@@ -298,6 +302,29 @@ test("a finished plan names no step", () => {
 
 test("no plan is no strip", () => {
   assert.equal(planStrip([{ id: 1, kind: "user", text: "hello" }]), null);
+});
+
+test("the strip carries the plan's own id, so one can be put away and the next cannot", () => {
+  /*
+    The ✕ on a finished strip remembers an id rather than a yes/no.
+    `todo_write` lands a new block every time, so the id is what tells
+    "this plan, which I have read" from "a plan, ever".
+  */
+  const first = planStrip(withPlan(["one", "done"]));
+  assert.equal(first?.id, 2, "the todos block's id, not the strip's own invention");
+
+  const later: Block[] = [
+    { id: 1, kind: "user", text: "fix the timeout" },
+    { id: 2, kind: "todos", items: [{ text: "one", status: "done" }] },
+    { id: 7, kind: "todos", items: [{ text: "two", status: "pending" }] },
+  ];
+  /*
+    The reducer keeps one plan block, so in practice the old one is
+    gone by the time the new one lands — this is the weaker promise
+    that matters anyway: whichever block the strip is drawn from, it
+    says which one that was.
+  */
+  assert.equal(planStrip(later)?.id, 2);
 });
 
 test("staleness is said only once it is worth saying", () => {

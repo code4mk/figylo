@@ -114,13 +114,23 @@ pub fn compaction_split(history: &[Message], keep_turns: usize) -> Option<usize>
     Some(split)
 }
 
-/// How many model round trips one user message may take.
-///
-/// Not a safety rail so much as a bill rail: an agent looping on a test it
-/// cannot fix spends real money fast, and "a few cents a turn" stops being
-/// true at turn two hundred. Hit it and the user is told, with the work so
-/// far intact.
-const MAX_STEPS: usize = 40;
+/*
+  `MAX_STEPS` was here: forty model round trips per user message,
+  described as a bill rail rather than a safety one.
+
+  A real task outgrew it more often than a runaway hit it, and what
+  the ceiling did on the way past was stop mid-work and say "say what
+  to do next" — handing back a half-finished job and charging for the
+  forty steps anyway. A limit that fires on the legitimate case more
+  often than the pathological one is not protecting anybody.
+
+  What is left in its place is better suited to each job. `budget_usd`
+  is checked before every request, which is the actual bill rail and
+  stops the spending rather than counting it. `esc` interrupts, and
+  does so at once. And `delegate.rs` still passes `max_steps: Some(12)`
+  for a sub-agent, where a cap is right: nobody is watching that loop,
+  so nobody can stop it.
+*/
 
 /// The one argument worth putting on a row beside the verb.
 ///
@@ -749,8 +759,13 @@ impl Session {
         self.spent
     }
 
-    fn max_steps(&self) -> usize {
-        self.config.max_steps.unwrap_or(MAX_STEPS)
+    /// A cap on the round trips one message may take, if anything set one.
+    ///
+    /// `None` for a session somebody is sitting in front of: they can
+    /// see what it is doing and `esc` stops it. `Some` only where
+    /// `delegate.rs` asks for it, for a sub-agent nobody is watching.
+    fn max_steps(&self) -> Option<usize> {
+        self.config.max_steps
     }
 
     /// The permission mode, for the turn about to start.
@@ -1125,8 +1140,17 @@ impl Session {
         self.last_pick = pick.note;
         let tools = self.offer(pick.names);
 
+        /*
+          Unbounded, unless a sub-agent asked for a bound.
+
+          `0..` rather than `0..n`: a task that genuinely needs sixty
+          calls now gets sixty. What stops a runaway is `budget_usd`,
+          checked at the top of this loop before the request goes out,
+          and `esc`, which is why the cap only applies where nobody is
+          watching.
+        */
         let max_steps = self.max_steps();
-        for step in 0..max_steps {
+        for step in 0.. {
             /*
               The ceiling, checked before the request rather than after.
 
@@ -1358,16 +1382,18 @@ impl Session {
             */
             self.record(ledger, &completion, model_ms, biggest, tool_cost, &events);
 
-            if step + 1 == max_steps {
-                let note = format!(
-                    "Stopped after {max_steps} steps without finishing. The work so far is \
-                     kept — say what to do next."
-                );
-                self.history.push(Message::assistant(note.clone()));
-                let _ = events.send(TurnEvent::Finished {
-                    reason: "step_limit".into(),
-                });
-                return Ok(());
+            if let Some(cap) = max_steps {
+                if step + 1 == cap {
+                    let note = format!(
+                        "Stopped after {cap} steps without finishing. The work so far is \
+                         kept — say what to do next."
+                    );
+                    self.history.push(Message::assistant(note.clone()));
+                    let _ = events.send(TurnEvent::Finished {
+                        reason: "step_limit".into(),
+                    });
+                    return Ok(());
+                }
             }
         }
         Ok(())
@@ -1869,20 +1895,21 @@ mod tests {
             .with_shell(std::sync::Arc::new(crate::agent::shell::SystemShell::new()))
     }
 
+    fn config(mode: Mode) -> SessionConfig {
+        SessionConfig {
+            session_id: "s1".into(),
+            surface: Surface::Window,
+            model: "test".into(),
+            price: Price { input: 3.0, cached_input: 0.3, output: 15.0 },
+            mode,
+            context_window: Some(200_000),
+            budget_usd: None,
+            max_steps: None,
+        }
+    }
+
     fn session(mode: Mode) -> Session {
-        Session::new(
-            SessionConfig {
-                session_id: "s1".into(),
-                surface: Surface::Window,
-                model: "test".into(),
-                price: Price { input: 3.0, cached_input: 0.3, output: 15.0 },
-                mode,
-                context_window: Some(200_000),
-                budget_usd: None,
-                max_steps: None,
-            },
-            "You are a coding agent.",
-        )
+        Session::new(config(mode), "You are a coding agent.")
     }
 
     fn call(name: &str, args: Value) -> ToolCall {
@@ -2676,20 +2703,55 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_model_that_will_not_stop_is_stopped() {
+    async fn a_sub_agent_that_will_not_stop_is_stopped() {
+        /*
+          The cap is `delegate.rs`'s now, not every session's. A
+          sub-agent loops where nobody can see it and nobody can press
+          `esc`, so it still gets one.
+        */
+        const CAP: usize = 12;
         let ctx = scratch("runaway");
-        let forever: Vec<Completion> = (0..MAX_STEPS + 5)
+        let forever: Vec<Completion> = (0..CAP + 5)
             .map(|_| tool_turn(vec![call("read", json!({ "path": "src/main.rs" }))]))
             .collect();
         let provider = answers(forever);
+        let mut capped = config(Mode::Ask);
+        capped.max_steps = Some(CAP);
+        let mut session = Session::new(capped, "You are a coding agent.");
+
+        let (result, events) = run(&mut session, &provider, &Yes, &ctx, None).await;
+        assert!(result.is_ok());
+        assert_eq!(provider.seen.lock().unwrap().len(), CAP);
+        assert!(events
+            .iter()
+            .any(|e| matches!(e, TurnEvent::Finished { reason } if reason == "step_limit")));
+    }
+
+    #[tokio::test]
+    async fn a_session_somebody_is_watching_has_no_step_ceiling() {
+        /*
+          Forty used to stop a turn here, mid-work, and say "say what
+          to do next" — which fired on the real long task far more
+          often than on a runaway, and charged for the forty steps on
+          the way past. `budget_usd` and `esc` are what hold the line.
+        */
+        let ctx = scratch("long-task");
+        let mut answers_: Vec<Completion> = (0..60)
+            .map(|_| tool_turn(vec![call("read", json!({ "path": "src/main.rs" }))]))
+            .collect();
+        answers_.push(text_turn("done"));
+        let provider = answers(answers_);
         let mut session = session(Mode::Ask);
 
         let (result, events) = run(&mut session, &provider, &Yes, &ctx, None).await;
         assert!(result.is_ok());
-        assert_eq!(provider.seen.lock().unwrap().len(), MAX_STEPS);
-        assert!(events
-            .iter()
-            .any(|e| matches!(e, TurnEvent::Finished { reason } if reason == "step_limit")));
+        assert_eq!(provider.seen.lock().unwrap().len(), 61, "all sixty-one, not forty");
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, TurnEvent::Finished { reason } if reason == "step_limit")),
+            "and no ceiling to report hitting"
+        );
     }
 
     #[tokio::test]

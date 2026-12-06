@@ -27,6 +27,7 @@ import { ArrowUp, AtSign, Slash, Square, Terminal, X } from "lucide-react";
 import { formatBytes, type Attachment } from "../../services/figycode-attach";
 import { formatDuration } from "../../services/figycode-background";
 import { nextVerb, VERB_MS } from "../../services/figycode-verbs";
+import { Spinner } from "../Shared/Spinner";
 
 /* ─── The running line ────────────────────────────────────────────────────── */
 
@@ -47,7 +48,7 @@ export function RunningLine({
 
   return (
     <div className="figy-running">
-      <span className="figy-spinner" aria-hidden />
+      <Spinner />
       {/*
         A word with nothing in it, which is the point.
 

@@ -65,8 +65,12 @@
  * numbers point *somewhere else*.
  */
 
-import { useState } from "react";
-import { AlertCircle, AlertTriangle, Code2, ExternalLink, Folder, Info } from "lucide-react";
+/* No `useState` and no `Code2` any more: both belonged to
+   `ShowCommand`, the toggle inside the toggle that used to hold a
+   long command. Every view here is now a pure function of its
+   result. */
+import { AlertCircle, AlertTriangle, ExternalLink, Folder, Info } from "lucide-react";
+import { Coloured, useHighlight } from "./Coloured";
 
 import { Markdown } from "../Updates/Markdown";
 import { externalUrl, openExternal } from "../../services/external-url";
@@ -277,24 +281,31 @@ function Problems({ path, items, at }: { path: string; items: Problem[]; at: Ope
 
 /* ─── Terminal ────────────────────────────────────────────────────────────── */
 
-/**
- * How much of a command the prompt line can show before it clips.
- *
- * Not measured — it is a flex row and the real answer depends on the
- * width somebody dragged the panel to. This is the width below which
- * the one-line prompt is certainly enough, which is the only thing the
- * decision needs: above it, offering the whole command costs one quiet
- * row and is sometimes the only way to read it.
- */
-const LINE_FITS = 120;
+/*
+  `LINE_FITS` was here, and `ShowCommand` with it.
+
+  They solved the problem of a command too long for the prompt line
+  by putting the rest of it behind a second toggle, inside the first.
+  That made sense while the row above carried the command: the block
+  was for the awkward minority.
+
+  The row carries the model's reason now and nothing else, so this
+  *is* where the command lives — all of it, every time, no second
+  click. A toggle inside a toggle to reach the only copy of what ran
+  is a thing nobody finds.
+*/
 
 /**
  * The `bash` family, as a shell block.
  *
- * The command on a prompt line and the exit code as a badge, because
- * those are the two things anybody checks and they were a sentence
- * apart in a wall of output. Zero is quiet and anything else is not:
- * a build that exited 1 should not have to be read for.
+ * Two parts with a line between them: what was run, and what it
+ * said. They were run together in one pane, and on a command with
+ * three lines of heredoc the question "which of this is output"
+ * had no answer on the screen.
+ *
+ * The exit code sits with the command rather than with the output,
+ * because it is a fact about the command. Zero is quiet and anything
+ * else is not: a build that exited 1 should not have to be read for.
  */
 function TerminalView({
   cmd,
@@ -308,73 +319,41 @@ function TerminalView({
   more: number;
 }) {
   /*
-    A command that does not fit on the prompt line.
+    Every line of it, wrapped rather than clipped.
 
-    The one-line prompt is right for the overwhelming majority — `npm
-    test`, `git status` — and wrong for the ones worth opening a row
-    to read. A heredoc, a `for` loop, anything pasted in: those
-    arrived as forty characters and an ellipsis, with the rest of the
-    command unreachable from anywhere in the window. Opening the row
-    showed the output of a command nobody could see.
-
-    So a command that does not fit gets a block of its own, wrapped
-    rather than clipped, under the prompt line. The prompt line keeps
-    the first line, which is what identifies the command, and the exit
-    code stays where the eye already looks for it.
+    A one-line command is one line here and nothing is lost; a
+    heredoc, a `for` loop, anything pasted in is as many lines as it
+    is. The `$` marks the first line only — it is a prompt, and a
+    prompt on every line of a script says five commands ran where one
+    did.
   */
-  const firstLine = cmd.split("\n", 1)[0];
-  // A newline is the obvious case. A single line of three hundred
-  // characters is the same complaint without the newline: the prompt
-  // line clips it and nothing else in the window holds it.
-  const hidden = cmd.includes("\n") || cmd.length > LINE_FITS;
+  const command = cmd.split("\n");
 
   return (
     <div className="figy-view figy-view-terminal">
       <div className="figy-view-prompt">
         <span className="figy-dollar">$</span>
-        <span className="figy-view-cmd">{firstLine}</span>
+        <pre className="figy-view-cmd">{command.join("\n")}</pre>
         {status !== null && (
           <span className={`figy-view-exit ${status === 0 ? "ok" : "bad"}`}>exit {status}</span>
         )}
       </div>
-      {hidden && <ShowCommand cmd={cmd} />}
-      {lines.length > 0 && <pre className="figy-view-output">{lines.join("\n")}</pre>}
-      {more > 0 && <div className="figy-view-more">{more} more lines not shown</div>}
-    </div>
-  );
-}
+      {/*
+        What it said, under a line.
 
-/**
- * The whole command, for the ones that do not fit on a line.
- *
- * Shut, because the row above it is already the answer to "what ran",
- * and because a thirty-line script between the prompt and its output
- * pushes the output off the screen — which is what somebody opened
- * the row for.
- *
- * The line count is on the button. "Show command" alone does not say
- * whether pressing it costs two lines or forty, and that is the whole
- * of what somebody is deciding.
- */
-function ShowCommand({ cmd }: { cmd: string }) {
-  const [open, setOpen] = useState(false);
-  const count = cmd.split("\n").length;
-  // "1 lines" is worse than saying nothing about the count.
-  const what = count > 1 ? `Show command · ${count} lines` : "Show the whole command";
-
-  return (
-    <div className="figy-view-command">
-      <button
-        type="button"
-        className="figy-view-command-head"
-        onClick={() => setOpen(!open)}
-        aria-expanded={open}
-      >
-        <Code2 size={11} strokeWidth={1.75} aria-hidden />
-        <span>{open ? "Hide command" : what}</span>
-        <span className="figy-caret">{open ? "▾" : "▸"}</span>
-      </button>
-      {open && <pre className="figy-view-command-text code">{cmd}</pre>}
+        `figy-view-said` rather than nothing at all when a command
+        printed nothing: the rule draws the divider, and a command
+        that printed nothing should not look like a command whose
+        output has not arrived.
+      */}
+      <div className="figy-view-said">
+        {lines.length > 0 ? (
+          <pre className="figy-view-output">{lines.join("\n")}</pre>
+        ) : (
+          <div className="figy-view-quiet">no output</div>
+        )}
+        {more > 0 && <div className="figy-view-more">{more} more lines not shown</div>}
+      </div>
     </div>
   );
 }
@@ -536,11 +515,24 @@ function host(url: string): string {
   interleaved source. Two views, one class, and the one declared
   second only added `overflow-x`, so nothing looked wrong in the CSS.
 */
-function FileView({ from, lines }: { from: number; lines: string[] }) {
+function FileView({ from, lines, path }: { from: number; lines: string[]; path: string }) {
   // One width for the column, from the last number in it — per-row
   // widths would make the code start in a different place on line 99
   // and line 100.
   const width = String(from + lines.length - 1).length;
+  /*
+    Coloured, and it is the easy case: unlike a diff this really is
+    contiguous source, so the parser is reading what the file says.
+
+    Only a window onto it, mind — `read` is given a range — so a file
+    opened at line 400 is parsed from line 400, and a grammar that
+    needs the top of the file to know what it is looking at will get
+    the first few lines wrong. Lezer recovers within a line or two,
+    and the alternative is fetching the whole file to colour a
+    fragment of it.
+  */
+  const colours = useHighlight(lines.join("\n"), path);
+
   return (
     <div className="figy-view figy-view-read">
       {lines.map((line, i) => (
@@ -548,7 +540,9 @@ function FileView({ from, lines }: { from: number; lines: string[] }) {
           <span className="figy-view-no" style={{ minWidth: `${width}ch` }}>
             {from + i}
           </span>
-          <span className="figy-view-code">{line}</span>
+          <span className="figy-view-code">
+            <Coloured spans={colours?.[i]} text={line} />
+          </span>
         </div>
       ))}
     </div>
@@ -729,7 +723,7 @@ export function ToolViewBody({ view, at }: { view: ToolView; at?: OpenAt }) {
     case "results":
       return <Results items={view.items} />;
     case "file":
-      return <FileView from={view.from} lines={view.lines} />;
+      return <FileView from={view.from} lines={view.lines} path={view.path} />;
     case "page":
       return (
         <PageView url={view.url} title={view.title} body={view.body} more={view.more} />

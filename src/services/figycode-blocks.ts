@@ -415,6 +415,16 @@ export const PLAN_CARRY_ON = "Carry on with the plan.";
 
 /** The plan, as the pinned strip draws it. */
 export interface PlanStrip {
+  /**
+   * Which plan this is — the block's own id.
+   *
+   * Carried so a surface can remember that *this* plan was unpinned
+   * and not merely that some plan once was. `todo_write` lands a new
+   * block every time it is called, so a new or updated plan has a new
+   * id and comes back on its own; a finished one that has been put
+   * away stays away, because a finished plan gets no further writes.
+   */
+  id: number;
   items: TodoItem[];
   done: number;
   total: number;
@@ -462,6 +472,7 @@ export function planStrip(blocks: Block[], age = 0): PlanStrip | null {
     plan.items.find((item) => item.status !== "done");
 
   return {
+    id: plan.id,
     items: plan.items,
     done,
     total: plan.items.length,
@@ -623,6 +634,15 @@ export interface Prompt {
   /** For `bash`: what it will touch, in one muted line. */
   facts?: string;
   diff?: DiffLine[];
+  /**
+   * For an edit: the file, so the diff can be coloured.
+   *
+   * Only the extension is read, and only to pick a grammar. Carried
+   * separately from `title` — which is `Edit src/a.rs` and reads as a
+   * heading — because parsing a path back out of a sentence is the
+   * kind of thing that works until a file is called `Edit`.
+   */
+  path?: string;
   options: PromptOption[];
   footer: string;
   /** Which option means no, so Escape can pick it. */
@@ -906,14 +926,13 @@ export function diffSize(diff: DiffLine[]): string {
   return `${added + removed} changed`;
 }
 
-/**
- * How much of a result is small enough to be worth no click at all.
- *
- * Six lines is about a third of the capped body, and it is the size
- * at which a caret costs more than it saves — you press it, read two
- * lines, and press it again.
- */
-const SMALL_LINES = 6;
+/*
+  `SMALL_LINES` was here: six, the size at which a caret was reckoned
+  to cost more than it saved. It was the threshold `shouldOpen` used
+  to let small results open themselves, and it went with them — the
+  row's own line is the summary now, and what is in the box is one
+  click away whatever its size.
+*/
 
 /**
  * Whether a row opens itself, before anybody has touched it.
@@ -936,53 +955,59 @@ const SMALL_LINES = 6;
  * four-hundred-line file open by default is the scroll this window
  * was built to stop.
  *
- * Only ever the *initial* state. What somebody has toggled by hand
- * wins over all of it — see `toggled` in `ToolCall`.
+ * Not the initial state: the *current* one, recomputed every render.
+ * A row that nobody has touched follows this as the call goes
+ * through — open while it runs, shut when it lands — and the moment
+ * anybody clicks, `toggled` in `ToolCall` wins and this stops being
+ * consulted for that row.
  */
 export function shouldOpen(tool: ToolRow): boolean {
-  // Still going. There is nothing to show yet, and a row that opens
-  // itself when the result lands moves the page under the reader.
-  if (tool.running) return false;
+  /*
+    Open while it runs, and shut when it is done.
+
+    The opposite of what this said, and the old reason was sound as
+    far as it went: a row that opens when the result lands moves the
+    page under the reader. The trouble is that the thing worth
+    watching is the running call — the build's output arriving, the
+    file being written line by line — and it was the one thing
+    hidden. Shut, a thirty-second command was a spinner.
+
+    So it opens at the start, which moves nothing because the body is
+    empty and grows, and closes at the end, which is the row saying
+    "done, and here is the shape of it" rather than leaving forty
+    lines of build log in the middle of the transcript.
+  */
+  if (tool.running) return true;
+  /*
+    An edit stays open after it lands, which is the one exception.
+
+    What changed is the answer to the question the edit was asked,
+    and it is the thing somebody scrolls back for. `tool.diff` is
+    also how a new file arrives — every line an addition — so this
+    covers `write` as well as `edit`.
+  */
   if (tool.diff) return true;
   if (tool.failed) return true;
   // A refusal is a sentence on the row already — plan mode declining
   // an edit — and its body is the same sentence again.
   if (tool.refused) return false;
 
-  const view = tool.view;
-  if (view) {
-    switch (view.kind) {
-      case "matches":
-        return view.hits.length === 1 && view.more === 0;
-      case "problems":
-        return view.items.length === 1;
-      case "locations":
-        return view.items.length === 1 && view.more === 0;
-      case "files":
-        return view.items.length === 1;
-      case "tree":
-        return view.entries.length <= SMALL_LINES;
-      case "commits":
-        return view.items.length === 1;
-      case "terminal":
-        // A command that printed nothing is already said on the row;
-        // one that printed a line or two is the answer.
-        return view.lines.length > 0 && view.lines.length <= SMALL_LINES && view.more === 0;
-      case "file":
-        return view.lines.length <= SMALL_LINES && view.total <= SMALL_LINES;
-      case "results":
-        return false;
-      case "page":
-        return false;
-      case "task":
-        // Prose, and the row holds forty characters of the question
-        // that prompted it. Never the answer.
-        return false;
-    }
-  }
+  /*
+    Everything else lands shut.
 
-  const lines = tool.output?.length ?? 0;
-  return lines > 0 && lines <= SMALL_LINES;
+    This used to be a case per view kind, each asking whether the
+    result was small enough that a caret cost more than it saved —
+    one match, one problem, a tree of six, a command that printed two
+    lines. The reasoning was right about each in isolation and wrong
+    about the screen: a turn of twelve calls came back as four rows
+    and eight open boxes, and the shape of the work, which is what
+    the transcript is for, was somewhere inside them.
+
+    A finished call that did what it was asked needs one line. The
+    two that do not are above — an edit, because what changed is the
+    answer, and a failure, because the error is.
+  */
+  return false;
 }
 
 /**
@@ -1023,10 +1048,17 @@ export function rowScale(tool: {
       : tool.output
         ? `${tool.output.length} lines`
         : "";
-  if (!scale) return "";
+  /*
+    The headline used to veto this, and no longer can.
 
-  // Said already, a few characters to the left.
-  if (tool.meta && tool.meta.includes(scale)) return "";
+    `if (tool.meta && tool.meta.includes(scale)) return ""` was right
+    while the headline was on the row a few characters to the left:
+    `dummy-data.md — 12 lines` and then `12 lines` again is one fact
+    twice. The headline is inside the body now, behind the caret this
+    number is the label for — so the veto was a count suppressed
+    because of something you cannot see until you have pressed the
+    thing the count was meant to help you decide about.
+  */
   return scale;
 }
 

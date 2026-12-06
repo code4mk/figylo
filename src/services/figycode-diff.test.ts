@@ -74,11 +74,33 @@ test("long runs of unchanged lines are elided", () => {
   const after = ["X", ...Array.from({ length: 30 }, (_, i) => `line ${i}`), "Y"].join("\n");
   const rows = lineDiff(before, after, 1);
 
-  // Two changes, two lines of context each side, one gap between them.
+  // Two changes, three lines of context each side, one gap between them.
   assert.equal(rows.filter((r) => r.sign === "…").length, 1);
-  assert.ok(rows.length < 14, `expected a short diff, got ${rows.length} rows`);
+  assert.ok(rows.length < 16, `expected a short diff, got ${rows.length} rows`);
   assert.ok(shown(rows).some((line) => line.includes("-x")));
   assert.ok(shown(rows).some((line) => line.includes("+Y")));
+});
+
+test("a change is shown with three lines either side of it", () => {
+  /*
+    What `diff -u` has given since 1990, and what the line above and
+    the line below alone do not: three is enough to carry the brace or
+    the signature that says which function the change is in.
+  */
+  const before = Array.from({ length: 21 }, (_, i) => `line ${i}`).join("\n");
+  const after = before.replace("line 10", "LINE 10");
+  const rows = lineDiff(before, after, 1);
+
+  const before3 = rows.filter((r) => r.sign === " " && r.no !== null && r.no < 11);
+  const after3 = rows.filter((r) => r.sign === " " && r.no !== null && r.no > 11);
+  assert.deepEqual(
+    before3.map((r) => r.text),
+    ["line 7", "line 8", "line 9"]
+  );
+  assert.deepEqual(
+    after3.map((r) => r.text),
+    ["line 11", "line 12", "line 13"]
+  );
 });
 
 test("a change with no unchanged lines around it has no gap", () => {

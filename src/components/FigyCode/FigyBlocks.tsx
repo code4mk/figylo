@@ -13,16 +13,14 @@
  * prose line per turn reads perfectly well in the same face.
  */
 
-import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   AlertTriangle,
   ArrowRight,
   Bot,
-  Check,
   ChevronRight,
   CircleDashed,
-  Copy,
   Crosshair,
   FilePlus,
   FileSearch,
@@ -33,6 +31,7 @@ import {
   Globe,
   Hammer,
   History,
+  Info,
   Link,
   ListChecks,
   Map,
@@ -47,6 +46,9 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { Markdown } from "../Updates/Markdown";
+import { CopyButton, CopyHost } from "../Shared/CopyButton";
+import { Spinner } from "../Shared/Spinner";
+import { Coloured, useHighlight, Writing } from "./Coloured";
 import { splitReasoning, gist } from "../../services/figycode-reasoning";
 import { ToolViewBody, viewAsText, type OpenAt } from "./FigyToolViews";
 import { groupRuns, type Rendered } from "../../services/figycode-session";
@@ -72,6 +74,7 @@ import {
   type Notice,
   type TodoItem,
   type ToolRow,
+  type ToolView,
 } from "../../services/figycode-blocks";
 
 /**
@@ -110,40 +113,6 @@ function tail(text: string, n: number): string {
   return lines.length <= n ? text : lines.slice(-n).join("\n");
 }
 
-/* ─── Copying ─────────────────────────────────────────────────────────────── */
-
-/**
- * The button every code block gets in the corner.
- *
- * A transcript is read, and then one piece of it is wanted somewhere else
- * — a command to run by hand, a diff to paste into a message. Selecting
- * monospaced text across a scrolling pane with the mouse is the worst way
- * to do that, and it is the only way without this.
- */
-function CopyButton({ text, label }: { text: string; label: string }) {
-  const [copied, setCopied] = useState(false);
-
-  return (
-    <button
-      type="button"
-      className={`figy-copy ${copied ? "done" : ""}`}
-      title={copied ? "Copied" : label}
-      aria-label={label}
-      onClick={(e) => {
-        e.stopPropagation();
-        void navigator.clipboard.writeText(text).then(() => {
-          setCopied(true);
-          // Long enough to be seen, short enough that the button is ready
-          // again before anybody tries twice.
-          window.setTimeout(() => setCopied(false), 1400);
-        });
-      }}
-    >
-      {copied ? <Check size={11} /> : <Copy size={11} />}
-    </button>
-  );
-}
-
 /* ─── Diffs ───────────────────────────────────────────────────────────────── */
 
 export function Diff({
@@ -158,19 +127,51 @@ export function Diff({
    * is being approved.
    */
   counts = false,
+  /**
+   * The file this is a change to, for syntax colour.
+   *
+   * Only the extension is used, and only to pick a grammar — absent,
+   * the diff draws the way it always has. It is optional because one
+   * caller genuinely does not know: `git_diff` hands back a unified
+   * diff of several files at once, and there is no single path to
+   * name.
+   */
+  path,
 }: {
   lines: DiffLine[];
   counts?: boolean;
+  path?: string;
 }) {
   const added = lines.filter((line) => line.sign === "+").length;
   const removed = lines.filter((line) => line.sign === "-").length;
-  const text = lines
-    .filter((line) => line.sign !== "…")
+  const shown = lines.filter((line) => line.sign !== "…");
+  const text = shown
     .map((line) => `${line.sign === " " ? " " : line.sign}${line.text}`)
     .join("\n");
 
+  /*
+    The displayed lines, parsed as one piece of source.
+
+    Which is a compromise, and worth naming: a hunk with removals in
+    it is not valid source — the old line and the new one are both
+    there, one after the other — so a parser reading straight through
+    can be wrong about what follows a change. Highlighting each side
+    separately and stitching the result back together is the correct
+    version and is what a dedicated review tool does.
+
+    It is the compromise every inline diff makes, because the failure
+    is local and self-correcting: lezer resynchronises within a line
+    or two, so the worst case is a few tokens the wrong colour in the
+    middle of a hunk, against every line being grey.
+
+    The elided `…` rows are dropped first. They are not source, and a
+    gap standing for forty lines would otherwise read to the parser
+    as one empty line — closing braces it never saw opened.
+  */
+  const colours = useHighlight(shown.map((line) => line.text).join("\n"), path);
+
   return (
-    <div className="figy-diff">
+    <div className="figy-copy-host figy-diff">
       {/*
         The copy button floats, the way it does over an output block.
 
@@ -186,24 +187,31 @@ export function Diff({
           {removed > 0 && <span className="figy-del">-{removed}</span>}
         </div>
       )}
-      {lines.map((line, i) =>
-        line.sign === "…" ? (
-          <div key={i} className="figy-diff-gap">
-            …
-          </div>
-        ) : (
-          <div
-            key={i}
-            className={`figy-diff-line ${
-              line.sign === "+" ? "add" : line.sign === "-" ? "del" : ""
-            }`}
-          >
-            <span className="figy-diff-no">{line.no ?? ""}</span>
-            <span className="figy-diff-sign">{line.sign === " " ? "" : line.sign}</span>
-            <span className="figy-diff-text">{line.text}</span>
-          </div>
-        )
-      )}
+      {/* `at` walks the shown lines, so a gap row does not consume a
+          line of colour — `colours` was parsed without them. */}
+      {(() => {
+        let at = 0;
+        return lines.map((line, i) =>
+          line.sign === "…" ? (
+            <div key={i} className="figy-diff-gap">
+              …
+            </div>
+          ) : (
+            <div
+              key={i}
+              className={`figy-diff-line ${
+                line.sign === "+" ? "add" : line.sign === "-" ? "del" : ""
+              }`}
+            >
+              <span className="figy-diff-no">{line.no ?? ""}</span>
+              <span className="figy-diff-sign">{line.sign === " " ? "" : line.sign}</span>
+              <span className="figy-diff-text">
+                <Coloured spans={colours?.[at++]} text={line.text} />
+              </span>
+            </div>
+          )
+        );
+      })()}
     </div>
   );
 }
@@ -274,6 +282,18 @@ const UNKNOWN_ICON = Hammer;
  */
 export function iconFor(tool: string): LucideIcon {
   return ICON[tool] ?? UNKNOWN_ICON;
+}
+
+/**
+ * Views that print their own subject, so a headline above them is a
+ * second copy of it.
+ *
+ * `terminal` leads with `$ the command`, `file` with the path and the
+ * range, `page` with the title and the host. The rest are lists of
+ * things found, and what they were found in is the headline's job.
+ */
+function namesItself(view: ToolView | undefined): boolean {
+  return view?.kind === "terminal" || view?.kind === "file" || view?.kind === "page";
 }
 
 export function ToolCall({
@@ -397,32 +417,25 @@ export function ToolCall({
         aria-expanded={expandable ? open : undefined}
       >
         {/*
-          Column one, always 16px wide whatever is in it.
+          Column one: which tool, and never anything else.
 
-          A spinner while it runs, because a row with no result yet
-          must not wear the mark that means it has one. The failure
-          and the refusal get their own, so the two are told apart by
-          shape and not only by colour — a refusal is plan mode
-          working, and somebody who cannot tell the reds from the
-          greys should still see that it is not a crash.
+          It used to be column one *and* the state — a ring while the
+          call ran, then a dashed circle, an alert, a shield or the
+          tool's own glyph when it ended — so the leftmost mark on
+          every row changed shape and colour at the moment the work
+          finished. A dozen rows doing that down a transcript is a
+          column that twitches while you are reading the one above it,
+          and the thing it twitched *away* from was the only mark that
+          said what the call was.
 
-          A dashed circle while it waits: the outline of the mark it
-          will have, with nothing in it yet. Not a spinner, which
-          would be the window claiming work it has not been allowed
-          to start.
+          So the glyph is the tool's, from the first frame to the
+          last, and the state lives in column four where the clock and
+          the caret already are. Colour still carries the outcome
+          here — red for a failure, the accent for a question waiting
+          on you — because colour can change without moving anything.
         */}
         <span className="figy-tool-icon" aria-hidden>
-          {state === "running" ? (
-            <span className="figy-tool-spinner" />
-          ) : state === "waiting" ? (
-            <CircleDashed size={13} strokeWidth={1.75} />
-          ) : state === "failed" ? (
-            <AlertCircle size={13} strokeWidth={1.75} />
-          ) : state === "refused" ? (
-            <ShieldOff size={13} strokeWidth={1.75} />
-          ) : (
-            <Icon size={13} strokeWidth={1.75} />
-          )}
+          <Icon size={13} strokeWidth={1.75} />
         </span>
 
         {/* Column two: the verb, in a column of its own so twenty
@@ -430,20 +443,30 @@ export function ToolCall({
         <span className="figy-tool-name">{tool.name}</span>
 
         {/*
-          Column three: what it acted on, and why.
+          Column three: what it is doing. One thing, in words.
 
-          The target gives way to the result's own summary when there
-          is one — every headline names its own subject, so keeping
-          both would print the path twice. While it runs there is no
-          summary yet and the target is all that identifies the row.
+          It used to be three — the result's headline, or failing that
+          the target, and then the reason after it — and on a `bash`
+          row the target is the command, so a row read `npm run build
+          -- --filter=web --no-cache · building the web bundle` and
+          then ran out of width and cut both. Three facts competing
+          for one line, and the one that reads like a sentence lost.
+
+          So: the reason, which is the model saying what it is up to,
+          and nothing else. The command, the path, the headline and
+          the counts are all in the body, which is one click away and
+          — for anything running or being edited — already open.
+
+          The target is the fallback rather than the preference: an
+          older backend sends no reason, and a row with an empty
+          middle is worse than a row showing a path.
         */}
         <span className="figy-tool-what">
-          {tool.meta ? (
-            <span className="figy-tool-meta">{tool.meta}</span>
+          {tool.why ? (
+            <span className="figy-tool-why">{tool.why}</span>
           ) : (
             tool.target && <span className="figy-tool-target">{tool.target}</span>
           )}
-          {tool.why && <span className="figy-tool-why">{tool.why}</span>}
 
           {/*
             Allowed by something you said earlier.
@@ -468,8 +491,24 @@ export function ToolCall({
         </span>
 
         {/*
-          Column four: the numbers, right-aligned and tabular, so the
-          carets line up down the edge of a run of calls.
+          Column four: the numbers and the state, right-aligned and
+          tabular, so the carets line up down the edge of a run of
+          calls.
+
+          The state mark sits here rather than in column one because
+          this column is already where a row changes while you watch
+          it — the clock ticks, the counts land when the call returns.
+          One more thing appearing and going beside them reads as part
+          of that, where the same change on the left edge read as the
+          row rebuilding itself.
+
+          A dashed circle while it waits: the outline of a mark with
+          nothing in it yet, which is the honest shape for a call that
+          has been asked about and not allowed to start. The failure
+          and the refusal keep glyphs of their own, so the two are
+          told apart by shape and not only by colour — a refusal is
+          plan mode working, and somebody who cannot tell the reds
+          from the greys should still see that it is not a crash.
         */}
         <span className="figy-tool-scale">
           {tool.added !== undefined && <span className="figy-add">+{tool.added}</span>}
@@ -478,6 +517,23 @@ export function ToolCall({
           {state === "running" && seconds > 0 && (
             <span className="figy-tool-seconds">{formatElapsed(seconds * 1000)}</span>
           )}
+          {state === "running" ? (
+            <span className="figy-tool-mark running">
+              <Spinner size={10} />
+            </span>
+          ) : state === "waiting" ? (
+            <span className="figy-tool-mark waiting" aria-hidden>
+              <CircleDashed size={12} strokeWidth={1.75} />
+            </span>
+          ) : state === "failed" ? (
+            <span className="figy-tool-mark failed" aria-hidden>
+              <AlertCircle size={12} strokeWidth={1.75} />
+            </span>
+          ) : state === "refused" ? (
+            <span className="figy-tool-mark refused" aria-hidden>
+              <ShieldOff size={12} strokeWidth={1.75} />
+            </span>
+          ) : null}
           {expandable && (
             <>
               {size && <span className="figy-tool-size">{size}</span>}
@@ -535,7 +591,11 @@ export function ToolCall({
         being written is the one that is moving.
       */}
       {tool.running && tool.writing && (
-        <pre className="figy-tool-live code">{tail(tool.writing, 12)}</pre>
+        /* 14 lines, which is what `.figy-tool-live.code`'s fixed
+           230px holds at this size — the box does not grow, so a
+           count larger than it fits would scroll and a smaller one
+           would leave a gap at the top. */
+        <Writing text={tail(tool.writing, 14)} path={tool.target} />
       )}
 
       {/*
@@ -553,24 +613,41 @@ export function ToolCall({
 
       {expandable && open && (
         <>
+          {/*
+            The result's own one-line summary, where the row used to
+            carry it.
+
+            `dummy-data.md — 1 replacement at line 1`, `README.md — 36
+            lines`. It is a fact about the result, so it belongs with
+            the result — and it is the only thing in the body that
+            names the file or the count, now that the row says only
+            what the model was trying to do.
+
+            Not drawn when the body is a `terminal` or a `file` view,
+            which print their own subject at the top: the command on
+            its prompt line, the path on its header. Two copies of a
+            path three pixels apart is what moving this here was
+            meant to stop.
+          */}
+          {tool.meta && !namesItself(tool.view) && (
+            <div className="figy-tool-headline">{tool.meta}</div>
+          )}
           <div className={`figy-tool-body ${whole ? "whole" : ""}`}>
             {tool.diff ? (
-              <Diff lines={tool.diff} />
+              <Diff lines={tool.diff} path={tool.target} />
             ) : tool.view ? (
               /*
                 The result drawn as what it is. Keeps the copy button
                 the blob has, because a view that cannot be copied out
                 is a view people would rather was a blob.
               */
-              <div className="figy-output-wrap">
-                <CopyButton text={viewAsText(tool.view)} label="Copy this result" />
+              <CopyHost text={viewAsText(tool.view)} label="Copy this result">
                 <ToolViewBody view={tool.view} at={at} />
-              </div>
+              </CopyHost>
             ) : (
-              <div className="figy-output-wrap">
-                <CopyButton text={tool.output!.join("\n")} label="Copy this output" />
+              <CopyHost text={tool.output!.join("\n")} label="Copy this output">
                 <pre className="figy-output">{tool.output!.join("\n")}</pre>
-              </div>
+              </CopyHost>
             )}
           </div>
           {/*
@@ -591,13 +668,37 @@ export function ToolCall({
 
 /* ─── Something went wrong, or nearly did ─────────────────────────────────── */
 
-const NOTICE_GLYPH: Record<Notice["tone"], string> = {
-  stop: "⌞",
-  warn: "!",
-  info: "◔",
-  error: "✕",
+const NOTICE_GLYPH: Record<Notice["tone"], LucideIcon> = {
+  stop: Square,
+  warn: AlertTriangle,
+  info: Info,
+  error: AlertCircle,
 };
 
+/**
+ * Something the window has to say, said the way the transcript says
+ * everything else.
+ *
+ * This was a card: a tinted panel with a two-pixel coloured edge, one
+ * of four backgrounds, a glyph and a bold title. Four of them down a
+ * session — a model swap, a background job, a compaction, a failed
+ * turn — and the transcript stopped being a record of work and became
+ * a stack of alarms, each one the loudest thing on screen regardless
+ * of whether it mattered. The model changing is not an incident. A
+ * `npm run dev` exiting is not an incident. Panels taught people to
+ * skim past the one that was.
+ *
+ * So: no panel, no fill, no bar. A glyph in the same 16px column the
+ * tool rows use, a title, and the sentence under it — the shape of a
+ * tool row, because that is what these are. Tone is one small glyph's
+ * colour and nothing else, which leaves a real failure the only red
+ * thing in a quiet column and gives it back the weight the tinting
+ * had spent.
+ *
+ * The actions stay as they were. They are the only part of this that
+ * was ever a control, and "Carry on" after an interruption is the one
+ * thing somebody wants to click.
+ */
 export function NoticeBlock({
   notice,
   onAction,
@@ -605,13 +706,20 @@ export function NoticeBlock({
   notice: Notice;
   onAction: (label: string) => void;
 }) {
+  const Glyph = NOTICE_GLYPH[notice.tone];
+
   return (
-    <div className={`figy-card figy-notice ${notice.tone}`}>
+    <div
+      className={`figy-notice ${notice.tone}`}
+      /* A failure is worth interrupting a screen reader for; a model
+         swap is not, and `status` waits for a pause. */
+      role={notice.tone === "error" ? "alert" : "status"}
+    >
+      <span className="figy-notice-glyph" aria-hidden>
+        <Glyph size={12} strokeWidth={1.75} />
+      </span>
       <div className="figy-notice-main">
-        <div className="figy-notice-title">
-          <span className="figy-notice-glyph">{NOTICE_GLYPH[notice.tone]}</span>
-          {notice.title}
-        </div>
+        <div className="figy-notice-title">{notice.title}</div>
         <div className="figy-notice-body">{notice.body}</div>
       </div>
       {notice.actions && (
@@ -658,52 +766,143 @@ export function NoticeBlock({
  * block may be forty rows up: the thing somebody wants when they ask
  * about the plan is the plan, not a journey to it.
  */
+/**
+ * A model swap, noticed for five seconds and then gone.
+ *
+ * Changing model changed nothing you could see. The picker's own
+ * label updated — at the far bottom-right of the window, which is
+ * not where anybody is looking after they pick something — and the
+ * next answer simply came from somewhere else. Two models with
+ * similar names and a mis-click is a session you spend wondering why
+ * the answers got worse.
+ *
+ * `null` until there is one, and `null` again after `ms`. Never on
+ * first load: the model arriving from settings is not a change
+ * anybody made, and a strip announcing `→ gpt-5` every time the
+ * window opens is a strip people learn to look past.
+ */
+export function useModelChange(model: string, ms = 5000): { from: string; to: string } | null {
+  const seen = useRef<string | null>(null);
+  const [change, setChange] = useState<{ from: string; to: string } | null>(null);
+
+  useEffect(() => {
+    const was = seen.current;
+    seen.current = model;
+    // `!was` covers both the first run and the empty string settings
+    // start out with, which are the same case: nothing changed, a
+    // value arrived.
+    if (!was || !model || was === model) return;
+
+    setChange({ from: was, to: model });
+    const timer = window.setTimeout(() => setChange(null), ms);
+    return () => window.clearTimeout(timer);
+  }, [model, ms]);
+
+  return change;
+}
+
+/**
+ * The strip that says it, in the plan bar's slot and its shape.
+ *
+ * Deliberately the same furniture: a thin bar under the header, above
+ * the scroll, for a fact about the session rather than about the
+ * conversation. The plan bar stays until the plan is done; this one
+ * is gone in five seconds, because what it reports is finished the
+ * moment it happens and a permanent bar saying which model is
+ * answering is what the picker already is.
+ */
+export function ModelBar({ from, to }: { from: string; to: string }) {
+  return (
+    <div className="figy-model-bar" role="status">
+      <span className="figy-model-bar-label">Model</span>
+      <span className="figy-model-bar-from">{from}</span>
+      <span className="figy-model-bar-arrow" aria-hidden>
+        →
+      </span>
+      <span className="figy-model-bar-to">{to}</span>
+    </div>
+  );
+}
+
 export const PlanBar = memo(function PlanBar({
   strip,
   open,
   onToggle,
   /** The panel has no room for the count. See `compact`. */
   compact,
+  /**
+   * Putting a finished plan away.
+   *
+   * Offered only when every step is done, which is the whole point:
+   * the bar exists to answer *where is it up to*, and once the answer
+   * is "all of it" the bar is a line across the top of the window
+   * saying nothing that will change again. Not offered mid-plan — a
+   * strip you can dismiss halfway is a strip people dismiss halfway
+   * and then wonder what happened to the plan.
+   *
+   * It hides a strip; it does not throw away a list. The block stays
+   * in the transcript where the planning happened, and `ctrl+t` opens
+   * the bar again.
+   */
+  onUnpin,
 }: {
   strip: PlanStrip;
   open: boolean;
   onToggle: () => void;
   compact?: boolean;
+  onUnpin?: () => void;
 }) {
   const finished = strip.done === strip.total;
 
   return (
     <div className={`figy-plan-bar${open ? " open" : ""}`}>
-      <button
-        type="button"
-        className="figy-plan-head"
-        onClick={onToggle}
-        aria-expanded={open}
-        title={open ? "Hide the plan (ctrl+t)" : "Show the plan (ctrl+t)"}
-      >
-        <span className="figy-plan-caret" aria-hidden>
-          {open ? "⌄" : "›"}
-        </span>
-        <span className="figy-plan-title">Plan</span>
-        {!compact && (
-          <span className="figy-plan-count">
-            {strip.done} of {strip.total}
+      {/* The head and the ✕ are siblings rather than nested, because a
+          button inside a button is one click target, and which of the
+          two it is depends on the browser. */}
+      <div className="figy-plan-top">
+        <button
+          type="button"
+          className="figy-plan-head"
+          onClick={onToggle}
+          aria-expanded={open}
+          title={open ? "Hide the plan (ctrl+t)" : "Show the plan (ctrl+t)"}
+        >
+          <span className="figy-plan-caret" aria-hidden>
+            {open ? "⌄" : "›"}
           </span>
-        )}
-        {/* The step, which is what the line is for. A finished plan
-            says so instead, because naming no step reads as a strip
-            that has lost track of itself. */}
-        <span className="figy-plan-current">{finished ? "all done" : strip.current}</span>
-        {/*
-          Staleness, made visible rather than left silent.
+          <span className="figy-plan-title">Plan</span>
+          {!compact && (
+            <span className="figy-plan-count">
+              {strip.done} of {strip.total}
+            </span>
+          )}
+          {/* The step, which is what the line is for. A finished plan
+              says so instead, because naming no step reads as a strip
+              that has lost track of itself. */}
+          <span className="figy-plan-current">{finished ? "all done" : strip.current}</span>
+          {/*
+            Staleness, made visible rather than left silent.
 
-          The window cannot know a step was finished — only the model
-          can say that, and the trouble is that it sometimes does not.
-          What it can say is how long the model has been quiet about a
-          list it is supposedly working down.
-        */}
-        {strip.freshness && <span className="figy-plan-stale">{strip.freshness}</span>}
-      </button>
+            The window cannot know a step was finished — only the model
+            can say that, and the trouble is that it sometimes does not.
+            What it can say is how long the model has been quiet about a
+            list it is supposedly working down.
+          */}
+          {strip.freshness && <span className="figy-plan-stale">{strip.freshness}</span>}
+        </button>
+
+        {finished && onUnpin && (
+          <button
+            type="button"
+            className="figy-plan-unpin"
+            onClick={onUnpin}
+            title="Put the finished plan away — ctrl+t brings it back"
+            aria-label="Put the finished plan away"
+          >
+            ✕
+          </button>
+        )}
+      </div>
 
       {open && (
         <div className="figy-plan-list">
@@ -935,7 +1134,7 @@ export const AssistantTurn = memo(function AssistantTurn({ text }: { text: strin
       .join("\n\n")
       .trim();
     return (
-      <div className="figy-assistant">
+      <div className="figy-copy-host figy-assistant">
         {prose && <CopyButton text={prose} label="Copy this answer" />}
         {segments.map((seg, i) =>
           seg.kind === "reasoning" ? (
@@ -965,7 +1164,7 @@ export const AssistantTurn = memo(function AssistantTurn({ text }: { text: strin
       It keeps the indent, so the column holds whether a line is
       marked or not.
     */
-    <div className="figy-assistant">
+    <div className="figy-copy-host figy-assistant">
       <CopyButton text={text} label="Copy this answer" />
       <div className="figy-assistant-text">
         <Markdown source={text} variant="compact" />
@@ -1301,7 +1500,11 @@ export function Transcript({
               />
             )}
             {!folded &&
-              groupRuns(group.body).map((item) =>
+              /* `live` keeps this turn's rows apart while it runs. See
+                 `groupRuns`: folding four reads into one line the
+                 moment the fourth lands takes three rows of height out
+                 of the middle of what somebody is reading. */
+              groupRuns(group.body, live).map((item) =>
                 item.kind === "run" ? (
                   <ToolRun
                     run={item}
