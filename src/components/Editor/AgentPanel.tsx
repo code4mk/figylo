@@ -29,7 +29,7 @@
  * a round trip asking. See `services/figycode-panel.ts`.
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Bot, Eraser, MessageSquare, X } from "lucide-react";
 
 import {
@@ -44,6 +44,7 @@ import {
   formatCost,
   formatElapsed,
   formatTokens,
+  planStrip,
 } from "../../services/figycode-blocks";
 import {
   PANEL_SYSTEM,
@@ -53,7 +54,7 @@ import {
 } from "../../services/figycode-panel";
 import { screenFor, type Screen } from "../../services/figycode-views";
 import { projectLabel } from "../../services/figycode-projects";
-import { Transcript } from "../FigyCode/FigyBlocks";
+import { PlanBar, Transcript } from "../FigyCode/FigyBlocks";
 import { PromptCard, PromptDetails } from "../FigyCode/FigyPrompt";
 import { hasDetails } from "../../services/figycode-proposal";
 import {
@@ -332,6 +333,14 @@ export function AgentPanel({ root, look, mention, onClose }: AgentPanelProps) {
     if (!session.live) setDetails(false);
   }, [session.live]);
 
+
+  /* The plan, and whether it is open. Shut by default. */
+  const [planOpen, setPlanOpen] = useState(false);
+  const plan = useMemo(
+    () => planStrip(session.blocks, session.planAge),
+    [session.blocks, session.planAge]
+  );
+
   const onKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
       const stop = () => {
@@ -381,6 +390,15 @@ export function AgentPanel({ root, look, mention, onClose }: AgentPanelProps) {
         if (session.live && hasDetails(session.live.prompt)) {
           stop();
           setDetails(true);
+        }
+        return;
+      }
+
+      /* ctrl+t: the plan, the same key as the window's. */
+      if (e.key === "t" && e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (plan) {
+          stop();
+          setPlanOpen((on) => !on);
         }
         return;
       }
@@ -447,6 +465,7 @@ export function AgentPanel({ root, look, mention, onClose }: AgentPanelProps) {
       completion.empty,
       completion.items,
       details,
+      plan,
       enter,
       interrupt,
       session.live,
@@ -575,6 +594,18 @@ export function AgentPanel({ root, look, mention, onClose }: AgentPanelProps) {
           <X size={12} />
         </button>
       </div>
+
+      {/* One line, no count — at 320px the step is worth more than
+          the arithmetic. It opens over the transcript rather than
+          pushing it, which is the column's own idiom for a screen. */}
+      {plan && (
+        <PlanBar
+          strip={plan}
+          open={planOpen}
+          onToggle={() => setPlanOpen((on) => !on)}
+          compact
+        />
+      )}
 
       <div
         className="figy-panel-scroll"

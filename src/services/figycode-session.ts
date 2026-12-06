@@ -93,6 +93,19 @@ export interface SessionState {
    * moves, and it is replaced by the true figure the moment it lands.
    */
   streamed: number;
+  /**
+   * Tool calls since the model last said anything about the plan.
+   *
+   * The honest half of "is this list current". The window cannot know
+   * that a step was finished — only the model can say that, and the
+   * whole trouble is that it sometimes does not. What the window *can*
+   * count is how much has happened since it last heard, and a list
+   * last touched fifteen calls ago is a list to read with suspicion.
+   *
+   * Staleness made visible rather than left silent. `0` means the plan
+   * was the last thing written, and there is nothing to say.
+   */
+  planAge: number;
   /** The id of the next block, so ids are stable and unique. */
   nextId: number;
 }
@@ -106,6 +119,7 @@ export function emptySession(): SessionState {
     usage: null,
     spent: 0,
     streamed: 0,
+    planAge: 0,
     nextId: 1,
   };
 }
@@ -185,6 +199,19 @@ export function resumeSession(messages: PastMessage[], spentUsd: number): Sessio
    */
   const nameOf = new Map<string, string>();
 
+  /**
+   * Where the plan was first written, and how much has happened since
+   * it was last written.
+   *
+   * Both recovered rather than reset, so a conversation picked back up
+   * says the same thing about its plan as it did before it was closed.
+   * Starting the counter at zero would claim a freshness the window
+   * cannot vouch for: the list may well be fifteen calls stale, and a
+   * resume is not news about it.
+   */
+  let planAt: number | null = null;
+  let sincePlan = 0;
+
   for (const message of messages) {
     if (message.role === "system") continue;
 
@@ -200,6 +227,7 @@ export function resumeSession(messages: PastMessage[], spentUsd: number): Sessio
       for (const call of message.calls) {
         rowOf.set(call.id, blocks.length);
         nameOf.set(call.id, call.name);
+        sincePlan++;
         blocks.push({
           id: nextId++,
           kind: "tool",
@@ -232,13 +260,26 @@ export function resumeSession(messages: PastMessage[], spentUsd: number): Sessio
     if (called === "todo_write") {
       const items = todosFromText(message.content);
       if (items.length > 0) {
-        // Earlier copies are emptied here and dropped below, so the one
-        // that survives is the last the model wrote.
-        for (let i = 0; i < at!; i++) {
-          const earlier = blocks[i];
-          if (earlier.kind === "todos") blocks[i] = { ...earlier, items: [] };
-        }
-        blocks[at as number] = { id: block.id, kind: "todos", items };
+        /*
+          The last list, at the first list's place.
+
+          Which copy survives is unchanged — the items are the last
+          ones the model wrote, because that is what the tool means.
+          Where it sits is what changed, to agree with the live
+          reducer: the block stays where the planning happened, and
+          the pinned strip is what follows the work.
+
+          Every later copy is emptied and dropped below, so a resumed
+          transcript has exactly one plan, as a live one does.
+        */
+        if (planAt === null) planAt = at as number;
+        else blocks[at as number] = { id: block.id, kind: "todos", items: [] };
+
+        const first = blocks[planAt];
+        blocks[planAt] = { id: first?.id ?? block.id, kind: "todos", items };
+        // Anything since the last write is what the freshness counter
+        // is about, and a write is the thing that resets it.
+        sincePlan = 0;
         continue;
       }
     }
@@ -282,6 +323,7 @@ export function resumeSession(messages: PastMessage[], spentUsd: number): Sessio
     // A plan that was superseded leaves an empty shell behind, which is
     // not a card anybody wants to look at.
     blocks: blocks.filter((block) => block.kind !== "todos" || block.items.length > 0),
+    planAge: sincePlan,
     nextId,
     spent: spentUsd,
   };
@@ -528,6 +570,19 @@ export function applyEvent(
           seconds while saying nothing the transcript did not.
         */
         status: "",
+        /*
+          One more thing has happened since the plan was last written.
+
+          Counted on the call *starting* rather than finishing, so a
+          long build is counted while it runs — the whole point is to
+          say how much has gone by, and a list that is fifteen calls
+          stale is stale from the moment the fifteenth begins.
+
+          `todo_write` counts too, and then resets this to zero when
+          its result lands. Excluding it would be the same number by a
+          longer route.
+        */
+        planAge: state.planAge + 1,
         blocks: [
           ...state.blocks,
           {
@@ -567,17 +622,39 @@ export function applyEvent(
       if (event.name === "todo_write") {
         const items = itemsOf(event.detail);
         if (items.length > 0) {
+          const without = state.blocks.filter(
+            (block) => !(block.kind === "tool" && block.callId === event.id)
+          );
+          const at = without.findIndex((block) => block.kind === "todos");
+
+          /*
+            Updated where it is, not re-appended.
+
+            It used to be dropped and pushed onto the end on every
+            write, which put the list wherever the work had got to —
+            so it drifted up the scroll and was off screen exactly
+            when it was wanted, and the transcript lost the one thing
+            it should have recorded: *when the planning happened*.
+
+            The block now stays where the plan was first written, and
+            the strip under the turn header is what follows the work.
+            One plan, two places to see it, and only the pinned one
+            moves.
+          */
+          if (at >= 0) {
+            const blocks = [...without];
+            const earlier = blocks[at];
+            if (earlier?.kind === "todos") {
+              blocks[at] = { ...earlier, items, openAtEnd: undefined };
+            }
+            return { ...state, blocks, planAge: 0 };
+          }
+
           return {
             ...state,
-            blocks: [
-              ...state.blocks.filter(
-                (block) =>
-                  block.kind !== "todos" &&
-                  !(block.kind === "tool" && block.callId === event.id)
-              ),
-              { id: state.nextId, kind: "todos", items },
-            ],
+            blocks: [...without, { id: state.nextId, kind: "todos", items }],
             nextId: state.nextId + 1,
+            planAge: 0,
           };
         }
       }

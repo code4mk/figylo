@@ -368,6 +368,63 @@ export function todosFromText(text: string): TodoItem[] {
 /** The chip on an unfinished plan, which is an ordinary message. */
 export const PLAN_CARRY_ON = "Carry on with the plan.";
 
+/** The plan, as the pinned strip draws it. */
+export interface PlanStrip {
+  items: TodoItem[];
+  done: number;
+  total: number;
+  /**
+   * The step being worked on, or the next one waiting.
+   *
+   * What the strip says when it is shut, because `Plan 3 of 5` on its
+   * own is a progress bar and `wiring the stash list` is an answer to
+   * "what is it doing". Empty when the plan is finished.
+   */
+  current: string;
+  /**
+   * How stale the list is, in words, or empty while it is fresh.
+   *
+   * The window cannot know that a step was finished — only the model
+   * can say so, and the whole trouble is that it sometimes does not.
+   * It can say how much has happened since it last heard, which turns
+   * silent staleness into something readable.
+   */
+  freshness: string;
+}
+
+/** Below this, nobody is wondering whether the list is current. */
+const STALE_AFTER = 3;
+
+/**
+ * The strip's view of the plan, or null when there is no plan.
+ *
+ * A function rather than a component's own reckoning so both surfaces
+ * say the same thing — the window has room for the count and the panel
+ * does not, but which step is current must not be worked out twice.
+ */
+export function planStrip(blocks: Block[], age = 0): PlanStrip | null {
+  const plan = blocks.find((block) => block.kind === "todos");
+  if (!plan || plan.kind !== "todos" || plan.items.length === 0) return null;
+
+  const done = plan.items.filter((item) => item.status === "done").length;
+  /*
+    The running step, or failing that the first one not done. A plan
+    the model has not marked anything `running` in still has a next
+    step, and that is the one worth naming.
+  */
+  const current =
+    plan.items.find((item) => item.status === "running") ??
+    plan.items.find((item) => item.status !== "done");
+
+  return {
+    items: plan.items,
+    done,
+    total: plan.items.length,
+    current: current?.text ?? "",
+    freshness: age > STALE_AFTER ? `updated ${age} steps ago` : "",
+  };
+}
+
 /**
  * The plan's open steps, from the transcript.
  *

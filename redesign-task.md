@@ -6,9 +6,9 @@ document is the argument and the evidence; this one is the order and the state.
 Same rule as `docs/figy-harness-plan/TASKS.md`: **checked means written and tested.**
 A task with no test is not done.
 
-**Where it stands (2026-12-06): phases 0 to 3 are done.** The four bugs are fixed, the
-consent card is rebuilt, the nine consent types are in and grants are per project and
-visible; the tree is green — `npm test` `fail 0`, `npx tsc --noEmit` clean,
+**Where it stands (2026-12-06): phases 0 to 4 are done.** The four bugs are fixed, the
+consent card is rebuilt, the nine consent types are in, grants are per project and
+visible, and the plan is pinned; the tree is green — `npm test` `fail 0`, `npx tsc --noEmit` clean,
 `cargo test --lib` 1034 passing. Every phase leaves the tree working and is shippable
 on its own.
 
@@ -233,32 +233,40 @@ Pure functions with tests; no UI risk. Four branches become the nine-row table i
 
 ---
 
-## 4 · The plan, pinned — *next*
+## 4 · The plan, pinned — *done*
 
 Finishes what 0.2 and 0.3 start. The list stops moving.
 
-- [ ] The plan leaves the block list and becomes a strip under the turn header: one
-      line shut — `Plan 3 of 5 · wiring the stash list` — opening to the full list.
-      Today it is re-appended to the end on every update
-      (`figycode-session.ts:548`), so it drifts up the scroll and is off screen exactly
-      when it is wanted
-- [ ] `ctrl+t` toggles it, as `docs/figycode-design/FigyCode — To-dos + background
-      task@1x.png` has always said
-- [ ] **`updated N steps ago`** on the strip. The window cannot know the model finished
-      a step, but it can always say how long since the model last said anything about
-      the plan — staleness becomes visible instead of silent
-- [ ] The inline block stays where the plan was *first* written, so the transcript still
-      records when the planning happened
-- [ ] `resumeSession` (`figycode-session.ts:231`) keeps working: the plan is recovered
-      from the text the model reads, and pinning must not change which copy survives
-- [ ] The panel gets the same strip at 320px — one line, no count, opening over the
-      transcript
-- [ ] Test: ten `todo_write` calls leave one plan; the strip survives a resume; the
-      freshness counter counts tool calls since the last update and resets on it
+- [x] The plan leaves the end of the block list and becomes a strip under the turn
+      header: one line shut — `Plan 3 of 5 · wiring the stash list` — opening to the
+      full list. It was re-appended on every update, so it drifted up the scroll and
+      was off screen exactly when it was wanted. `PlanBar` sits outside the scroll
+      container, because inside it the strip would scroll away too
+- [x] `ctrl+t` toggles it, in both surfaces, as
+      `docs/figycode-design/FigyCode — To-dos + background task@1x.png` has always said
+- [x] **`updated N steps ago`** on the strip, from `planAge` — tool calls since the
+      model last said anything about the plan. Counted on the call *starting*, since a
+      list fifteen calls stale is stale from the moment the fifteenth begins. Said only
+      past three, so it stays a signal
+- [x] The inline block stays where the plan was *first* written, so the transcript
+      still records when the planning happened. The items are still the last ones the
+      model wrote — which copy survives is the tool's own rule and is unchanged
+- [x] `resumeSession` keeps working, and was changed to **agree** with the live
+      reducer: it used to leave the plan at the *last* write's position, so a
+      conversation moved its own plan merely by being picked back up. `planAge` is
+      recovered from the history too, because a resume is not news about how stale a
+      list is
+- [x] The panel gets the same strip at 320px — one line, no count (`compact`), opening
+      over the transcript
+- [x] Test: ten `todo_write` calls leave one plan, still at the top; the strip survives
+      a resume and a resumed plan sits where it was first written; the freshness
+      counter counts tool calls and resets on a write
+- [x] Test: the strip names the running step, or the next one where nothing is running,
+      and says `all done` rather than naming nothing on a finished plan
 
 ---
 
-## 5 · Turns become objects — *blocked on phase 4*
+## 5 · Turns become objects — *next*
 
 The biggest change to how the transcript feels, and the one I want to show you as a
 sketch before writing it.

@@ -54,6 +54,7 @@ import {
   rowScale,
   type Block,
   type DiffLine,
+  type PlanStrip,
   type Notice,
   type TodoItem,
   type ToolRow,
@@ -602,6 +603,87 @@ export function NoticeBlock({
  * Memoised for the same reason the assistant turn is: it sits above a
  * streaming answer and has not changed.
  */
+/**
+ * The plan, pinned where it can be seen.
+ *
+ * The inline block records *when* the planning happened and stays
+ * there; this follows the work. One line shut — `Plan 3 of 5 · wiring
+ * the stash list` — because the count on its own is a progress bar and
+ * the step is the answer to "what is it doing".
+ *
+ * It opens to the full list rather than linking to the block, since the
+ * block may be forty rows up: the thing somebody wants when they ask
+ * about the plan is the plan, not a journey to it.
+ */
+export const PlanBar = memo(function PlanBar({
+  strip,
+  open,
+  onToggle,
+  /** The panel has no room for the count. See `compact`. */
+  compact,
+}: {
+  strip: PlanStrip;
+  open: boolean;
+  onToggle: () => void;
+  compact?: boolean;
+}) {
+  const finished = strip.done === strip.total;
+
+  return (
+    <div className={`figy-plan-bar${open ? " open" : ""}`}>
+      <button
+        type="button"
+        className="figy-plan-head"
+        onClick={onToggle}
+        aria-expanded={open}
+        title={open ? "Hide the plan (ctrl+t)" : "Show the plan (ctrl+t)"}
+      >
+        <span className="figy-plan-caret" aria-hidden>
+          {open ? "⌄" : "›"}
+        </span>
+        <span className="figy-plan-title">Plan</span>
+        {!compact && (
+          <span className="figy-plan-count">
+            {strip.done} of {strip.total}
+          </span>
+        )}
+        {/* The step, which is what the line is for. A finished plan
+            says so instead, because naming no step reads as a strip
+            that has lost track of itself. */}
+        <span className="figy-plan-current">{finished ? "all done" : strip.current}</span>
+        {/*
+          Staleness, made visible rather than left silent.
+
+          The window cannot know a step was finished — only the model
+          can say that, and the trouble is that it sometimes does not.
+          What it can say is how long the model has been quiet about a
+          list it is supposedly working down.
+        */}
+        {strip.freshness && <span className="figy-plan-stale">{strip.freshness}</span>}
+      </button>
+
+      {open && (
+        <div className="figy-plan-list">
+          {strip.items.map((item, i) => (
+            <div className={`figy-todo ${item.status}`} key={`${i}-${item.text}`}>
+              <span className="figy-todo-mark" aria-hidden>
+                {item.status === "done"
+                  ? "✓"
+                  : item.status === "running"
+                    ? "▸"
+                    : item.status === "paused"
+                      ? "▹"
+                      : "○"}
+              </span>
+              <span className="figy-todo-text">{item.text}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+});
+
 export const Todos = memo(function Todos({
   items,
   /**

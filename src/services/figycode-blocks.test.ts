@@ -17,6 +17,7 @@ import {
   mentionAt,
   partialString,
   toLatinDigits,
+  planStrip,
   todosFromText,
   typedNumber,
   withOpenPlan,
@@ -267,6 +268,47 @@ test("a finished plan adds nothing, which is the common case", () => {
 
 test("no plan at all adds nothing", () => {
   assert.equal(withOpenPlan("hello", [{ id: 1, kind: "user", text: "hello" }]), "hello");
+});
+
+/* ─── The plan, pinned ─────────────────────────────────────────────────────── */
+
+test("the strip names the step being worked on, not just the count", () => {
+  // `Plan 3 of 5` on its own is a progress bar; the step is the answer
+  // to "what is it doing".
+  const strip = planStrip(
+    withPlan(["read the handler", "done"], ["wiring the stash list", "running"], ["test it", "pending"])
+  );
+  assert.equal(strip?.done, 1);
+  assert.equal(strip?.total, 3);
+  assert.equal(strip?.current, "wiring the stash list");
+});
+
+test("with nothing running, the next step is the one named", () => {
+  // A model that marks nothing `running` still has a next step, and
+  // that is the one worth naming.
+  const strip = planStrip(withPlan(["one", "done"], ["two", "pending"]));
+  assert.equal(strip?.current, "two");
+});
+
+test("a finished plan names no step", () => {
+  const strip = planStrip(withPlan(["one", "done"], ["two", "done"]));
+  assert.equal(strip?.current, "");
+  assert.equal(strip?.done, 2);
+});
+
+test("no plan is no strip", () => {
+  assert.equal(planStrip([{ id: 1, kind: "user", text: "hello" }]), null);
+});
+
+test("staleness is said only once it is worth saying", () => {
+  const blocks = withPlan(["one", "running"]);
+  // Fresh, and for the first few calls after: a plan touched two steps
+  // ago is not a plan anybody is suspicious of.
+  assert.equal(planStrip(blocks, 0)?.freshness, "");
+  assert.equal(planStrip(blocks, 3)?.freshness, "");
+  // Past that it is worth knowing how long the model has been quiet
+  // about the list it is supposedly working down.
+  assert.equal(planStrip(blocks, 12)?.freshness, "updated 12 steps ago");
 });
 
 test("the line is added once, not once per message", () => {

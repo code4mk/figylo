@@ -17102,6 +17102,93 @@ body > .cm-api-completions .cm-completionDetail {
   color: var(--ft-text-muted);
 }
 
+/* ─── The plan, pinned ──────────────────────────────────────────────────────
+
+   Under the turn header and outside the scroll, because inside it the
+   strip would scroll away with everything else — which is the bug it
+   exists to fix. The inline block records when the planning happened
+   and stays there; this one follows the work.
+
+   One line shut. The count on its own is a progress bar; the step is
+   the answer to "what is it doing".
+   ──────────────────────────────────────────────────────────────────────────── */
+
+.figy-plan-bar {
+  flex: none;
+  border-bottom: 1px solid var(--ft-border-subtle);
+  background: var(--ft-surface);
+  font-family: var(--figy-mono);
+  font-size: 11.5px;
+}
+
+.figy-plan-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 22px;
+  text-align: left;
+  cursor: pointer;
+  color: var(--ft-text-secondary);
+}
+
+.figy-plan-head:hover {
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.figy-plan-caret {
+  flex: none;
+  width: 9px;
+  color: var(--ft-text-muted);
+}
+
+.figy-plan-title {
+  flex: none;
+  color: var(--ft-text-muted);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.figy-plan-count {
+  flex: none;
+  color: var(--ft-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The step, which is what the line is for — so it is the one part
+   allowed to take the room, and the one that truncates. */
+.figy-plan-current {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--ft-text);
+}
+
+/* Staleness, said quietly and only once it is worth saying. */
+.figy-plan-stale {
+  flex: none;
+  margin-left: auto;
+  padding-left: 10px;
+  color: var(--ft-warning);
+  font-size: 10.5px;
+}
+
+.figy-plan-list {
+  padding: 2px 22px 8px 39px;
+  border-top: 1px solid var(--ft-border-subtle);
+}
+
+/* The column's gutter, which is narrower than the window's. */
+.figy-panel .figy-plan-head {
+  padding: 5px 8px;
+}
+
+.figy-panel .figy-plan-list {
+  padding: 2px 8px 7px 25px;
+}
+
 /* ─── A plan the turn stopped in the middle of ──────────────────────────────
 
    Marked on the list rather than announced beside it. The list is the

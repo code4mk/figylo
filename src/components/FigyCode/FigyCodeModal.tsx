@@ -71,7 +71,8 @@ import {
   type AgentSettings,
   type Totals,
 } from "../../services/figycode-agent";
-import { Transcript } from "./FigyBlocks";
+import { PlanBar, Transcript } from "./FigyBlocks";
+import { planStrip } from "../../services/figycode-blocks";
 import { PromptCard, PromptDetails } from "./FigyPrompt";
 import { hasDetails } from "../../services/figycode-proposal";
 import { BackgroundBar, Composer, CompletionPopup, RunningLine } from "./FigyComposer";
@@ -658,6 +659,20 @@ export function FigyCodeModal({
     (block) => block.kind === "tool" && block.tool.running && block.tool.tool === "bash"
   );
 
+
+  /*
+    The plan, and whether it is open.
+
+    Shut by default: the strip's one line answers the question most of
+    the time, and a list that opens itself would take four rows of the
+    transcript on every session that has a plan at all.
+  */
+  const [planOpen, setPlanOpen] = useState(false);
+  const plan = useMemo(
+    () => planStrip(session.blocks, session.planAge),
+    [session.blocks, session.planAge]
+  );
+
   const onKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
       const stop = () => {
@@ -700,6 +715,15 @@ export function FigyCodeModal({
         key away from somebody typing, to do nothing, for the whole
         session.
       */
+      /* ctrl+t: the plan, as the design notes have said all along. */
+      if (e.key === "t" && e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (plan) {
+          stop();
+          setPlanOpen((on) => !on);
+        }
+        return;
+      }
+
       if (e.key === "b" && e.ctrlKey && !e.metaKey && !e.altKey && commandRunning) {
         stop();
         backgroundRunning();
@@ -803,6 +827,7 @@ export function FigyCodeModal({
       completion.slashing,
       text,
       dialog,
+      plan,
     ]
   );
 
@@ -932,6 +957,7 @@ export function FigyCodeModal({
   */
   const [atBottom, setAtBottom] = useState(true);
 
+
   useEffect(() => {
     const el = scrollRef.current;
     if (el && atBottom) el.scrollTop = el.scrollHeight;
@@ -1055,6 +1081,18 @@ export function FigyCodeModal({
           )}
         </div>
       </header>
+
+      {/*
+        The plan, under the header and above the scroll.
+
+        Outside the body on purpose: inside it the strip would scroll
+        away with everything else, which is the bug it exists to fix.
+        The inline block stays where the planning happened and this
+        follows the work.
+      */}
+      {plan && (
+        <PlanBar strip={plan} open={planOpen} onToggle={() => setPlanOpen((on) => !on)} />
+      )}
 
       <div
         ref={scrollRef}

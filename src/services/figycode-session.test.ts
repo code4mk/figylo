@@ -15,6 +15,7 @@ import {
   closedPlan,
   modeAfterPlan,
   openSteps,
+  planStrip,
   PLAN_GO_AHEAD,
   PLAN_GO_AHEAD_NO_ASKING,
   PLAN_NOT_YET,
@@ -690,8 +691,57 @@ test("a second plan replaces the first rather than stacking up", () => {
   const todos = state.blocks.filter((block) => block.kind === "todos");
   assert.equal(todos.length, 1);
   assert.equal(todos[0].kind === "todos" ? todos[0].items[0].status : "", "done");
-  // And it lands at the end, where somebody scrolled to the bottom sees it.
-  assert.equal(state.blocks[state.blocks.length - 1].kind, "todos");
+  /*
+    And it stays where the plan was *first* written, rather than being
+    re-appended. It used to land at the end on every update, which put
+    it wherever the work had got to — so it drifted up the scroll and
+    was off screen exactly when it was wanted, and the transcript lost
+    the one thing it should record: when the planning happened.
+
+    The pinned strip is what follows the work now.
+  */
+  assert.equal(state.blocks[0]?.kind, "todos", "the plan stays where it was written");
+  assert.equal(state.blocks[state.blocks.length - 1]?.kind, "assistant");
+});
+
+test("ten updates leave one plan, still where it was first written", () => {
+  const events = [{ kind: "user" as const, text: "x" }].slice(0, 0);
+  let state = play(
+    ...wrote("t0", [["one", "pending"], ["two", "pending"]]),
+    { kind: "text", text: "Starting." }
+  );
+  for (let i = 1; i <= 10; i++) {
+    state = [
+      ...wrote(`t${i}`, [["one", "done"], ["two", i === 10 ? "done" : "running"]]),
+      ...events,
+    ].reduce((s, e) => applyEvent(s, e), state);
+  }
+
+  const todos = state.blocks.filter((block) => block.kind === "todos");
+  assert.equal(todos.length, 1, "ten writes are one plan");
+  assert.equal(state.blocks[0]?.kind, "todos", "and it has not moved");
+  assert.deepEqual(
+    todos[0]?.kind === "todos" ? todos[0].items.map((i) => i.status) : [],
+    ["done", "done"]
+  );
+});
+
+test("the freshness counter counts tool calls and resets when the plan is written", () => {
+  // The window cannot know a step was finished. It can say how much
+  // has happened since the model last said anything about the list.
+  let state = play(...wrote("t1", [["one", "running"]]));
+  assert.equal(state.planAge, 0, "the plan is the last thing written");
+
+  state = [
+    { kind: "toolStarted", id: "a", name: "read" },
+    { kind: "toolStarted", id: "b", name: "grep" },
+    { kind: "toolStarted", id: "c", name: "bash" },
+  ].reduce((s, e) => applyEvent(s, e as TurnEvent), state);
+  assert.equal(state.planAge, 3);
+
+  // And the model saying something about the plan sets it back.
+  state = wrote("t2", [["one", "done"]]).reduce((s, e) => applyEvent(s, e), state);
+  assert.equal(state.planAge, 0);
 });
 
 test("a plan that could not be written keeps its row, in red", () => {
@@ -854,6 +904,59 @@ test("a plan is read back out of a resumed conversation's own text", () => {
     { text: "find it", status: "done" },
     { text: "fix it", status: "running" },
   ]);
+
+  // The strip survives a resume, because it is a view of that block.
+  const strip = planStrip(state.blocks, state.planAge);
+  assert.equal(strip?.total, 2);
+  assert.equal(strip?.current, "fix it");
+});
+
+test("a resumed plan sits where it was first written, as a live one does", () => {
+  /*
+    The last list at the first list's place: which copy survives is
+    the tool's own rule and is unchanged, but where it sits has to
+    agree with the live reducer or a conversation would move its own
+    plan merely by being picked back up.
+  */
+  const state = resumeSession(
+    [
+      { role: "user", content: "fix the timeout", calls: [], answers: null },
+      {
+        role: "assistant",
+        content: "",
+        calls: [{ id: "a", name: "todo_write", arguments: {} }],
+        answers: null,
+      },
+      { role: "tool", content: "0 of 2 done\n▸ find it\n○ fix it", calls: [], answers: "a" },
+      {
+        role: "assistant",
+        content: "",
+        calls: [{ id: "r", name: "read", arguments: {} }],
+        answers: null,
+      },
+      { role: "tool", content: "src/x.ts — 12 lines", calls: [], answers: "r" },
+      {
+        role: "assistant",
+        content: "",
+        calls: [{ id: "b", name: "todo_write", arguments: {} }],
+        answers: null,
+      },
+      { role: "tool", content: "1 of 2 done\n✓ find it\n▸ fix it", calls: [], answers: "b" },
+    ],
+    0
+  );
+
+  // Right after the message that prompted the planning, not down at
+  // the end where the work has got to.
+  assert.equal(state.blocks[1]?.kind, "todos");
+  assert.deepEqual(
+    state.blocks[1]?.kind === "todos" ? state.blocks[1].items.map((i) => i.status) : [],
+    ["done", "running"],
+    "the items are the last ones the model wrote"
+  );
+  // And the counter is recovered rather than reset: a resume is not
+  // news about how stale the list is.
+  assert.equal(state.planAge, 0, "the plan was the last thing written before closing");
 });
 
 /* ─── A conversation picked back up ────────────────────────────────────────── */
@@ -1705,7 +1808,7 @@ test("a row carries the grant that let it run, when one did", () => {
   // said twenty minutes ago looked identical — and the second is the
   // one worth knowing about.
   const state = play(
-    { kind: "toolStarted", id: "t1", name: "bash", cls: "exec" },
+    { kind: "toolStarted", id: "t1", name: "bash", class: "exec" },
     {
       kind: "toolRunning",
       id: "t1",
@@ -1723,7 +1826,7 @@ test("a row nobody was asked about carries no badge", () => {
   // The common case, and the reason the badge is worth drawing at all:
   // it has to stay rare enough to notice.
   const state = play(
-    { kind: "toolStarted", id: "t1", name: "read", cls: "read" },
+    { kind: "toolStarted", id: "t1", name: "read", class: "read" },
     { kind: "toolRunning", id: "t1", name: "read", target: "src/x.ts", why: "" }
   );
   const row = state.blocks.find((block) => block.kind === "tool");
