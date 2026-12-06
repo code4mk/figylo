@@ -114,6 +114,15 @@ tree-sitter-go = "0.25.0"
 # with `=` inside it and a silent minor bump would move our whole gRPC stack.
 milvus-sdk-rust = "3.0.5"
 
+# Process groups, so stopping a background command kills the tree under it.
+# `pnpm dev` is `sh` → `pnpm` → `next` → workers, and `Child::kill` ends the
+# `sh`: the dev server goes on holding port 3000 with nothing left to stop it
+# by. `setpgid` at spawn and `killpg` at stop are the POSIX answer, and both
+# want libc — which is already in the tree, transitively, several times over.
+# See `agent/shell.rs`.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 # Job objects, so stopping a language server kills the whole tree. Every
 # Node-based server is a `.cmd` shim on Windows, which means the process we
 # spawn is `cmd.exe` and the server is a `node.exe` below it — see `lsp/job.rs`.

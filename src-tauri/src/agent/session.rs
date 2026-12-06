@@ -200,6 +200,28 @@ fn tidy_name(answer: &str) -> Option<String> {
     Some(line.to_string())
 }
 
+/// The two ways a model spells the argument to `bash`.
+///
+/// `bash.rs` accepts both — `arg_str_any(args, &["cmd", "command"], …)` —
+/// and every reader of that argument has to accept both or it is asking
+/// a different question from the one the tool answers.
+///
+/// A constant rather than two string literals per site, because the
+/// literals have now been wrong in three separate places: the row's
+/// subject said `Bash` with nothing beside it, the permission card
+/// showed no command, and the approval key fell back to the bare tool
+/// name — so "don't ask again" was never offered and the same command
+/// was asked about on every call.
+pub const COMMAND_KEYS: [&str; 2] = ["cmd", "command"];
+
+/// The command a call is about, whichever way it was spelled.
+fn command_of(arguments: &Value) -> Option<&str> {
+    COMMAND_KEYS
+        .iter()
+        .find_map(|key| arguments.get(key).and_then(Value::as_str))
+        .filter(|command| !command.trim().is_empty())
+}
+
 fn subject_of(arguments: &Value) -> String {
     for key in [
         "cmd", "command", "path", "pattern", "url", "query", "prompt", "from", "id",
@@ -1750,7 +1772,22 @@ impl Session {
             }
         };
 
-        let command = arguments.get("cmd").and_then(Value::as_str);
+        /*
+          Both spellings, or this is the bug twice.
+
+          It read `cmd` alone. A model that wrote `command` — which
+          `bash.rs` accepts, and which is why `subject_of` reads both
+          — produced `None` here, so the key was the bare tool name
+          `bash` rather than `bash:lsof :3000`. Two things followed
+          from that, and both of them are what being asked the same
+          question over and over looks like: the window's key and the
+          backend's key never matched, so a grant could not be found
+          again; and a grant stored under `bash` would have been a
+          grant covering *every* command, which is the worse of the
+          two outcomes and the reason this is not fixed by keying on
+          the tool name and moving on.
+        */
+        let command = command_of(&arguments);
         let key = approval_key(spec.name, command);
         let remembered = approver.remembered(&key);
 
@@ -3480,6 +3517,46 @@ mod tests {
         // reading `Bash` with nothing beside it.
         assert_eq!(subject_of(&json!({ "cmd": "tree -a" })), "tree -a");
         assert_eq!(subject_of(&json!({ "command": "tree -a" })), "tree -a");
+    }
+
+    #[test]
+    fn the_grant_is_the_same_whichever_way_the_command_was_spelled() {
+        /*
+          The other half of that bug, and the expensive half.
+
+          The approval key read `cmd` alone. A model that wrote
+          `command` keyed on the bare tool name — so the grant the
+          window stored (`bash:lsof :3000`) was never the grant the
+          backend looked for, and the same question came back on every
+          single call with no way to stop it.
+
+          A grant under plain `bash` would have been worse than the
+          nagging: one yes to one command, and every command after it
+          waved through.
+        */
+        let spelled_out = json!({ "command": "lsof -i :3000" });
+        let shortened = json!({ "cmd": "lsof -i :3000" });
+        let long = command_of(&spelled_out);
+        let short = command_of(&shortened);
+        assert_eq!(long, short);
+        assert_eq!(
+            approval_key("bash", long),
+            approval_key("bash", short),
+            "the same command must key the same way whichever name it arrived under"
+        );
+        assert_eq!(approval_key("bash", long), "bash:lsof :3000");
+        assert_ne!(approval_key("bash", long), "bash");
+    }
+
+    #[test]
+    fn an_empty_command_is_no_command_rather_than_a_grant_over_everything() {
+        // Whitespace is not a command, and keying on it would store a
+        // grant under `bash:` that nothing could ever match — or, with
+        // the old `None`, one under `bash` that matched everything.
+        let blank = json!({ "cmd": "   " });
+        let nothing = json!({});
+        assert_eq!(command_of(&blank), None);
+        assert_eq!(command_of(&nothing), None);
     }
 
     #[test]

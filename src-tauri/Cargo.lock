@@ -1133,6 +1133,7 @@ dependencies = [
  "gtk",
  "ignore",
  "keyring",
+ "libc",
  "log",
  "milvus-sdk-rust",
  "native-tls",

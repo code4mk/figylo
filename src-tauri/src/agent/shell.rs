@@ -29,6 +29,67 @@ use std::time::{Duration, Instant};
 
 use crate::spawn;
 
+/// Stops a command **and everything it started**.
+///
+/// `Child::kill` stops one process, and almost nothing worth running in
+/// the background is one process. `pnpm -s dev` is `sh` → `pnpm` →
+/// `next` → a worker per core; killing the `sh` leaves the dev server
+/// holding its port, with the row that started it gone from the window
+/// and nothing left to stop it by. The Stop button looked broken
+/// because the thing it stopped was not the thing anybody meant.
+///
+/// On POSIX the child is a group leader — see `SystemShell::spawn` —
+/// so the group id is the child's own pid and one `killpg` reaches the
+/// whole tree. Politely first: `SIGTERM`, a moment to let a dev server
+/// close its sockets and its watchers, then `SIGKILL` for whatever is
+/// left. A quarter of a second is not a graceful-shutdown budget and is
+/// not meant to be; it is long enough for a signal handler to run and
+/// short enough that nobody waits on the button.
+///
+/// On Windows the tree is `taskkill /T`, which is what a process with
+/// no job object has. The language servers use a real job object (see
+/// `lsp/job.rs`) because they are started once and held; these are
+/// started by the model, at any rate, and `taskkill` needs nothing kept
+/// alive to work.
+///
+/// `Child::kill` still runs at the end on both: the group may already
+/// be gone, and `wait` is what reaps it rather than leaving a zombie
+/// for the waiter thread to find.
+fn stop_tree(child: &mut Child) {
+    #[cfg(unix)]
+    {
+        let pid = child.id() as i32;
+        // SAFETY: `killpg` takes a group id and a signal and returns an
+        // error for a group that is gone, which is the ordinary case
+        // for a command that has already finished.
+        unsafe {
+            libc::killpg(pid, libc::SIGTERM);
+        }
+        for _ in 0..25 {
+            if matches!(child.try_wait(), Ok(Some(_))) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        unsafe {
+            libc::killpg(pid, libc::SIGKILL);
+        }
+    }
+
+    #[cfg(windows)]
+    {
+        let _ = spawn::command("taskkill")
+            .args(["/PID", &child.id().to_string(), "/T", "/F"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
 /// How often [`Shell::wait`] looks at the output buffer.
 ///
 /// The buffer is a `Vec` behind a mutex in this process, so a look
@@ -371,6 +432,28 @@ impl SystemShell {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
 
+        /*
+          Its own process group, so there is something to kill later.
+
+          What we spawn is `sh -c "pnpm -s dev"`. What that becomes is
+          `sh` → `pnpm` → `next` → a worker per core, and `Child::kill`
+          ends the first of those. The rest carry on: `next` keeps port
+          3000, the window's Stop button reports success, and the only
+          way to get the port back is Activity Monitor. That is the
+          bug — Stop was stopping something, just not the thing whose
+          name was on the row.
+
+          `process_group(0)` makes the child a group leader, so the
+          whole tree below it shares one id and `stop` can signal all
+          of it at once. Stable since 1.64 and the reason this needs no
+          `pre_exec` block of its own.
+        */
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            cmd.process_group(0);
+        }
+
         cmd.spawn()
             .map_err(|e| format!("could not run `{command}`: {e}"))
     }
@@ -472,9 +555,10 @@ impl Shell for SystemShell {
             if started.elapsed() >= timeout {
                 // Killed, not merely abandoned: a command left running after
                 // its timeout is how an agent ends the afternoon with eleven
-                // dev servers it has forgotten about.
-                let _ = child.kill();
-                let _ = child.wait();
+                // dev servers it has forgotten about. The tree with it —
+                // the eleven dev servers are the grandchildren, not the
+                // `sh` that was timed out.
+                stop_tree(&mut child);
                 timed_out = true;
                 break -1;
             }
@@ -586,8 +670,7 @@ impl Shell for SystemShell {
             Arc::clone(&job.child)
         };
         let mut child = child.lock().map_err(|e| e.to_string())?;
-        let _ = child.kill();
-        let _ = child.wait();
+        stop_tree(&mut child);
         Ok(())
     }
 
@@ -634,7 +717,7 @@ impl Drop for SystemShell {
         let Ok(jobs) = self.jobs.lock() else { return };
         for job in jobs.values() {
             if let Ok(mut child) = job.child.lock() {
-                let _ = child.kill();
+                stop_tree(&mut child);
             }
         }
     }
@@ -814,6 +897,58 @@ mod tests {
             shell.kill(&id).unwrap();
             std::thread::sleep(Duration::from_millis(300));
             assert!(shell.poll(&id, 0).unwrap().finished);
+        }
+
+        /// Whether a process is still there, asked the only way that
+        /// does not depend on it being our child.
+        fn alive(pid: i32) -> bool {
+            // SAFETY: signal 0 delivers nothing and only reports whether
+            // the pid exists, which is the whole question.
+            unsafe { libc::kill(pid, 0) == 0 }
+        }
+
+        #[test]
+        fn stopping_a_background_job_takes_the_tree_with_it() {
+            /*
+              The bug, as a test.
+
+              `pnpm -s dev` is `sh` → `pnpm` → `next` → workers, and
+              `Child::kill` ended the `sh`. The dev server went on
+              holding port 3000 while the window reported it stopped —
+              which is what "the Stop button does not work" was.
+
+              `sleep 60 &` stands in for the dev server: a grandchild
+              that outlives the shell that started it. Before the
+              process group it survived `kill`; now it does not.
+            */
+            let shell = SystemShell::new();
+            let id = shell
+                .start("sleep 60 & echo $!; wait", &cwd(), "window")
+                .unwrap();
+
+            // The pid the shell printed, which is the grandchild's.
+            let mut grandchild = None;
+            for _ in 0..40 {
+                if let Some(line) = shell.poll(&id, 0).ok().and_then(|s| s.lines.first().cloned()) {
+                    grandchild = line.trim().parse::<i32>().ok();
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            let grandchild = grandchild.expect("the job should have printed a pid");
+            assert!(alive(grandchild), "it should be running before it is stopped");
+
+            shell.kill(&id).unwrap();
+
+            let mut gone = false;
+            for _ in 0..40 {
+                if !alive(grandchild) {
+                    gone = true;
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            assert!(gone, "the child of the job outlived the job being stopped");
         }
 
         #[test]

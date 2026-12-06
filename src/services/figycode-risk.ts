@@ -155,6 +155,35 @@ function runs(words: string[], name: string): boolean {
   return head === name;
 }
 
+/* ─── Which argument is the command ───────────────────────────────────────── */
+
+/**
+ * The command a call is about, whichever way the model spelled it.
+ *
+ * `bash.rs` accepts `cmd` **or** `command` — `arg_str_any(args, &["cmd",
+ * "command"], …)` — so every reader of that argument has to accept both
+ * or it is asking a different question from the one the tool answers.
+ *
+ * Three places had already been caught reading `cmd` alone: the row's
+ * subject (a row reading `Bash` with nothing beside it), the permission
+ * card (no command shown, no "don't ask again" offered, so the same
+ * question on every call) and the approval key. These two were the
+ * fourth and fifth, and they are the ones that matter most — a model
+ * that spelled it `command` got **no danger flags at all**, so an
+ * `rm -rf /` would have arrived as an ordinary card with a quiet grey
+ * edge and an offer to stop asking.
+ *
+ * One function, exported, so the next reader has somewhere to go
+ * instead of typing the literal again.
+ */
+export function commandOf(args: Record<string, unknown>): string {
+  for (const key of ["cmd", "command"]) {
+    const value = args[key];
+    if (typeof value === "string" && value.trim()) return value;
+  }
+  return "";
+}
+
 /* ─── The flags ────────────────────────────────────────────────────────────── */
 
 /**
@@ -170,7 +199,7 @@ export function flagsOf(
   root?: string
 ): string[] {
   const flags: string[] = [];
-  const command = typeof args.cmd === "string" ? args.cmd : "";
+  const command = commandOf(args);
 
   if (command) {
     const parts = segments(command);
@@ -278,7 +307,7 @@ function outside(path: string, root?: string): boolean {
  */
 export function factsOf(tool: string, args: Record<string, unknown>): string {
   const parts: string[] = [];
-  const command = typeof args.cmd === "string" ? args.cmd : "";
+  const command = commandOf(args);
 
   const cwd = typeof args.cwd === "string" && args.cwd ? args.cwd : null;
   if (tool === "bash") parts.push(cwd ? `in ${cwd}` : "in the project folder");

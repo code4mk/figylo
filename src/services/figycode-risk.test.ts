@@ -9,7 +9,14 @@
  */
 
 import assert from "node:assert/strict";
-import { approvalKey, factsOf, flagsOf, grantInWords, riskOf } from "./figycode-risk";
+import {
+  approvalKey,
+  commandOf,
+  factsOf,
+  flagsOf,
+  grantInWords,
+  riskOf,
+} from "./figycode-risk";
 
 let failures = 0;
 function test(name: string, run: () => void) {
@@ -137,6 +144,46 @@ test("the facts say what is true of this call, not of every call", () => {
 
 test("a call that is not a command claims no folder", () => {
   assert.equal(factsOf("search_web", { query: "rust async" }), "");
+});
+
+/* ─── Either name the bash tool takes ──────────────────────────────────────── */
+
+test("a command spelled `command` is read, flagged and keyed like `cmd`", () => {
+  /*
+    `bash.rs` accepts `cmd` or `command`, and this side read `cmd`
+    alone — in five places. Two of them were cosmetic (a row with no
+    subject, a card with no command). Three were not:
+
+    - no flags, so `rm -rf /` arrived as an ordinary grey card;
+    - no `approvalKey`, so no "don't ask again" option was offered at
+      all and the same question came back on every call;
+    - no facts, so a card about a network fetch did not say so.
+  */
+  assert.equal(commandOf({ command: "rm -rf /" }), "rm -rf /");
+  assert.equal(commandOf({ cmd: "rm -rf /" }), "rm -rf /");
+
+  assert.deepEqual(
+    flagsOf("bash", { command: "rm -rf build" }),
+    flagsOf("bash", { cmd: "rm -rf build" })
+  );
+  assert.match(flagsOf("bash", { command: "rm -rf build" })[0] ?? "", /rm -rf/);
+
+  assert.equal(
+    approvalKey("bash", commandOf({ command: "lsof -i :3000" })),
+    approvalKey("bash", commandOf({ cmd: "lsof -i :3000" }))
+  );
+
+  assert.equal(
+    factsOf("bash", { command: "curl https://example.com" }),
+    factsOf("bash", { cmd: "curl https://example.com" })
+  );
+});
+
+test("neither name, or a blank one, is no command", () => {
+  assert.equal(commandOf({}), "");
+  assert.equal(commandOf({ cmd: "   " }), "");
+  // `cmd` wins when both are there, which is the one the schema asks for.
+  assert.equal(commandOf({ cmd: "ls", command: "rm -rf /" }), "ls");
 });
 
 /* ─── Scoped remember keys ─────────────────────────────────────────────────── */

@@ -25,7 +25,7 @@ import type {
 } from "./figycode-blocks";
 import { changedFile, formatElapsed, partialString, todosFromText } from "./figycode-blocks";
 import { addedLines, lineDiff, unifiedDiff } from "./figycode-diff";
-import { approvalKey, riskOf } from "./figycode-risk";
+import { approvalKey, commandOf, riskOf } from "./figycode-risk";
 
 /** A question the run has stopped on, waiting for the user. */
 export interface LivePrompt {
@@ -561,7 +561,9 @@ export function subjectOf(tool: string, args: Record<string, unknown>): string {
     case "bash_output":
     case "bash_wait":
     case "bash_kill":
-      return first("cmd", "id") ?? "";
+      // Both spellings: `bash.rs` takes either, so a row that read only
+      // `cmd` said `Bash` with nothing beside it.
+      return first("cmd", "command", "id") ?? "";
     case "move":
       return `${first("from") ?? ""} → ${first("to") ?? ""}`;
     case "search_web":
@@ -573,7 +575,7 @@ export function subjectOf(tool: string, args: Record<string, unknown>): string {
     case "fetch_url":
       return first("url") ?? "";
     default:
-      return first("path", "cmd", "pattern", "url", "query", "id") ?? "";
+      return first("path", "cmd", "command", "pattern", "url", "query", "id") ?? "";
   }
 }
 
@@ -1813,6 +1815,7 @@ export function promptFor(
     return typeof value === "string" ? value : "";
   };
 
+
   const { facts, flags } = riskOf(tool, args, context.root);
   const type = consentFor(tool, args);
 
@@ -1892,7 +1895,7 @@ export function promptFor(
 
     case "command":
     case "background": {
-      const command = text("cmd");
+      const command = commandOf(args);
       const key = command ? approvalKey(tool, command) : null;
       /* Shown exactly as it will be stored. An option that promises
          one scope and stores another is the quietest way to grant
