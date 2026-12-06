@@ -16626,6 +16626,23 @@ a.figy-view-page-url:hover {
   to them sit the two settings most likely to change mid-task and the send
   key — which is a control, not a piece of folklore about the return key.
 */
+/*
+  The box and the line under it, as one thing.
+
+  A wrapper rather than two siblings in `.figy-bottom`, because the
+  gap between the box and its own hint line is 5px and the gap between
+  the box and everything else down there is 9px. Two numbers one
+  element apart is what a wrapper is for, and it also means the two
+  surfaces get the line by using the composer rather than by each
+  remembering to put one in.
+*/
+.figy-dock {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
 .figy-composer {
   border: 1px solid var(--ft-border);
   border-radius: 12px;
@@ -16745,31 +16762,103 @@ a.figy-view-page-url:hover {
   background: rgba(227, 179, 65, 0.14);
 }
 
-/* The two settings worth changing without leaving the keyboard behind. */
-.figy-pill {
+/*
+  The line under the box.
+
+  Everything here is about the window rather than about the message,
+  which is why none of it is inside the box any more: the mode pill
+  and the background chip used to share the bar with the model picker
+  and the send button, and four small grey controls in a 24px row read
+  as a strip of chrome rather than as four separate things.
+
+  Quiet by construction. No fill, no border, 10.5px — it is read twice
+  in the first week and after that only when something has changed.
+*/
+.figy-keys {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 0 3px;
+  /* It is a hint, not a control, so it does not take the pointer —
+     except where something in it is a button, which takes it back. */
+  color: var(--ft-text-muted);
+  font-family: var(--figy-mono);
+  font-size: 10.5px;
+  line-height: 1;
+}
+
+.figy-keys-spacer {
+  flex: 1;
+  min-width: 0;
+}
+
+.figy-keys-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  white-space: nowrap;
+}
+
+/*
+  The keys, as keys.
+
+  The same treatment the welcome screen gives them, so a key looks
+  like a key in both places — one visual idea, not two.
+*/
+.figy-keys .figy-key {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 15px;
+  padding: 2px 4px;
+  border: 1px solid var(--ft-border-subtle);
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.04);
+  color: inherit;
+  font-family: var(--figy-mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+/*
+  The mode, which is the one thing on this line with a colour.
+
+  It decides what happens to somebody's files — whether an edit is
+  proposed or simply made — so it is the one fact here that has to be
+  legible without being looked for. `ask` stays grey because it is the
+  safe default and a window that shouted its safe default would teach
+  people to stop reading this line.
+*/
+.figy-keys-mode {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  flex-shrink: 1;
+  flex: none;
   min-width: 0;
-  height: 24px;
-  padding: 0 9px;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  height: 21px;
+  padding: 0 8px 0 9px;
   border: 1px solid var(--ft-border-subtle);
   border-radius: 999px;
   background: transparent;
   color: var(--ft-text-secondary);
-  font-family: var(--figy-mono);
-  font-size: 10.5px;
+  font-family: inherit;
+  font-size: inherit;
   white-space: nowrap;
   cursor: pointer;
   transition: color 0.12s ease, border-color 0.12s ease, background 0.12s ease;
 }
 
-.figy-pill:hover {
+.figy-keys-mode:hover {
   color: var(--ft-text);
   border-color: var(--ft-text-muted);
+}
+
+.figy-keys-mode-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .figy-mode-dot {
@@ -16788,14 +16877,40 @@ a.figy-view-page-url:hover {
   background: var(--ft-accent-hover);
 }
 
-.figy-pill.accept {
+/* Edits land without being asked about. A tint, not just a letter
+   colour: this is the mode where the window is doing things on your
+   behalf and it should be visible from the far side of the screen. */
+.figy-keys-mode.accept {
   color: var(--ft-success);
   border-color: rgb(var(--ft-success-rgb) / 0.4);
+  background: rgb(var(--ft-success-rgb) / 0.1);
 }
 
-.figy-pill.plan {
+.figy-keys-mode.accept:hover {
+  border-color: rgb(var(--ft-success-rgb) / 0.65);
+  background: rgb(var(--ft-success-rgb) / 0.16);
+}
+
+/* Nothing will be changed at all, which is worth saying as loudly as
+   the opposite. */
+.figy-keys-mode.plan {
   color: var(--ft-accent-hover);
   border-color: rgb(var(--ft-accent-rgb) / 0.45);
+  background: rgb(var(--ft-accent-rgb) / 0.1);
+}
+
+.figy-keys-mode.plan:hover {
+  border-color: rgb(var(--ft-accent-rgb) / 0.7);
+  background: rgb(var(--ft-accent-rgb) / 0.16);
+}
+
+/* The key inside the coloured pill borrows the pill's colour rather
+   than keeping the line's grey, which beside a green border reads as
+   a disabled key. */
+.figy-keys-mode.accept .figy-key,
+.figy-keys-mode.plan .figy-key {
+  border-color: currentColor;
+  opacity: 0.75;
 }
 
 .figy-send {
@@ -17648,16 +17763,73 @@ a.figy-view-page-url:hover {
   bottom: calc(100% + 6px);
   right: 0;
   z-index: 15;
+  /* A column of three: the search, the rows, the way out. Only the
+     middle one scrolls, so the box you type in and the button that
+     adds a model both stay where they were put. */
+  display: flex;
+  flex-direction: column;
   width: max-content;
-  min-width: 240px;
-  max-width: min(360px, calc(100vw - 80px));
-  max-height: 320px;
-  overflow-y: auto;
+  min-width: 260px;
+  max-width: min(380px, calc(100vw - 80px));
+  max-height: 340px;
+  overflow: hidden;
   padding: 4px;
   border: 1px solid var(--ft-border);
   border-radius: 9px;
   background: var(--ft-surface);
   box-shadow: 0 14px 30px -12px rgba(0, 0, 0, 0.6);
+}
+
+.figy-picker-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+/*
+  The search.
+
+  A line rather than a boxed field: it is the top of this list, not a
+  control sitting on top of one, and a second border inside a bordered
+  popover is a frame around a frame.
+*/
+.figy-picker-search {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: none;
+  padding: 4px 7px 7px;
+  margin-bottom: 3px;
+  border-bottom: 1px solid var(--ft-border-subtle);
+}
+
+.figy-picker-search-glyph {
+  flex: none;
+  color: var(--ft-text-muted);
+}
+
+.figy-picker-search-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--ft-text);
+  font-family: var(--figy-ui);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.figy-picker-search-input::placeholder {
+  color: var(--ft-text-muted);
+}
+
+.figy-picker-none {
+  flex: none;
+  padding: 10px 8px 12px;
+  color: var(--ft-text-muted);
+  font-size: 11.5px;
+  text-align: center;
 }
 
 .figy-picker-row {
@@ -17727,6 +17899,7 @@ a.figy-view-page-url:hover {
   display: flex;
   align-items: center;
   gap: 7px;
+  flex: none;
   width: 100%;
   margin-top: 3px;
   padding: 6px 7px;
@@ -18811,8 +18984,26 @@ a.figy-view-page-url:hover {
 .light .figy-chip-sm,
 .light .figy-suggestion,
 .light .figy-assistant-text :not(pre) > code,
-.light .figy-welcome-hints .figy-key {
+/* A key is a key in both themes, and a white wash on paper is
+   invisible. */
+.light .figy-welcome-hints .figy-key,
+.light .figy-keys .figy-key {
   background: rgba(15, 17, 23, 0.05);
+}
+
+.light .figy-keys-mode:hover {
+  background: rgba(15, 17, 23, 0.05);
+}
+
+/* The two tinted ones keep their own wash: it is the colour that is
+   carrying the meaning, and a grey hover over it would take the
+   meaning off at exactly the moment somebody reaches for it. */
+.light .figy-keys-mode.accept:hover {
+  background: rgb(var(--ft-success-rgb) / 0.14);
+}
+
+.light .figy-keys-mode.plan:hover {
+  background: rgb(var(--ft-accent-rgb) / 0.14);
 }
 
 .light .figy-diff-head {

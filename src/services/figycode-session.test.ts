@@ -34,6 +34,7 @@ import {
   NEVER_REMEMBERED,
   type ConsentType,
   enterMeans,
+  escapeMeans,
   groupRuns,
   emptySession,
   NONE_OF_THESE,
@@ -2060,6 +2061,52 @@ test("a question of the model's own denies to its own last option", () => {
 
   const plan = questionFrom("c2", "Go ahead?", [PLAN_GO_AHEAD, PLAN_NOT_YET], ["one", "two"]);
   assert.deepEqual(pressed({ live: plan, text: "not like that" }), { kind: "deny", option: 1 });
+});
+
+/* ─── What Escape means ───────────────────────────────────────────────────── */
+
+/** The window's ladder, with the boring parts filled in. */
+function escaped(over: Partial<Parameters<typeof escapeMeans>[0]> = {}) {
+  return escapeMeans({
+    live: false,
+    leavesShell: false,
+    running: false,
+    closes: true,
+    ...over,
+  });
+}
+
+test("the hint says interrupt for the two minutes that matters", () => {
+  /*
+    The whole reason this is a function rather than the word "close".
+    Somebody watching a model edit files for two minutes needs to know
+    this key stops it, and a line reading "esc close" while the agent
+    is mid-edit says the opposite of the truth.
+  */
+  assert.equal(escaped({ running: true }), "interrupt");
+  assert.equal(escaped(), "close");
+});
+
+test("Escape walks the same ladder the key does, closest rung first", () => {
+  // A card outranks a running turn, because answering the card is
+  // what the turn is waiting on. Both are true at once on every
+  // approval, so the order is the whole of the behaviour.
+  assert.equal(escaped({ live: true, running: true }), "say no");
+  assert.equal(escaped({ leavesShell: true, running: true }), "leave shell");
+});
+
+test("a surface that does not own the bottom rung says nothing", () => {
+  /*
+    The editor column hands Escape up to the editor once there is
+    nothing left to take back. A hint reading "esc close" there would
+    be the panel taking credit for a key it only lets through.
+  */
+  assert.equal(escapeMeans({ live: false, leavesShell: false, running: false, closes: false }), null);
+  // It still speaks for the rungs it does own.
+  assert.equal(
+    escapeMeans({ live: false, leavesShell: false, running: true, closes: false }),
+    "interrupt"
+  );
 });
 
 /* ─── The badge on a row a grant allowed ───────────────────────────────────── */

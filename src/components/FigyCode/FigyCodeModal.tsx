@@ -79,6 +79,7 @@ import { openTarget } from "../../services/figycode-open";
 import { emitToSelf } from "../../services/windows";
 
 import { PromptCard, PromptDetails } from "./FigyPrompt";
+import { escapeMeans } from "../../services/figycode-session";
 import { hasDetails } from "../../services/figycode-proposal";
 import { Composer, CompletionPopup, RunningLine } from "./FigyComposer";
 import { Background } from "./FigyBackground";
@@ -1371,6 +1372,14 @@ export function FigyCodeModal({
           running={session.running}
           modeLabel={MODE_LABEL[mode]}
           modeTone={mode === "acceptEdits" ? "accept" : mode}
+          /* The hint under the box names what Escape does from here,
+             which is `interrupt` for the two minutes it matters. */
+          escapeHint={escapeMeans({
+            live: Boolean(session.live),
+            leavesShell: shell,
+            running: session.running,
+            closes: true,
+          })}
           /*
             Which model answers, beside the send button.
 

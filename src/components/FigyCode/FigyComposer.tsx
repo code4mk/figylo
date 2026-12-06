@@ -198,6 +198,21 @@ interface ComposerProps {
   modeLabel: string;
   modeTone: "ask" | "accept" | "plan";
   /**
+   * What Escape does from where the window is right now, in two or
+   * three words — `escapeMeans()` in `figycode-session.ts` decides
+   * it, walking the same ladder the key itself walks.
+   *
+   * Passed in rather than worked out here because the composer does
+   * not know whether a card is up or a turn is running, and should
+   * not have to be told four more things to find out.
+   *
+   * `null` when Escape is not this surface's key from where it is —
+   * the editor column hands it up to the editor — and then there is
+   * no hint, because a hint for a key somebody else handles is
+   * worse than none.
+   */
+  escapeHint: string | null;
+  /**
    * The model picker, which lives beside the send button rather than in
    * the status bar.
    *
@@ -214,10 +229,11 @@ interface ComposerProps {
    * commands that drive them, and it is a control the composer
    * places rather than one it owns.
    *
-   * To the left of the mode pill and the model, because it is a fact
-   * about *the machine* rather than about the message being written,
-   * and because a thing that changes on its own must not sit where
-   * the pointer is going for the send button.
+   * On the line under the box, at the far end of it, because it is a
+   * fact about *the machine* rather than about the message being
+   * written — and because a thing that changes on its own, and
+   * beats while it does, must not sit where the pointer is going for
+   * the send button.
    */
   background?: ReactNode;
   /** Pictures attached to the message being written. */
@@ -244,6 +260,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     running,
     modeLabel,
     modeTone,
+    escapeHint,
     modelPicker,
     background,
     attachments,
@@ -326,150 +343,201 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     data ? Array.from(data.files) : [];
 
   return (
-    <div
-      className={`figy-composer ${shell ? "shell" : ""} ${over ? "over" : ""}`}
-      /*
-        A drop anywhere on the box, not only on the text.
+    <div className="figy-dock">
+      <div
+        className={`figy-composer ${shell ? "shell" : ""} ${over ? "over" : ""}`}
+        /*
+          A drop anywhere on the box, not only on the text.
 
-        `dragover` has to be prevented for a drop to fire at all,
-        which is the web's oldest trap: without it the browser
-        navigates to the file and the window is gone.
-      */
-      onDragOver={(e) => {
-        if (!e.dataTransfer.types.includes("Files")) return;
-        e.preventDefault();
-        setOver(true);
-      }}
-      onDragLeave={(e) => {
-        if (e.currentTarget.contains(e.relatedTarget as Node)) return;
-        setOver(false);
-      }}
-      onDrop={(e) => {
-        const files = filesIn(e.dataTransfer);
-        if (files.length === 0) return;
-        e.preventDefault();
-        setOver(false);
-        onFiles(files);
-      }}
-    >
-      {/*
-        What is attached, above the text rather than below it: it was
-        attached before the sentence was written, and it is the thing
-        the sentence is about.
-      */}
-      {attachments.length > 0 && (
-        <div className="figy-attachments">
-          {attachments.map((one) => (
-            <div className="figy-attachment" key={one.id}>
-              <img className="figy-attachment-thumb" src={one.url} alt="" />
-              <span className="figy-attachment-name truncate" title={one.name}>
-                {one.name}
-              </span>
-              <span className="figy-attachment-size">{formatBytes(one.bytes)}</span>
-              <button
-                type="button"
-                className="figy-iconbtn"
-                onClick={() => onRemoveFile(one.id)}
-                title="Remove"
-                aria-label={`Remove ${one.name}`}
-              >
-                <X size={10} />
-              </button>
-            </div>
-          ))}
+          `dragover` has to be prevented for a drop to fire at all,
+          which is the web's oldest trap: without it the browser
+          navigates to the file and the window is gone.
+        */
+        onDragOver={(e) => {
+          if (!e.dataTransfer.types.includes("Files")) return;
+          e.preventDefault();
+          setOver(true);
+        }}
+        onDragLeave={(e) => {
+          if (e.currentTarget.contains(e.relatedTarget as Node)) return;
+          setOver(false);
+        }}
+        onDrop={(e) => {
+          const files = filesIn(e.dataTransfer);
+          if (files.length === 0) return;
+          e.preventDefault();
+          setOver(false);
+          onFiles(files);
+        }}
+      >
+        {/*
+          What is attached, above the text rather than below it: it was
+          attached before the sentence was written, and it is the thing
+          the sentence is about.
+        */}
+        {attachments.length > 0 && (
+          <div className="figy-attachments">
+            {attachments.map((one) => (
+              <div className="figy-attachment" key={one.id}>
+                <img className="figy-attachment-thumb" src={one.url} alt="" />
+                <span className="figy-attachment-name truncate" title={one.name}>
+                  {one.name}
+                </span>
+                <span className="figy-attachment-size">{formatBytes(one.bytes)}</span>
+                <button
+                  type="button"
+                  className="figy-iconbtn"
+                  onClick={() => onRemoveFile(one.id)}
+                  title="Remove"
+                  aria-label={`Remove ${one.name}`}
+                >
+                  <X size={10} />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+        <div className="figy-composer-top">
+          <span className={`figy-composer-glyph ${shell ? "shell" : ""}`}>{shell ? "!" : "›"}</span>
+          <textarea
+            ref={area}
+            className="figy-composer-input"
+            rows={1}
+            value={value}
+            placeholder={placeholder}
+            spellCheck={false}
+            onChange={(e) => onChange(e.target.value)}
+            /* Keys are handled by the window, which the event reaches by
+               bubbling — one handler, so Escape cannot mean two things
+               depending on where the focus happens to be. */
+            onKeyUp={onCaret}
+            onClick={onCaret}
+            /*
+              A pasted screenshot has no text to insert, so the default
+              paste does nothing at all and it looks like the window
+              ignored you. Text pastes are left alone.
+            */
+            onPaste={(e) => {
+              const files = filesIn(e.clipboardData);
+              if (files.length === 0) return;
+              e.preventDefault();
+              onFiles(files);
+            }}
+            aria-label="Message FigyCode"
+          />
         </div>
-      )}
-      <div className="figy-composer-top">
-        <span className={`figy-composer-glyph ${shell ? "shell" : ""}`}>{shell ? "!" : "›"}</span>
-        <textarea
-          ref={area}
-          className="figy-composer-input"
-          rows={1}
-          value={value}
-          placeholder={placeholder}
-          spellCheck={false}
-          onChange={(e) => onChange(e.target.value)}
-          /* Keys are handled by the window, which the event reaches by
-             bubbling — one handler, so Escape cannot mean two things
-             depending on where the focus happens to be. */
-          onKeyUp={onCaret}
-          onClick={onCaret}
-          /*
-            A pasted screenshot has no text to insert, so the default
-            paste does nothing at all and it looks like the window
-            ignored you. Text pastes are left alone.
-          */
-          onPaste={(e) => {
-            const files = filesIn(e.clipboardData);
-            if (files.length === 0) return;
-            e.preventDefault();
-            onFiles(files);
-          }}
-          aria-label="Message FigyCode"
-        />
-      </div>
 
-      <div className="figy-composer-bar">
-        <button
-          type="button"
-          className="figy-tool-btn"
-          onClick={() => onInsert("@")}
-          title="Mention a file or folder (@)"
-          aria-label="Mention a file"
-        >
-          <AtSign size={12} />
-        </button>
-        <button
-          type="button"
-          className="figy-tool-btn"
-          onClick={() => onInsert("/")}
-          title="Commands (/)"
-          aria-label="Commands"
-        >
-          <Slash size={12} />
-        </button>
-        <button
-          type="button"
-          className={`figy-tool-btn ${shell ? "on" : ""}`}
-          onClick={() => onInsert("!")}
-          title="Run a shell command (!)"
-          aria-label="Shell mode"
-          aria-pressed={shell}
-        >
-          <Terminal size={12} />
-        </button>
-
-        <div className="figy-composer-spacer" />
-
-        {background}
-
-        <button
-          type="button"
-          className={`figy-pill ${modeTone}`}
-          onClick={onCycleMode}
-          title="Permission mode — shift+tab cycles"
-        >
-          <span className={`figy-mode-dot ${modeTone}`} />
-          {modeLabel}
-        </button>
-        {modelPicker}
-
-        {running ? (
-          <button type="button" className="figy-send stop" onClick={onStop} title="Interrupt (esc)">
-            <Square size={10} fill="currentColor" />
-          </button>
-        ) : (
+        <div className="figy-composer-bar">
           <button
             type="button"
-            className="figy-send"
-            onClick={onSend}
-            disabled={empty}
-            title={empty ? "Type something first" : "Send (↵)"}
-            aria-label="Send"
+            className="figy-tool-btn"
+            onClick={() => onInsert("@")}
+            title="Mention a file or folder (@)"
+            aria-label="Mention a file"
           >
-            <ArrowUp size={13} />
+            <AtSign size={12} />
           </button>
+          <button
+            type="button"
+            className="figy-tool-btn"
+            onClick={() => onInsert("/")}
+            title="Commands (/)"
+            aria-label="Commands"
+          >
+            <Slash size={12} />
+          </button>
+          <button
+            type="button"
+            className={`figy-tool-btn ${shell ? "on" : ""}`}
+            onClick={() => onInsert("!")}
+            title="Run a shell command (!)"
+            aria-label="Shell mode"
+            aria-pressed={shell}
+          >
+            <Terminal size={12} />
+          </button>
+
+          <div className="figy-composer-spacer" />
+
+          {/*
+            One control on this side, and it is the model.
+
+            The mode pill and the background chip stood here too, and
+            three things in a row 24px tall, all of them small, all of
+            them grey, read as a strip of chrome rather than as three
+            separate answers to three separate questions. The one that
+            belongs on the bar is the model: it is part of composing a
+            message — which model is about to read this — and it is the
+            only one of the three that is a choice rather than a report.
+
+            The other two moved below the box, to the line that is for
+            facts about the window rather than about the message.
+          */}
+          {modelPicker}
+
+          {running ? (
+            <button type="button" className="figy-send stop" onClick={onStop} title="Interrupt (esc)">
+              <Square size={10} fill="currentColor" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="figy-send"
+              onClick={onSend}
+              disabled={empty}
+              title={empty ? "Type something first" : "Send (↵)"}
+              aria-label="Send"
+            >
+              <ArrowUp size={13} />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/*
+        Under the box, outside it.
+
+        Everything on this line is about the window rather than about
+        the message: which permissions are in force, what the one key
+        people press in a hurry will do, and what the machine is doing
+        on its own. None of that belongs inside the frame you are
+        typing a sentence into, and all of it was competing for the
+        same 24px as the send button.
+
+        It is quiet on purpose — 10.5px, muted, no fill — because it
+        is read twice in the first week and then only when something
+        has changed. The exception is the mode, which carries its own
+        colour: it is the one fact here that decides what happens to
+        somebody's files.
+      */}
+      <div className="figy-keys">
+        <button
+          type="button"
+          className={`figy-keys-mode ${modeTone}`}
+          onClick={onCycleMode}
+          title="Permission mode — shift+tab cycles"
+          aria-label={`Permission mode: ${modeLabel}. Shift+Tab to change.`}
+        >
+          <span className={`figy-mode-dot ${modeTone}`} />
+          <span className="figy-keys-mode-label">{modeLabel}</span>
+          <span className="figy-key">⇧⇥</span>
+        </button>
+
+        {/*
+          What Escape does *now*, not what it does most of the time.
+          While a turn is running this says `interrupt`, which is the
+          only moment anybody needs to be told.
+        */}
+        {escapeHint && (
+          <span className="figy-keys-hint">
+            <span className="figy-key">esc</span>
+            {escapeHint}
+          </span>
         )}
+
+        <span className="figy-keys-spacer" />
+
+        {background}
       </div>
     </div>
   );

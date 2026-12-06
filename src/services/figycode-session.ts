@@ -2284,3 +2284,57 @@ export function enterMeans(state: {
   if (state.text.trim()) return { kind: "deny", option: state.live.prompt.denyIndex };
   return { kind: "confirm", option: state.choice };
 }
+
+/**
+ * Escape, in the three words the hint line has room for.
+ *
+ * Escape is a ladder — a dialog, then a completion, then the card,
+ * then shell mode, then the running turn, and only at the bottom of
+ * it the window itself — and a hint that said "close" at every rung
+ * would be a lie five sixths of the time. The one that matters is the
+ * turn: somebody watching a model work for two minutes needs to know
+ * that this key stops it, and a line reading "esc close" while the
+ * agent is mid-edit says the opposite of the truth.
+ *
+ * The ladder above the turn is not named here. Those rungs last a
+ * keystroke or two and all of them mean *back*, which is what the
+ * word already on screen will be read as anyway; spelling out "esc
+ * dismiss the completion" is a hint flickering in the corner of the
+ * eye while somebody types a filename.
+ *
+ * The order below is the same order `escape()` walks, so this and the
+ * key cannot drift apart without the drift showing in a test.
+ */
+export function escapeMeans(state: {
+  /** A permission card is waiting on an answer. */
+  live: boolean;
+  /**
+   * This surface's Escape leaves `!` shell mode.
+   *
+   * A boolean rather than `shell`, because the two ladders differ
+   * here: the window's has that rung and the editor column's does
+   * not — down there the key falls through to the editor instead.
+   * Naming the rung rather than the state is what keeps the panel
+   * from having to lie about being in shell mode to get an honest
+   * hint.
+   */
+  leavesShell: boolean;
+  /** A turn is in flight. */
+  running: boolean;
+  /**
+   * The bottom rung belongs to this surface.
+   *
+   * The window's does: Escape with nothing left to take back closes
+   * it. The editor column's does not — it hands the key up to the
+   * editor it lives in, and a hint claiming otherwise would be the
+   * panel taking credit for a key it only lets through. That is the
+   * `null`: no rung, no hint, and the line is one item shorter in
+   * the surface that has least room for it.
+   */
+  closes: boolean;
+}): string | null {
+  if (state.live) return "say no";
+  if (state.leavesShell) return "leave shell";
+  if (state.running) return "interrupt";
+  return state.closes ? "close" : null;
+}

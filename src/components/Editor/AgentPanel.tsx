@@ -58,6 +58,7 @@ import { ModelBar, PlanBar, Transcript, useDensity, useModelChange } from "../Fi
 import { openTarget } from "../../services/figycode-open";
 import { PromptCard, PromptDetails } from "../FigyCode/FigyPrompt";
 import { hasDetails } from "../../services/figycode-proposal";
+import { escapeMeans } from "../../services/figycode-session";
 import {
   Composer,
   CompletionPopup,
@@ -850,6 +851,19 @@ export function AgentPanel({ root, look, mention, onOpenFile, onClose }: AgentPa
           running={session.running}
           modeLabel={MODE_LABEL[mode]}
           modeTone={mode === "acceptEdits" ? "accept" : mode}
+          /*
+            The column's Escape is a shorter ladder than the window's.
+            It has no shell rung, and its bottom rung is the editor's
+            rather than its own — so with nothing to take back there
+            is no hint, because there is nothing this surface would
+            do with the key.
+          */
+          escapeHint={escapeMeans({
+            live: Boolean(session.live),
+            leavesShell: false,
+            running: session.running,
+            closes: false,
+          })}
           modelPicker={
             <ModelPicker
               models={status.models}
