@@ -761,6 +761,64 @@ test("looks done leaves every step done and nothing left to say about it", () =>
   assert.deepEqual(openSteps(after), [], "and nothing to remind the model of");
 });
 
+test("interrupting a turn stops the plan claiming a step is in flight", () => {
+  const state = play(
+    ...wrote("t1", [["read the handler", "done"], ["add the timeout", "running"], ["test it", "pending"]]),
+    { kind: "failed", error: "Interrupted" }
+  );
+
+  const plan = state.blocks.find((block) => block.kind === "todos");
+  assert.ok(plan?.kind === "todos");
+  assert.deepEqual(plan.items, [
+    { text: "read the handler", status: "done" },
+    { text: "add the timeout", status: "paused" },
+    { text: "test it", status: "pending" },
+  ]);
+  // Nothing was marked done or undone — the window knows the work
+  // stopped, not how far into the step it got.
+  assert.equal(
+    plan.items.filter((item) => item.status === "running").length,
+    0,
+    "a stopped turn has nothing in flight"
+  );
+});
+
+test("a paused step is not resurrected by anything but the model writing the list again", () => {
+  const stopped = play(
+    ...wrote("t1", [["add the timeout", "running"], ["test it", "pending"]]),
+    { kind: "failed", error: "Interrupted" }
+  );
+
+  // Carrying on is an ordinary message, and the turn that follows it
+  // says nothing about the plan until the model does.
+  const later = [
+    { kind: "text", text: "Picking that back up." } as TurnEvent,
+    { kind: "finished", reason: "stop" } as TurnEvent,
+  ].reduce(applyEvent, stopped);
+  const still = later.blocks.find((block) => block.kind === "todos");
+  assert.equal(still?.kind === "todos" ? still.items[0]?.status : "", "paused");
+
+  // The model saying so is the one thing that moves it.
+  const written = wrote("t2", [["add the timeout", "running"], ["test it", "pending"]]).reduce(
+    applyEvent,
+    later
+  );
+  const plan = written.blocks.find((block) => block.kind === "todos");
+  assert.equal(plan?.kind === "todos" ? plan.items[0]?.status : "", "running");
+});
+
+test("a turn that fails on its own leaves the plan alone", () => {
+  // Only an interruption is known to have stopped the work. A provider
+  // that dropped mid-step may well be retried, and `paused` would be
+  // the window inventing a fact about it.
+  const state = play(
+    ...wrote("t1", [["add the timeout", "running"]]),
+    { kind: "failed", error: "the provider hung up" }
+  );
+  const plan = state.blocks.find((block) => block.kind === "todos");
+  assert.equal(plan?.kind === "todos" ? plan.items[0]?.status : "", "running");
+});
+
 test("a plan is read back out of a resumed conversation's own text", () => {
   // `detail` is not stored, but this tool writes its list into the text
   // the model reads — so the list survives in the one copy that is kept.

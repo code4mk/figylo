@@ -16960,6 +16960,15 @@ body > .cm-api-completions .cm-completionDetail {
   color: var(--ft-accent);
 }
 
+/* Stopped where it was. Muted rather than struck through: `done` has
+   earned the line through it and this has not — the step is unfinished,
+   it is only not being worked on. Nothing shouts, because the person
+   reading this is the person who pressed Escape. */
+.figy-todo.paused .figy-todo-text,
+.figy-todo.paused .figy-todo-mark {
+  color: var(--ft-text-muted);
+}
+
 /* ─── A plan the turn stopped in the middle of ──────────────────────────────
 
    Marked on the list rather than announced beside it. The list is the

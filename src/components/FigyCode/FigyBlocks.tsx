@@ -611,7 +611,19 @@ export const Todos = memo(function Todos({
             readable for anybody who cannot tell the two greens apart.
           */}
           <span className="figy-todo-mark" aria-hidden>
-            {item.status === "done" ? "✓" : item.status === "running" ? "▸" : "○"}
+            {item.status === "done"
+              ? "✓"
+              : item.status === "running"
+                ? "▸"
+                : /*
+                    The same arrow, hollowed. A step somebody stopped is
+                    the step that was running — it keeps its shape so the
+                    eye lands in the same place, and loses its fill so it
+                    is plainly not still going.
+                  */
+                  item.status === "paused"
+                  ? "▹"
+                  : "○"}
           </span>
           <span className="figy-todo-text">{item.text}</span>
         </div>

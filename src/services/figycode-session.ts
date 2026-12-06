@@ -833,7 +833,16 @@ export function applyEvent(state: SessionState, event: TurnEvent): SessionState 
         running: false,
         live: null,
         blocks: [
-          ...settle(state.blocks),
+          /*
+            A stopped turn leaves nothing in flight, and the plan is
+            the last thing still saying otherwise. `settle` does this
+            for tool rows — a spinner that never stops is a window
+            claiming work is happening after it stopped — and the
+            step marked `running` is the same lie in the same
+            transcript, told by the one list somebody reads to find
+            out where things got to.
+          */
+          ...pause(settle(state.blocks), interrupted),
           {
             id: state.nextId,
             kind: "notice",
@@ -920,6 +929,33 @@ export function questionFrom(
  * a window claiming work is still happening after it has stopped,
  * which is worse than a row with no result.
  */
+/**
+ * Marks the step that was in flight as no longer in flight.
+ *
+ * Only on an interruption, and only on `running`. A turn that ends on
+ * its own may well carry on down the list next turn, and `PlanOpen`
+ * already says what is left of it; a turn somebody stopped will not.
+ *
+ * Nothing is marked done or undone. The window does not know how far
+ * into the step the work got — only that it is not continuing — so
+ * `paused` says that and no more. It is drawn, never sent: the model's
+ * copy of the list is the one it wrote, and the next `todo_write`
+ * replaces it whole.
+ */
+function pause(blocks: Block[], interrupted: boolean): Block[] {
+  if (!interrupted) return blocks;
+  return blocks.map((block) =>
+    block.kind === "todos"
+      ? {
+          ...block,
+          items: block.items.map((item) =>
+            item.status === "running" ? { ...item, status: "paused" as const } : item
+          ),
+        }
+      : block
+  );
+}
+
 function settle(blocks: Block[]): Block[] {
   if (!blocks.some((block) => block.kind === "tool" && block.tool.running)) return blocks;
   return blocks.map((block) =>

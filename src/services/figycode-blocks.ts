@@ -302,7 +302,24 @@ export function modeAfterPlan(answer: string): PermissionMode | null {
   return null;
 }
 
-export type TodoStatus = "pending" | "running" | "done";
+/**
+ * What a step is doing, as the model says it — and one the window says.
+ *
+ * `pending`, `running` and `done` are the tool's own three, and the only
+ * three it can send: `itemsOf` drops anything else, so they are the only
+ * ones that ever arrive from the backend.
+ *
+ * `paused` is the window's, and it exists because the other three cannot
+ * say what is true after somebody presses Escape. A step marked
+ * `running` means work is in flight; once the turn is stopped no work is
+ * in flight, and nothing was ever going to come back and say so. The row
+ * would have gone on claiming it for the rest of the session.
+ *
+ * It is not a claim about the step, which may be half done or barely
+ * begun — only about the turn, which stopped. The model never sees it,
+ * and the next `todo_write` replaces the whole list anyway.
+ */
+export type TodoStatus = "pending" | "running" | "done" | "paused";
 
 export interface TodoItem {
   text: string;

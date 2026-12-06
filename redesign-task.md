@@ -6,8 +6,8 @@ document is the argument and the evidence; this one is the order and the state.
 Same rule as `docs/figy-harness-plan/TASKS.md`: **checked means written and tested.**
 A task with no test is not done.
 
-**Where it stands (2026-12-06): 0.1, 0.2 and 0.3 are in; 0.4 is next, and it is the
-last of phase 0.** The tree is green — `npm test` `fail 0`, `npx tsc --noEmit` clean,
+**Where it stands (2026-12-06): phase 0 is done.** All four bugs are fixed, and the
+tree is green — `npm test` `fail 0`, `npx tsc --noEmit` clean,
 `cargo test --lib` 1026 passing. Every phase leaves the tree working and is shippable
 on its own.
 
@@ -22,7 +22,7 @@ needs them. Everything in phase 0 is answerable from the tree and starts immedia
 
 ---
 
-## 0 · The three bugs — *0.4 left*
+## 0 · The three bugs — *done*
 
 Bugs, not taste. No design decisions in this phase. One of them is a consent defect
 and is the reason this phase is first.
@@ -97,15 +97,17 @@ and is the reason this phase is first.
 
 ### 0.4 An interrupted turn stops pretending
 
-- [ ] `interrupt()` (`useAgentSurface.ts:779`) leaves a `running` step marked as work
-      in flight, for ever. The reducer renders it `paused` — hollow mark, muted — on
-      interrupt. UI only
-- [ ] Test: interrupting with a running item leaves no item in `running`; resuming does
-      not resurrect it
+- [x] `interrupt()` (`useAgentSurface.ts:779`) leaves a `running` step marked as work
+      in flight, for ever. The reducer renders it `paused` — hollow mark `▹`, muted —
+      on interrupt. UI only: `itemsOf` drops any status the backend did not send, so
+      `paused` can only ever come from the window
+- [x] Test: interrupting with a running item leaves no item in `running`; resuming does
+      not resurrect it — only the model writing the list again does. A turn that fails
+      on its own is left alone, because a dropped provider may still be retried
 
 ---
 
-## 1 · The consent card — *blocked on a decision*
+## 1 · The consent card — *next, blocked on two decisions*
 
 The thing that disturbs you most, and it is self-contained. Nothing here changes what
 is being asked — only how much room it takes and where the detail lives.
