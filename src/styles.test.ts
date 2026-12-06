@@ -126,4 +126,69 @@ test("styles.css is not mostly rules for things that no longer exist", () => {
   );
 });
 
+/**
+ * One selector, declared once.
+ *
+ * The third bug of this exact shape is what bought this test. Two
+ * views had both called a class `figy-view-file` — one for *a row* of
+ * the changed-files list, which is a three-column grid, and one for
+ * the *container* of the `read` view. The second declaration added
+ * only `overflow-x`, so there was no property to conflict and nothing
+ * to notice; what it did was hand the file view a grid, which laid
+ * its lines out three to a row and overlapped them where they were
+ * long. A whole view rendered as nonsense and the CSS looked fine.
+ *
+ * The other two were a contradiction rather than a collision:
+ * `.figy-diff-text` asked for `overflow-x: auto` in one rule and then
+ * reset it with the `overflow` shorthand in another forty lines down,
+ * leaving two rules styling a scrollbar that could never appear.
+ *
+ * None of these is a conflict a linter would flag, and all three are
+ * invisible while reading either rule on its own. The only reliable
+ * signal is the second declaration itself — so: don't have one. A
+ * split rule has a place to go, which is the rule that already
+ * exists; a genuinely new thing needs a name of its own, which is the
+ * check this is really making.
+ *
+ * Modifiers and descendants are untouched: `.figy-x.done`,
+ * `.figy-x:hover` and `.figy-a .figy-b` are each their own selector
+ * and may each appear once.
+ */
+test("no figy- selector is declared twice", () => {
+  const css = readFileSync("src/styles.css", "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+
+  // Top-level rules only. A selector restated inside `@container` or
+  // `@media` is the override those exist for, not a second
+  // declaration of the same thing.
+  const counts = new Map<string, number>();
+  let depth = 0;
+  let prelude = "";
+  for (const char of css) {
+    if (char === "{") {
+      // Only a rule written for one selector alone. A shared base and
+      // then a specialisation — `.figy-yes, .figy-no { … }` followed
+      // by `.figy-yes { … }` — is the cascade being used, not a
+      // second definition of the same thing.
+      if (depth === 0 && !prelude.trim().startsWith("@") && !prelude.includes(",")) {
+        const one = prelude.trim().replace(/\s+/g, " ");
+        if (one.includes("figy-")) counts.set(one, (counts.get(one) ?? 0) + 1);
+      }
+      depth++;
+      prelude = "";
+    } else if (char === "}") {
+      depth--;
+      prelude = "";
+    } else {
+      prelude += char;
+    }
+  }
+
+  const twice = [...counts].filter(([, n]) => n > 1).map(([sel, n]) => `${sel}  (${n}×)`);
+  assert.deepEqual(
+    twice,
+    [],
+    `declared more than once — merge them, or give the second one its own name:\n  ${twice.join("\n  ")}`
+  );
+});
+
 process.exit(failures ? 1 : 0);

@@ -13458,6 +13458,11 @@ body > .cm-api-completions .cm-completionDetail {
   border-radius: 4px;
   background: rgba(255, 255, 255, 0.055);
   color: var(--ft-text);
+  font-family: var(--figy-mono);
+  /* 0.92em so a symbol name sits on the prose baseline without
+     lifting the line — mono faces run large at the same nominal
+     size. */
+  font-size: 0.92em;
 }
 
 .figy-sub {
@@ -13755,13 +13760,6 @@ body > .cm-api-completions .cm-completionDetail {
   font: inherit;
 }
 
-/* 0.92em so a symbol name sits on the prose baseline without lifting
-   the line — mono faces run large at the same nominal size. Inline
-   only; see the chip rule above. */
-.figy-assistant-text :not(pre) > code {
-  font-family: var(--figy-mono);
-  font-size: 0.92em;
-}
 
 /* ─── Pictures on the way out ────────────────────────────────────────────── */
 
@@ -14209,6 +14207,11 @@ body > .cm-api-completions .cm-completionDetail {
   flex: none;
   color: var(--ft-text-muted);
   font-size: 10.5px;
+  /* The count gives way before the caret does. */
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .figy-caret {
@@ -14217,13 +14220,6 @@ body > .cm-api-completions .cm-completionDetail {
   font-size: 9px;
 }
 
-/* The count gives way before the caret does. */
-.figy-tool-size {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 
 /* Capped and scrollable, with the lid taken off on request.
 
@@ -14937,20 +14933,69 @@ a.figy-view-result-url:hover {
   selecting the code selected the numbers with it. The width comes
   from the view, in `ch`, because the last number in the range is the
   one that decides it.
-*/
-.figy-view-line {
-  display: flex;
-  gap: 9px;
-  min-width: 0;
-}
 
-/* Horizontal, not wrapped. A wrapped source line puts its tail under
-   the gutter and the file stops being a column of code. */
-.figy-view-file {
+  Horizontal, not wrapped. A wrapped source line puts its tail under
+  the gutter and the file stops being a column of code. The padding
+  comes off the view and onto the rows, so the gutter can reach the
+  left edge and be a column rather than a margin.
+*/
+/* No padding at all, so the gutter runs the full height of the block
+   and its square corners are clipped by the view's own radius — a
+   band that stops 7px short of the top and bottom is a stripe, not a
+   gutter. The breathing room is the line height. */
+.figy-view-read {
+  padding: 0;
   overflow-x: auto;
 }
 
-.figy-view-file .figy-view-code {
+/*
+  `max-content`, so every row is at least as wide as the widest.
+
+  Without it a short line's row ends where its text does, and scrolled
+  right you get a ragged edge of gutter band with nothing beside it.
+  With it the block scrolls as one sheet, which is what a file is.
+*/
+.figy-view-line {
+  display: flex;
+  align-items: baseline;
+  min-width: max-content;
+}
+
+/*
+  The gutter, and the two things that make it one.
+
+  It holds its left edge while the code scrolls under it — a line
+  number that scrolls away is a line number you have to scroll back
+  for — which needs an opaque background, not the view's translucent
+  well, or the code shows through it. `--ft-bg` is that, and being a
+  shade off the well is what makes the column read as a gutter.
+
+  And it does not select. The whole argument for lifting the numbers
+  out of the text was that selecting the code selected them with it;
+  leaving them selectable here would have given that back to anyone
+  who dragged across the block rather than used the copy button.
+*/
+.figy-view-read .figy-view-no {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  /* The view sizes this column in `ch`, from the digits in the last
+     line number. `border-box` is the file's default and would spend
+     that width on the padding instead — on a short file, all of it —
+     so the digits get the `ch` and the padding sits outside it. */
+  box-sizing: content-box;
+  padding: 0 9px;
+  background: var(--ft-bg);
+  border-right: 1px solid var(--figy-line);
+  user-select: none;
+}
+
+.figy-view-read .figy-view-code {
+  flex: none;
+  padding: 0 10px;
+  /* The file is the content here, not a quotation in someone else's
+     row, so it gets the text colour rather than the secondary. */
+  color: var(--ft-text);
   overflow: visible;
   text-overflow: clip;
 }
@@ -15161,17 +15206,6 @@ a.figy-view-page-url:hover {
   white-space: pre;
 }
 
-/* Long lines scroll rather than wrap: a wrapped diff line loses the
-   column alignment that makes a diff readable at all. */
-.figy-diff-text {
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.figy-diff-text::-webkit-scrollbar {
-  display: none;
-}
-
 .figy-diff-line.add {
   background: var(--figy-add-bg);
 }
@@ -15208,6 +15242,25 @@ a.figy-view-page-url:hover {
   color: var(--figy-del);
 }
 
+/*
+  Clipped, not wrapped and not scrolled.
+
+  There were two rules for this, forty lines apart. The first set
+  `overflow-x: auto` with `scrollbar-width: none` and a
+  `::-webkit-scrollbar` rule, under a comment arguing that long lines
+  should scroll because wrapping loses a diff's column alignment. The
+  second set the `overflow` *shorthand*, which comes later and so
+  reset the `x` axis to `hidden` — so nothing ever scrolled, and the
+  two rules hiding the scrollbar were hiding one that could not
+  appear.
+
+  Kept as the clip, which is what has actually been on screen all
+  along, and it is also the better of the two: `.figy-diff-text` is
+  one line, so `overflow-x: auto` scrolls each line *independently* —
+  twenty scrollbars down a hunk, and the column alignment the comment
+  wanted to protect is the first thing that goes. A diff that needs
+  reading past the edge has `details`.
+*/
 .figy-diff-text {
   color: var(--ft-text-secondary);
   overflow: hidden;
@@ -15960,10 +16013,6 @@ a.figy-view-page-url:hover {
   gap: 8px;
   padding-left: 2px;
   font-size: 11.5px;
-}
-
-.figy-running-meta {
-  font-family: var(--figy-mono);
 }
 
 .figy-running.idle {
@@ -16764,12 +16813,9 @@ a.figy-view-page-url:hover {
 
 .figy-context-of,
 .figy-context-percent {
+  margin-left: auto;
   color: var(--ft-text-muted);
   font-size: 12px;
-}
-
-.figy-context-percent {
-  margin-left: auto;
 }
 
 /* One bar in wire order rather than a pie: these are parts of a
@@ -18166,6 +18212,43 @@ a.figy-view-page-url:hover {
 
 .light .figy-modal {
   box-shadow: 0 24px 64px -16px rgba(15, 23, 42, 0.28);
+}
+
+/*
+  Elevation, in ink rather than in soot.
+
+  Every one of these was black at 0.5 to 0.8 — an alpha chosen to be
+  felt against a near-black background. On paper the same shadow is a
+  grey smudge with a visible edge, and the worst of them is the
+  composer's: a dark band straight across the window above the input,
+  which is the one piece of chrome always on screen.
+
+  Cooler and much weaker, as `.figy-modal` above already was. Light
+  surfaces carry elevation with a hairline and a hint; the hairline is
+  already on each of these.
+*/
+.light .figy-bottom {
+  box-shadow: 0 -10px 22px -20px rgba(15, 23, 42, 0.22);
+}
+
+.light .figy-prompt-pin > * {
+  box-shadow: 0 10px 30px -12px rgba(15, 23, 42, 0.2);
+}
+
+.light .figy-dialog {
+  box-shadow: 0 18px 44px -14px rgba(15, 23, 42, 0.2);
+}
+
+.light .figy-picker-list {
+  box-shadow: 0 14px 30px -12px rgba(15, 23, 42, 0.18);
+}
+
+.light .figy-popup {
+  box-shadow: 0 12px 28px -12px rgba(15, 23, 42, 0.18);
+}
+
+.light .figy-to-bottom {
+  box-shadow: 0 4px 12px -6px rgba(15, 23, 42, 0.16);
 }
 
 .light .figy-header {

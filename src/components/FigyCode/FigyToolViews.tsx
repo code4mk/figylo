@@ -526,13 +526,23 @@ function host(url: string): string {
  * right: a parser per language per row, for a file the model is
  * reading rather than the person.
  */
+/*
+  The container is `figy-view-read`, and the name matters.
+
+  It was `figy-view-file`, which is also the class on *a row* of the
+  changed-files view — and that one is a three-column grid. So this
+  container became a grid too and laid its lines out three to a row,
+  overlapping where they were long: a file drawn as three columns of
+  interleaved source. Two views, one class, and the one declared
+  second only added `overflow-x`, so nothing looked wrong in the CSS.
+*/
 function FileView({ from, lines }: { from: number; lines: string[] }) {
   // One width for the column, from the last number in it — per-row
   // widths would make the code start in a different place on line 99
   // and line 100.
   const width = String(from + lines.length - 1).length;
   return (
-    <div className="figy-view figy-view-file">
+    <div className="figy-view figy-view-read">
       {lines.map((line, i) => (
         <div className="figy-view-line" key={from + i}>
           <span className="figy-view-no" style={{ minWidth: `${width}ch` }}>
