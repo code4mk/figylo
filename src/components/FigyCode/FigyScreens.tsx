@@ -16,11 +16,12 @@
  */
 
 import { useState } from "react";
-import { FolderOpen, FolderPlus, FolderSearch, MessageSquare, Trash2 } from "lucide-react";
+import { FolderOpen, FolderPlus, FolderSearch, MessageSquare, Trash2, X } from "lucide-react";
 import { collapseHome } from "../../services/recent-dirs";
 import { Dialog } from "./FigyDialog";
 import { projectLabel, type FigyProject } from "../../services/figycode-projects";
 import { formatCost, formatTokens } from "../../services/figycode-blocks";
+import { grantInWords } from "../../services/figycode-risk";
 import type { Conversation, ProjectRules, Totals } from "../../services/figycode-agent";
 import {
   RESUME_EMPTY,
@@ -620,6 +621,84 @@ export function UsageDialog({ totals, onClose }: { totals: Totals; onClose: () =
               <div className="figy-notice-body">{view.verdict.text}</div>
             </div>
           </div>
+        )}
+      </div>
+    </Dialog>
+  );
+}
+
+/**
+ * What this project has been allowed, and taking it back.
+ *
+ * The screen exists because a grant used to be invisible the moment it
+ * was made. You said "don't ask again for `npm run tauri`" once, twenty
+ * minutes ago, and from then on nothing in the window mentioned it
+ * again — not the rows it let through, not any screen, nothing. The
+ * only way to undo it was to restart the application, and the only way
+ * to find out how broad it was, was to watch something happen that you
+ * did not expect.
+ *
+ * Per project, which the heading says out loud: these grants do not
+ * follow you into another folder, and the same command in a repository
+ * you have just opened will ask again.
+ */
+export function PermissionsDialog({
+  root,
+  grants,
+  onRevoke,
+  onClose,
+}: {
+  root: string | null;
+  grants: string[];
+  onRevoke: (grant: string) => void;
+  onClose: () => void;
+}) {
+  return (
+    <Dialog title="What you have allowed" onClose={onClose}>
+      <div className="figy-dialog-body">
+        <div className="figy-dialog-note">
+          {root ? (
+            <>
+              Granted in <code>{collapseHome(root)}</code>, for this session. Another folder
+              asks again, and so does this one once FigyCode is closed.
+            </>
+          ) : (
+            <>Grants belong to a project, and no folder is open.</>
+          )}
+        </div>
+
+        {grants.length === 0 ? (
+          <div className="figy-empty">
+            Nothing yet. Every call is being asked about — which is what the{" "}
+            <em>don&rsquo;t ask again</em> option on a card changes, one command at a time.
+          </div>
+        ) : (
+          <ul className="figy-grants">
+            {grants.map((grant) => {
+              /* Shown in words, because `bash:npm run tauri` is the
+                 shape the lookup needs rather than an answer to "what
+                 did I agree to" — and a row nobody can read is a row
+                 nobody revokes. */
+              const { what, covers } = grantInWords(grant);
+              return (
+                <li className="figy-grant" key={grant}>
+                  <div className="figy-grant-what">
+                    <span className="figy-grant-name">{what}</span>
+                    <span className="figy-grant-covers">{covers}</span>
+                  </div>
+                  <button
+                    type="button"
+                    className="figy-iconbtn"
+                    onClick={() => onRevoke(grant)}
+                    title={`Ask me about ${what} again`}
+                    aria-label={`Revoke: ${covers}`}
+                  >
+                    <X size={12} />
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
         )}
       </div>
     </Dialog>

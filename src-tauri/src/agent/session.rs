@@ -345,6 +345,18 @@ pub enum TurnEvent {
         name: String,
         target: String,
         why: String,
+        /// The grant that let this run without asking, if one did.
+        ///
+        /// A call nobody was ever asked about and a call allowed by
+        /// something said twenty minutes ago looked identical — which
+        /// is the wrong way round, because the second is the one worth
+        /// knowing about. The window draws a quiet badge carrying this
+        /// key, so the grant can be read and taken back from the row
+        /// it is acting on.
+        ///
+        /// `None` whenever the call would have been allowed anyway.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        allowed_by: Option<String>,
     },
     /// A piece of a tool call's arguments, while the model is still
     /// writing them.
@@ -1497,7 +1509,23 @@ impl Session {
 
         let command = arguments.get("cmd").and_then(Value::as_str);
         let key = approval_key(spec.name, command);
-        match decide(self.mode.get(), spec.class, approver.remembered(&key)) {
+        let remembered = approver.remembered(&key);
+
+        /*
+          Which grant allowed this, when one did.
+
+          Not simply "there is a grant": the badge means *this call
+          would have asked, and did not, because of something you
+          said earlier*. A `read` is allowed in every mode, so a grant
+          matching it changed nothing and claiming credit for it would
+          make the badge noise — and the badge is only worth drawing
+          while it is rare enough to notice.
+        */
+        let allowed_by = (remembered
+            && decide(self.mode.get(), spec.class, false) == Decision::Ask)
+            .then(|| key.clone());
+
+        match decide(self.mode.get(), spec.class, remembered) {
             Decision::Allow => {}
             Decision::Refuse(why) => {
                 let _ = events.send(TurnEvent::ToolRefused {
@@ -1555,6 +1583,7 @@ impl Session {
                 .unwrap_or_default()
                 .trim()
                 .to_string(),
+            allowed_by,
         });
 
         let dispatch = {

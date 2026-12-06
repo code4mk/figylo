@@ -60,6 +60,8 @@ import {
   agentCallTool,
   agentBackgroundRunning,
   agentCancel,
+  agentGrants,
+  agentRevoke,
   agentClear,
   agentConfigure,
   agentContext,
@@ -1008,6 +1010,47 @@ export function useAgentSurface(options: AgentSurfaceOptions) {
     };
   }, [active, notice, surface]);
 
+  /* ─── What this project has been allowed ───────────────────────────────── */
+
+  /**
+   * The grants, and the two things done with them.
+   *
+   * In the hook rather than in a screen because both surfaces show
+   * them and the row's badge is drawn from the same session — a list
+   * loaded by the dialog alone would be a list the panel's sheet had
+   * to load again, and the two would disagree the moment one was
+   * revoked.
+   */
+  const [grants, setGrants] = useState<string[]>([]);
+
+  const loadGrants = useCallback(() => {
+    void agentGrants(surface)
+      .then(setGrants)
+      .catch(() => setGrants([]));
+  }, [surface]);
+
+  /*
+    Reloaded when the project changes, because they belong to it.
+
+    This is the visible half of grants becoming per project: open
+    another folder and the list is that folder's, which is now true of
+    what the backend honours as well as of what the screen draws.
+  */
+  useEffect(() => {
+    if (!active) return;
+    loadGrants();
+  }, [active, loadGrants, root]);
+
+  const revokeGrant = useCallback(
+    (grant: string) => {
+      // Dropped here as well as there, so the row does not sit for a
+      // round trip looking as though the ✕ did nothing.
+      setGrants((list) => list.filter((one) => one !== grant));
+      void agentRevoke(grant, surface).catch(loadGrants);
+    },
+    [loadGrants, surface]
+  );
+
   const stopJob = useCallback((id: string) => {
     void agentBackgroundKill(id).catch(() => {});
   }, []);
@@ -1340,6 +1383,10 @@ export function useAgentSurface(options: AgentSurfaceOptions) {
     interrupt,
     /** The person marking an unfinished plan finished. */
     closePlan,
+    /** What this project has been allowed, and taking it back. */
+    grants,
+    loadGrants,
+    revokeGrant,
     newConversation,
     resume,
     forgetConversation,

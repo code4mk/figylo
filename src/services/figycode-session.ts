@@ -643,6 +643,7 @@ export function applyEvent(
                 name: title(event.name),
                 target: event.target,
                 why: event.why || undefined,
+                allowedBy: event.allowedBy,
                 running: true,
                 startedAt: Date.now(),
               },
@@ -655,6 +656,7 @@ export function applyEvent(
         ...tool,
         target: event.target || tool.target,
         why: event.why || tool.why,
+        allowedBy: event.allowedBy ?? tool.allowedBy,
       }));
     }
 

@@ -68,6 +68,7 @@ import {
 import type { ProjectInfo } from "../../services/figycode-files";
 import { collapseHome } from "../../services/recent-dirs";
 import { formatCost, formatTokens, type Notice } from "../../services/figycode-blocks";
+import { grantInWords } from "../../services/figycode-risk";
 import {
   CONTEXT_EMPTY,
   RESUME_EMPTY,
@@ -99,6 +100,7 @@ const TITLE: Record<Screen, string> = {
   resume: "Earlier here",
   settings: "Model",
   project: "Project",
+  permissions: "Allowed",
 };
 
 /**
@@ -134,6 +136,8 @@ export function PanelSheet({
   onTest,
   onNotice,
   onClose,
+  grants,
+  onRevoke,
 }: {
   sheet: Screen;
   /** Switching view, which also loads whatever that view needs. */
@@ -153,6 +157,9 @@ export function PanelSheet({
   onTest: () => Promise<RouterCheck>;
   onNotice: (notice: Notice) => void;
   onClose: () => void;
+  /** What this project has been allowed. See `PermissionsView`. */
+  grants: string[];
+  onRevoke: (grant: string) => void;
 }) {
   const model = status.models.find((m) => m.id === status.active);
 
@@ -216,6 +223,9 @@ export function PanelSheet({
         {sheet === "resume" && <ResumeView past={past} onResume={onResume} onForget={onForget} />}
         {sheet === "settings" && (
           <ModelView status={status} onPick={onPick} onTest={onTest} onNotice={onNotice} />
+        )}
+        {sheet === "permissions" && (
+          <PermissionsView root={root} grants={grants} onRevoke={onRevoke} />
         )}
       </div>
     </div>
@@ -803,6 +813,61 @@ function ModelView({
         One model is shared with the FigyCode window, so picking here changes it there too.
         Setting one up is done in that window.
       </p>
+    </>
+  );
+}
+
+/**
+ * What this project has been allowed, at 320px.
+ *
+ * The window's dialog says the same things in the same words; this is
+ * the column's version of it, which is what the other five views here
+ * are too. The heading carries the scope because that is the fact the
+ * whole screen turns on: these grants belong to one folder.
+ */
+function PermissionsView({
+  root,
+  grants,
+  onRevoke,
+}: {
+  root: string | null;
+  grants: string[];
+  onRevoke: (grant: string) => void;
+}) {
+  if (grants.length === 0) {
+    return (
+      <div className="figy-empty">
+        Nothing yet — every call is being asked about.
+      </div>
+    );
+  }
+  return (
+    <>
+      <div className="figy-dialog-note">
+        {root ? `In ${collapseHome(root)}, for this session.` : "No folder is open."}
+      </div>
+      <ul className="figy-grants">
+        {grants.map((grant) => {
+          const { what, covers } = grantInWords(grant);
+          return (
+            <li className="figy-grant" key={grant}>
+              <div className="figy-grant-what">
+                <span className="figy-grant-name">{what}</span>
+                <span className="figy-grant-covers">{covers}</span>
+              </div>
+              <button
+                type="button"
+                className="figy-iconbtn"
+                onClick={() => onRevoke(grant)}
+                title={`Ask me about ${what} again`}
+                aria-label={`Revoke: ${covers}`}
+              >
+                <X size={12} />
+              </button>
+            </li>
+          );
+        })}
+      </ul>
     </>
   );
 }

@@ -150,6 +150,8 @@ pub fn run() {
             commands::agent::agent_status,
             commands::agent::agent_send,
             commands::agent::agent_approve,
+            commands::agent::agent_grants,
+            commands::agent::agent_revoke,
             commands::agent::agent_lsp_reply,
             commands::agent::agent_answer,
             commands::agent::agent_cancel,

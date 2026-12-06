@@ -40,7 +40,14 @@ import { formatCost, formatTokens } from "./figycode-blocks";
  * command opens is not a thing either of them should be deciding for
  * itself.
  */
-export type Screen = "settings" | "context" | "usage" | "tools" | "resume" | "project";
+export type Screen =
+  | "settings"
+  | "context"
+  | "usage"
+  | "tools"
+  | "resume"
+  | "project"
+  | "permissions";
 
 /**
  * Every command the composer offers, and what it does.
@@ -62,6 +69,9 @@ export const COMMAND_SCREEN: Record<string, Screen | "clear"> = {
   "/context": "context",
   "/usage": "usage",
   "/tools": "tools",
+  "/permissions": "permissions",
+  // Half of everybody will reach for the singular.
+  "/permission": "permissions",
   "/resume": "resume",
   "/project": "project",
   "/folder": "project",

@@ -6,9 +6,10 @@ document is the argument and the evidence; this one is the order and the state.
 Same rule as `docs/figy-harness-plan/TASKS.md`: **checked means written and tested.**
 A task with no test is not done.
 
-**Where it stands (2026-12-06): phases 0, 1 and 2 are done.** The four bugs are fixed,
-the consent card is rebuilt and the nine consent types are in; the tree is green — `npm test` `fail 0`, `npx tsc --noEmit` clean,
-`cargo test --lib` 1029 passing. Every phase leaves the tree working and is shippable
+**Where it stands (2026-12-06): phases 0 to 3 are done.** The four bugs are fixed, the
+consent card is rebuilt, the nine consent types are in and grants are per project and
+visible; the tree is green — `npm test` `fail 0`, `npx tsc --noEmit` clean,
+`cargo test --lib` 1034 passing. Every phase leaves the tree working and is shippable
 on its own.
 
 **How this gets built:** one phase at a time, committed straight to `main`, and I stop
@@ -201,25 +202,38 @@ Pure functions with tests; no UI risk. Four branches become the nine-row table i
 
 ---
 
-## 3 · Permissions you can see and take back — *next*
+## 3 · Permissions you can see and take back — *done*
 
-- [ ] Grants become **per project**. `remembered: Mutex<Vec<String>>`
-      (`commands/agent.rs:309`) is app state today, so a yes in one project is a yes in
-      every project and in the editor panel
-- [ ] `/permissions`, and Settings → Permissions: what has been granted, what each one
-      covers in plain words, and an `✕` per row
-- [ ] A row allowed by a remembered grant carries a quiet `allowed by you` badge with
-      the rule in its tooltip and `revoke` in its menu. Today a silently allowed call
-      and a call nobody was ever asked about look identical
-- [ ] The badge needs the backend to say which key allowed a call — one optional field
-      on the event that already announces the call
-- [ ] Rust test: a key granted under project A does not allow the same call under
-      project B; revoking removes it for the session
-- [ ] Reducer test: the badge appears only for a call a grant allowed
+- [x] Grants become **per project**. `remembered` was `Mutex<Vec<String>>` app state, so
+      a yes in one project was a yes in every project and in the editor panel. It is a
+      `Mutex<HashMap<PathBuf, Vec<String>>>` now, keyed by the root the grant was made
+      under, and still per session
+- [x] `/permissions` (plus `/permission`), as a dialog in the window and a sheet in the
+      panel. What has been granted, what each one covers in plain words via
+      `grantInWords`, and an `✕` per row. The heading says the scope out loud, because
+      "this folder only" is the fact the screen turns on
+- [x] A row allowed by a remembered grant carries a quiet `allowed by you` badge with
+      the rule in its tooltip. *Clicking it opens `/permissions` rather than revoking:
+      one click with no confirmation, on a target the size of a tooltip, is the wrong
+      shape for undoing a permission*
+- [x] **No `revoke` in a row menu, because this window has no row menus.** Adding one
+      for a single action would be a new vocabulary — the thing `redesign-idea.md`
+      rules out under "a card per tool call". The badge is the way in; the screen is
+      where it is taken back
+- [x] The badge needs the backend to say which key allowed a call: `allowed_by` on
+      `ToolRunning`, which already announces the call. **Only when the grant is what
+      made the difference** — a `read` is allowed in every mode, so crediting a grant
+      that changed nothing would make the badge noise, and the badge is only worth
+      drawing while it is rare
+- [x] Rust test: a key granted under project A does not allow the same call under
+      project B; two projects keep their grants side by side; revoking removes one and
+      leaves the others; the badge's narrower rule is pinned against `decide`
+- [x] Reducer test: the badge appears only for a call a grant allowed, and survives the
+      row being rebuilt after an approval — the path every asked-about call takes
 
 ---
 
-## 4 · The plan, pinned — *blocked on phase 0*
+## 4 · The plan, pinned — *next*
 
 Finishes what 0.2 and 0.3 start. The list stops moving.
 

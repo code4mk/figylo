@@ -261,7 +261,22 @@ export function iconFor(tool: string): LucideIcon {
   return ICON[tool] ?? UNKNOWN_ICON;
 }
 
-export function ToolCall({ tool }: { tool: ToolRow }) {
+export function ToolCall({
+  tool,
+  /**
+   * Opening the list of grants, from a row one of them allowed.
+   *
+   * The badge is the only place a grant is visible while it is doing
+   * something, so it is also the shortest way to the screen that can
+   * take it back. Not a revoke button: one click, no confirmation, on
+   * a target the size of a tooltip is the wrong shape for undoing a
+   * permission — and this window has no row menus to put it in.
+   */
+  onPermissions,
+}: {
+  tool: ToolRow;
+  onPermissions?: () => void;
+}) {
   /*
     `null` until somebody clicks: a diff opens itself and output does not.
 
@@ -385,6 +400,27 @@ export function ToolCall({ tool }: { tool: ToolRow }) {
             tool.target && <span className="figy-tool-target">{tool.target}</span>
           )}
           {tool.why && <span className="figy-tool-why">{tool.why}</span>}
+
+          {/*
+            Allowed by something you said earlier.
+
+            Quiet on purpose: it is not a warning, it is the answer to
+            "why was I not asked about this". A call nobody was ever
+            asked about and a call a grant let through looked
+            identical, and this is the only place the difference can
+            be seen — the rule is in the tooltip, and revoking it is
+            one click away in `/permissions`.
+          */}
+          {tool.allowedBy && (
+            <button
+              type="button"
+              className="figy-tool-allowed"
+              onClick={onPermissions}
+              title={`Allowed by your rule: ${tool.allowedBy} — open what you have allowed`}
+            >
+              allowed by you
+            </button>
+          )}
         </span>
 
         {/*
@@ -868,7 +904,13 @@ export const AssistantTurn = memo(function AssistantTurn({ text }: { text: strin
  * noise; opening it by default would be the same noise with an extra
  * control above it.
  */
-function ToolRun({ run }: { run: Extract<Rendered, { kind: "run" }> }) {
+function ToolRun({
+  run,
+  onPermissions,
+}: {
+  run: Extract<Rendered, { kind: "run" }>;
+  onPermissions?: () => void;
+}) {
   const [open, setOpen] = useState(false);
 
   if (open) {
@@ -884,7 +926,7 @@ function ToolRun({ run }: { run: Extract<Rendered, { kind: "run" }> }) {
           {run.rows.length} {run.name} calls
         </button>
         {run.rows.map((row, i) => (
-          <ToolCall tool={row} key={`${run.id}-${i}`} />
+          <ToolCall tool={row} onPermissions={onPermissions} key={`${run.id}-${i}`} />
         ))}
       </>
     );
@@ -948,21 +990,25 @@ export function Transcript({
   onAction,
   /** The person marking an unfinished plan finished. See `Todos`. */
   onClosePlan,
+  /** Opening what this project has allowed. See `ToolCall`. */
+  onPermissions,
 }: {
   blocks: Block[];
   onAction: (label: string) => void;
   onClosePlan?: () => void;
+  onPermissions?: () => void;
 }) {
   return (
     <>
       {groupRuns(blocks).map((item) =>
         item.kind === "run" ? (
-          <ToolRun run={item} key={`run-${item.id}`} />
+          <ToolRun run={item} onPermissions={onPermissions} key={`run-${item.id}`} />
         ) : (
           <BlockView
             block={item.block}
             onAction={onAction}
             onClosePlan={onClosePlan}
+            onPermissions={onPermissions}
             key={item.block.id}
           />
         )
@@ -976,10 +1022,12 @@ export function BlockView({
   block,
   onAction,
   onClosePlan,
+  onPermissions,
 }: {
   block: Block;
   onAction: (label: string) => void;
   onClosePlan?: () => void;
+  onPermissions?: () => void;
 }) {
   switch (block.kind) {
     case "user":
@@ -987,7 +1035,7 @@ export function BlockView({
     case "assistant":
       return <AssistantTurn text={block.text} />;
     case "tool":
-      return <ToolCall tool={block.tool} />;
+      return <ToolCall tool={block.tool} onPermissions={onPermissions} />;
     case "notice":
       return <NoticeBlock notice={block.notice} onAction={onAction} />;
     case "todos":

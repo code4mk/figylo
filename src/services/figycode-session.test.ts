@@ -1698,6 +1698,57 @@ test("a question of the model's own denies to its own last option", () => {
   assert.deepEqual(pressed({ live: plan, text: "not like that" }), { kind: "deny", option: 1 });
 });
 
+/* ─── The badge on a row a grant allowed ───────────────────────────────────── */
+
+test("a row carries the grant that let it run, when one did", () => {
+  // A call nobody was ever asked about and a call allowed by something
+  // said twenty minutes ago looked identical — and the second is the
+  // one worth knowing about.
+  const state = play(
+    { kind: "toolStarted", id: "t1", name: "bash", cls: "exec" },
+    {
+      kind: "toolRunning",
+      id: "t1",
+      name: "bash",
+      target: "npm test",
+      why: "",
+      allowedBy: "bash:npm test",
+    }
+  );
+  const row = state.blocks.find((block) => block.kind === "tool");
+  assert.equal(row?.kind === "tool" ? row.tool.allowedBy : undefined, "bash:npm test");
+});
+
+test("a row nobody was asked about carries no badge", () => {
+  // The common case, and the reason the badge is worth drawing at all:
+  // it has to stay rare enough to notice.
+  const state = play(
+    { kind: "toolStarted", id: "t1", name: "read", cls: "read" },
+    { kind: "toolRunning", id: "t1", name: "read", target: "src/x.ts", why: "" }
+  );
+  const row = state.blocks.find((block) => block.kind === "tool");
+  assert.equal(row?.kind === "tool" ? row.tool.allowedBy : "set", undefined);
+});
+
+test("the badge survives the row being rebuilt after an approval", () => {
+  /*
+    An approved call has its row taken away while the card stands in
+    its place, and `toolRunning` is what re-makes it. A badge that
+    only landed on the patch path would be missing from exactly the
+    rows that have been through a permission card.
+  */
+  const state = play({
+    kind: "toolRunning",
+    id: "t9",
+    name: "bash",
+    target: "npm test",
+    why: "",
+    allowedBy: "bash:npm test",
+  });
+  const row = state.blocks.find((block) => block.kind === "tool");
+  assert.equal(row?.kind === "tool" ? row.tool.allowedBy : undefined, "bash:npm test");
+});
+
 /* ─── The nine consent types ───────────────────────────────────────────────── */
 
 /** One call of each type, so a test can walk the whole table. */

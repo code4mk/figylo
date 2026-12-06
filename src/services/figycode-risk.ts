@@ -83,6 +83,44 @@ export function approvalKey(tool: string, command?: string): string {
   return `${tool}:${words.slice(0, take).join(" ")}`;
 }
 
+/**
+ * A stored grant, said in words rather than in its key.
+ *
+ * The list is read to answer "what did I agree to", and `bash:npm run
+ * tauri` is not an answer to that — it is the shape the lookup needs.
+ * A row that cannot be read is a row nobody revokes, which would make
+ * the whole screen decorative.
+ *
+ * Takes the key apart rather than storing a sentence beside it: there
+ * is one copy of a grant and it is the key, so a sentence stored
+ * alongside would be a second thing to keep in step.
+ */
+export function grantInWords(grant: string): { what: string; covers: string } {
+  const at = grant.indexOf(":");
+  const tool = at < 0 ? grant : grant.slice(0, at);
+  const scope = at < 0 ? "" : grant.slice(at + 1);
+
+  if (tool === "bash" && scope) {
+    return {
+      what: scope,
+      covers: `Any command starting with \`${scope}\`, without asking`,
+    };
+  }
+  if (tool === "fetch_url" && scope) {
+    return { what: scope, covers: `Fetching any page on ${scope}, without asking` };
+  }
+  if (tool === "search_web") {
+    return { what: "web searches", covers: "Searching the web, without asking" };
+  }
+  /*
+    Anything else is a tool granted whole. Named with its written name
+    rather than its registry name, for the reason `questionFor` is:
+    the registry name is the window's wiring, not the person's.
+  */
+  const written = tool.replace(/_/g, " ");
+  return { what: written, covers: `Every ${written} call, without asking` };
+}
+
 /* ─── Reading a command ────────────────────────────────────────────────────── */
 
 /**

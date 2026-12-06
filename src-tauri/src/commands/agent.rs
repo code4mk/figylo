@@ -18,7 +18,7 @@ use std::collections::HashMap;
 use std::panic::AssertUnwindSafe;
 
 use futures_util::future::FutureExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -306,7 +306,18 @@ pub struct AgentState {
     /// next message instead, which is a promise the card does not make.
     modes: Mutex<HashMap<String, ModeCell>>,
     /// Commands the user said not to ask about again, this session.
-    remembered: Mutex<Vec<String>>,
+    ///
+    /// **Per project**, keyed by the root the grant was made under. It
+    /// was one flat list for the whole application, which meant a yes
+    /// in one project was a yes in every project and in the editor's
+    /// panel — `bash:npm test` approved in a repository you trust, then
+    /// honoured without a word in one you had just opened. A grant is
+    /// about a command *and* about where it runs, and nothing in the
+    /// card ever said otherwise.
+    ///
+    /// Still a session: closing the application forgets all of it,
+    /// which is the promise the option makes.
+    remembered: Mutex<HashMap<PathBuf, Vec<String>>>,
     /// Opened once, on disk, and shared: two windows write to one file.
     ledger: Mutex<Option<Arc<Ledger>>>,
     /// The conversations, so a restart is an interruption rather than an
@@ -1272,6 +1283,8 @@ pub async fn atlas_forget(
 /// reads as a no, which is the right way round.
 struct WindowApprover<'a> {
     state: &'a AgentState,
+    /// Which project's grants apply. See `AgentState::remembered`.
+    root: PathBuf,
 }
 
 impl Approver for WindowApprover<'_> {
@@ -1287,12 +1300,21 @@ impl Approver for WindowApprover<'_> {
     }
 
     fn remembered(&self, key: &str) -> bool {
-        self.state
-            .remembered
-            .lock()
-            .map(|list| list.iter().any(|k| k == key))
-            .unwrap_or(false)
+        granted(self.state, &self.root, key)
     }
+}
+
+/// Whether this project has a grant covering `key`.
+///
+/// Free of `AgentState`'s internals on purpose: the test for "a grant in
+/// one project does not reach another" wants to ask this question and
+/// nothing else.
+fn granted(state: &AgentState, root: &Path, key: &str) -> bool {
+    state
+        .remembered
+        .lock()
+        .map(|all| all.get(root).is_some_and(|list| list.iter().any(|k| k == key)))
+        .unwrap_or(false)
 }
 
 /// Answers a permission question. `remember` adds the command to the
@@ -1306,6 +1328,7 @@ impl Approver for WindowApprover<'_> {
 pub fn agent_approve(
     window: Window,
     state: State<AgentState>,
+    workspace: State<Workspace>,
     id: String,
     allow: bool,
     remember: Option<String>,
@@ -1316,10 +1339,24 @@ pub fn agent_approve(
         set_mode(&state, &key(window.label(), surface.unwrap_or(Surface::Window)), mode);
     }
     if allow {
-        if let Some(key) = remember.filter(|k| !k.is_empty()) {
-            if let Ok(mut list) = state.remembered.lock() {
-                if !list.contains(&key) {
-                    list.push(key);
+        if let Some(granted) = remember.filter(|k| !k.is_empty()) {
+            /*
+              Under the project it was granted in.
+
+              Without a folder open there is nothing to key it to, and
+              the grant is dropped rather than stored somewhere it
+              would apply to everything. That is a path the window
+              cannot reach — a turn needs a root to start — but a
+              grant with nowhere to belong must not become a grant
+              that belongs everywhere.
+            */
+            let surface = surface.unwrap_or(Surface::Window);
+            if let Some(root) = workspace.root(&key(window.label(), surface)) {
+                if let Ok(mut all) = state.remembered.lock() {
+                    let list = all.entry(root).or_default();
+                    if !list.contains(&granted) {
+                        list.push(granted);
+                    }
                 }
             }
         }
@@ -1338,6 +1375,55 @@ pub fn agent_approve(
         // worth showing: the answer simply has nowhere to go.
         None => Ok(()),
     }
+}
+
+/// What this project has been granted, in the order it was granted.
+///
+/// Order matters a little: the list is read to answer "what did I agree
+/// to", and the most recently agreed is the one somebody is usually
+/// looking for. It is not sorted, because alphabetical would scatter
+/// the two grants made in the same minute.
+#[tauri::command]
+pub fn agent_grants(
+    window: Window,
+    state: State<AgentState>,
+    workspace: State<Workspace>,
+    surface: Option<Surface>,
+) -> Vec<String> {
+    let surface = surface.unwrap_or(Surface::Window);
+    let Some(root) = workspace.root(&key(window.label(), surface)) else {
+        return Vec::new();
+    };
+    state
+        .remembered
+        .lock()
+        .map(|all| all.get(&root).cloned().unwrap_or_default())
+        .unwrap_or_default()
+}
+
+/// Takes a grant back.
+///
+/// For the rest of the session the call it covered is asked about
+/// again, which is the whole of what revoking means here — nothing was
+/// written to disk, so there is nothing to undo beyond this.
+#[tauri::command]
+pub fn agent_revoke(
+    window: Window,
+    state: State<AgentState>,
+    workspace: State<Workspace>,
+    grant: String,
+    surface: Option<Surface>,
+) -> Result<(), String> {
+    let surface = surface.unwrap_or(Surface::Window);
+    let Some(root) = workspace.root(&key(window.label(), surface)) else {
+        return Ok(());
+    };
+    if let Ok(mut all) = state.remembered.lock() {
+        if let Some(list) = all.get_mut(&root) {
+            list.retain(|k| k != &grant);
+        }
+    }
+    Ok(())
 }
 
 /// The window's answer to an `agent://lsp-request`.
@@ -1998,7 +2084,7 @@ pub async fn agent_send(
             Turn {
                 provider: &provider,
                 picker,
-                approver: &WindowApprover { state: &state },
+                approver: &WindowApprover { state: &state, root: root.clone() },
                 ctx: &{
                     let ctx = ToolContext::new(root.clone())
                         .with_extra(extra)
@@ -2685,6 +2771,91 @@ mod tests {
             model: name.into(),
             ..ProviderModel::default()
         }
+    }
+
+    /* ─── Grants, which belong to a project ─────────────────────────────── */
+
+    /// Puts a grant in the list the way `agent_approve` does.
+    fn grant(state: &AgentState, root: &str, key: &str) {
+        let mut all = state.remembered.lock().unwrap();
+        let list = all.entry(PathBuf::from(root)).or_default();
+        if !list.contains(&key.to_string()) {
+            list.push(key.to_string());
+        }
+    }
+
+    /// The bug this phase exists for.
+    ///
+    /// One flat list meant a yes in one project was a yes in every
+    /// project and in the editor's panel: `bash:npm test` approved in a
+    /// repository you trust, then honoured without a word in one you
+    /// had just cloned.
+    #[test]
+    fn a_grant_made_in_one_project_does_not_reach_another() {
+        let state = AgentState::default();
+        grant(&state, "/work/trusted", "bash:npm test");
+
+        assert!(granted(&state, Path::new("/work/trusted"), "bash:npm test"));
+        assert!(!granted(&state, Path::new("/work/just-cloned"), "bash:npm test"));
+    }
+
+    #[test]
+    fn two_projects_keep_their_own_grants_side_by_side() {
+        let state = AgentState::default();
+        grant(&state, "/work/a", "bash:npm test");
+        grant(&state, "/work/b", "bash:cargo build");
+
+        assert!(granted(&state, Path::new("/work/a"), "bash:npm test"));
+        assert!(!granted(&state, Path::new("/work/a"), "bash:cargo build"));
+        assert!(granted(&state, Path::new("/work/b"), "bash:cargo build"));
+        assert!(!granted(&state, Path::new("/work/b"), "bash:npm test"));
+    }
+
+    #[test]
+    fn revoking_removes_a_grant_for_the_rest_of_the_session() {
+        let state = AgentState::default();
+        grant(&state, "/work/a", "bash:npm test");
+        grant(&state, "/work/a", "bash:cargo build");
+
+        // What `agent_revoke` does, without a window to hang it on.
+        state
+            .remembered
+            .lock()
+            .unwrap()
+            .get_mut(Path::new("/work/a"))
+            .unwrap()
+            .retain(|k| k != "bash:npm test");
+
+        assert!(!granted(&state, Path::new("/work/a"), "bash:npm test"));
+        assert!(
+            granted(&state, Path::new("/work/a"), "bash:cargo build"),
+            "revoking one grant leaves the others alone"
+        );
+    }
+
+    #[test]
+    fn a_project_with_no_grants_allows_nothing_by_memory() {
+        let state = AgentState::default();
+        assert!(!granted(&state, Path::new("/work/empty"), "bash:npm test"));
+    }
+
+    /// The badge's rule, which is narrower than "there is a grant".
+    ///
+    /// A `read` is allowed in every mode, so a grant matching one
+    /// changed nothing — claiming credit for it would make the badge
+    /// noise, and the badge is only worth drawing while it is rare
+    /// enough to notice.
+    #[test]
+    fn a_grant_is_only_credited_when_it_is_what_allowed_the_call() {
+        use crate::agent::policy::{decide, Decision, Mode};
+        use crate::agent::tools::Class;
+
+        // Exec would have asked, so the grant is what let it through.
+        assert_eq!(decide(Mode::Ask, Class::Exec, false), Decision::Ask);
+        assert_eq!(decide(Mode::Ask, Class::Exec, true), Decision::Allow);
+
+        // Read would not have asked, so there is nothing to credit.
+        assert_eq!(decide(Mode::Ask, Class::Read, false), Decision::Allow);
     }
 
     #[test]

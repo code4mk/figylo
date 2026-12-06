@@ -9,7 +9,7 @@
  */
 
 import assert from "node:assert/strict";
-import { approvalKey, factsOf, flagsOf, riskOf } from "./figycode-risk";
+import { approvalKey, factsOf, flagsOf, grantInWords, riskOf } from "./figycode-risk";
 
 let failures = 0;
 function test(name: string, run: () => void) {
@@ -168,6 +168,29 @@ test("a flag is never mistaken for the thing being approved", () => {
 test("a key with no command is the tool, and a blank one does not crash", () => {
   assert.equal(approvalKey("search_web"), "search_web");
   assert.equal(approvalKey("bash", "   "), "bash");
+});
+
+/* ─── A grant, read back ───────────────────────────────────────────────────── */
+
+test("a grant is shown in words, not as the key the lookup needs", () => {
+  // A row that cannot be read is a row nobody revokes, which would
+  // make the whole screen decorative.
+  assert.deepEqual(grantInWords("bash:npm run tauri"), {
+    what: "npm run tauri",
+    covers: "Any command starting with `npm run tauri`, without asking",
+  });
+  assert.deepEqual(grantInWords("fetch_url:docs.rs"), {
+    what: "docs.rs",
+    covers: "Fetching any page on docs.rs, without asking",
+  });
+  assert.equal(grantInWords("search_web").what, "web searches");
+});
+
+test("a grant for a whole tool names it the way the cards do", () => {
+  // The registry name is the window's wiring, not the person's.
+  const { what, covers } = grantInWords("some_tool");
+  assert.equal(what, "some tool");
+  assert.ok(!covers.includes("_"));
 });
 
 test("riskOf is the two halves together", () => {

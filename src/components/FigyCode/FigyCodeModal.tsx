@@ -75,7 +75,13 @@ import { Transcript } from "./FigyBlocks";
 import { PromptCard, PromptDetails } from "./FigyPrompt";
 import { hasDetails } from "../../services/figycode-proposal";
 import { BackgroundBar, Composer, CompletionPopup, RunningLine } from "./FigyComposer";
-import { ProjectDialog, ResumeDialog, UsageDialog, Welcome } from "./FigyScreens";
+import {
+  PermissionsDialog,
+  ProjectDialog,
+  ResumeDialog,
+  UsageDialog,
+  Welcome,
+} from "./FigyScreens";
 import { FigyProjects } from "./FigyProjects";
 import { SettingsDialog } from "./FigySettings";
 import { ModelPicker } from "./FigyModelPicker";
@@ -115,6 +121,7 @@ type Dialog =
   | "context"
   | "project"
   | "tools"
+  | "permissions"
   /**
    * The whole of a proposal the card only had room to summarise.
    *
@@ -301,7 +308,8 @@ export function FigyCodeModal({
     // The window has `bash`, so the window has a `!` prompt.
     shell: true,
     onCommand: useCallback((name: string) => commandRef.current(name), []),
-    commandHint: "Try /model, /project, /context, /usage, /tools, /resume or /clear.",
+    commandHint:
+      "Try /model, /project, /permissions, /context, /usage, /tools, /resume or /clear.",
     noFolder: {
       short: "No folder open — choose one from the title bar",
       long: "Choose one from the title bar first — every tool resolves against it.",
@@ -325,6 +333,9 @@ export function FigyCodeModal({
     loadUsage,
     loadPast,
     loadTools,
+    grants,
+    loadGrants,
+    revokeGrant,
     saveSettings: persist,
     inputRef,
     text,
@@ -462,7 +473,9 @@ export function FigyCodeModal({
               ? loadUsage()
               : screen === "resume"
                 ? loadPast()
-                : Promise.resolve(null);
+                : screen === "permissions"
+                  ? Promise.resolve(loadGrants())
+                  : Promise.resolve(null);
       // Shown either way: a screen that fails to load says so in its
       // own empty state, which beats a command that does nothing.
       void Promise.resolve(ready)
@@ -1075,7 +1088,12 @@ export function FigyCodeModal({
               goes through `send` like any other — "Carry on" is a
               message, not a special path through the loop.
             */}
-            <Transcript blocks={session.blocks} onAction={send} onClosePlan={closePlan} />
+            <Transcript
+              blocks={session.blocks}
+              onAction={send}
+              onClosePlan={closePlan}
+              onPermissions={() => show("permissions")}
+            />
           </div>
         )}
       </div>
@@ -1367,6 +1385,15 @@ export function FigyCodeModal({
             setDialog(null);
             answer(option);
           }}
+          onClose={() => setDialog(null)}
+        />
+      )}
+
+      {dialog === "permissions" && (
+        <PermissionsDialog
+          root={activeRoot}
+          grants={grants}
+          onRevoke={revokeGrant}
           onClose={() => setDialog(null)}
         />
       )}

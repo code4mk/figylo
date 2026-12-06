@@ -17140,6 +17140,64 @@ body > .cm-api-completions .cm-completionDetail {
   background: rgba(15, 17, 23, 0.025);
 }
 
+/* ─── What you have allowed ─────────────────────────────────────────────────
+
+   The badge, and the screen that lets it be taken back.
+
+   The badge is deliberately the quietest thing on its row. It is not a
+   warning — it is the answer to "why was I not asked about this", and
+   it only appears where a grant is what made the difference, so it
+   stays rare enough to be worth reading.
+   ──────────────────────────────────────────────────────────────────────────── */
+
+.figy-tool-allowed {
+  flex: none;
+  padding: 1px 6px;
+  border: 1px solid var(--ft-border-subtle);
+  border-radius: 999px;
+  color: var(--ft-text-muted);
+  font-size: 10px;
+  white-space: nowrap;
+  cursor: help;
+}
+
+.figy-grants {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.figy-grant {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 2px;
+}
+
+.figy-grant + .figy-grant {
+  border-top: 1px solid var(--ft-border-subtle);
+}
+
+.figy-grant-what {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  /* The ✕ keeps its place at the edge however long the rule is. */
+  min-width: 0;
+  margin-right: auto;
+}
+
+.figy-grant-name {
+  color: var(--ft-text);
+  font-family: var(--figy-mono);
+  font-size: 12px;
+}
+
+.figy-grant-covers {
+  color: var(--ft-text-muted);
+  font-size: 11px;
+}
+
 /* ─── Tables ─────────────────────────────────────────────────────────────── */
 
 .figy-empty {

@@ -142,6 +142,9 @@ export function AgentPanel({ root, look, mention, onClose }: AgentPanelProps) {
     loadUsage,
     loadPast,
     loadTools,
+    grants,
+    loadGrants,
+    revokeGrant,
     saveSettings,
     inputRef,
     text,
@@ -181,7 +184,8 @@ export function AgentPanel({ root, look, mention, onClose }: AgentPanelProps) {
     // It has `bash` now, so it has a `!` prompt.
     shell: true,
     onCommand: useCallback((name: string) => commandRef.current(name), []),
-    commandHint: "Try /model, /project, /context, /usage, /tools, /resume or /clear.",
+    commandHint:
+      "Try /model, /project, /permissions, /context, /usage, /tools, /resume or /clear.",
     noFolder: {
       short: "No folder open",
       long: "Open a folder in the editor first — every tool resolves against one.",
@@ -221,14 +225,16 @@ export function AgentPanel({ root, look, mention, onClose }: AgentPanelProps) {
               ? loadUsage()
               : screen === "resume"
                 ? loadPast()
-                : Promise.resolve(null);
+                : screen === "permissions"
+                  ? Promise.resolve(loadGrants())
+                  : Promise.resolve(null);
       // Shown either way: a view that fails to load says so in its own
       // empty state, which is better than a command that does nothing.
       void Promise.resolve(ready)
         .catch(() => null)
         .then(() => setSheet(screen));
     },
-    [loadContext, loadPast, loadTools, loadUsage]
+    [loadContext, loadGrants, loadPast, loadTools, loadUsage]
   );
 
   /*
@@ -592,7 +598,11 @@ export function AgentPanel({ root, look, mention, onClose }: AgentPanelProps) {
           <div className="figy-transcript figy-panel-transcript">
             {/* A notice's chip is a sentence the user is sending, so
                 it goes through `ask` like any other. */}
-            <Transcript blocks={session.blocks} onAction={ask} />
+            <Transcript
+              blocks={session.blocks}
+              onAction={ask}
+              onPermissions={() => show("permissions")}
+            />
           </div>
         )}
       </div>
@@ -640,6 +650,8 @@ export function AgentPanel({ root, look, mention, onClose }: AgentPanelProps) {
             notice(one);
           }}
           onClose={() => setSheet(null)}
+          grants={grants}
+          onRevoke={revokeGrant}
         />
       )}
 

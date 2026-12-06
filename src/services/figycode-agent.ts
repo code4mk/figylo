@@ -97,7 +97,23 @@ export type TurnEvent =
    * tool, before it has said what to do with it — so the row appears
    * with a verb and nothing else, and this is what fills it in.
    */
-  | { kind: "toolRunning"; id: string; name: string; target: string; why: string }
+  | {
+      kind: "toolRunning";
+      id: string;
+      name: string;
+      target: string;
+      why: string;
+      /**
+       * The grant that let this run without asking, if one did.
+       *
+       * A call nobody was ever asked about and a call allowed by
+       * something said twenty minutes ago looked identical, which is
+       * the wrong way round: the second is the one worth knowing
+       * about. Absent whenever the call would have been allowed
+       * anyway, so the badge stays rare enough to be worth noticing.
+       */
+      allowedBy?: string;
+    }
   /**
    * A piece of a tool call's arguments, while the model writes them.
    *
@@ -396,6 +412,22 @@ export function agentApprove(
 
 export function agentCancel(surface: Surface): Promise<void> {
   return invoke("agent_cancel", { surface });
+}
+
+/**
+ * What this project has been granted, in the order it was granted.
+ *
+ * Per project, which is the whole of the change: a yes in one
+ * repository used to be a yes in every repository and in the editor's
+ * panel.
+ */
+export function agentGrants(surface: Surface): Promise<string[]> {
+  return invoke<string[]>("agent_grants", { surface });
+}
+
+/** Takes a grant back for the rest of the session. */
+export function agentRevoke(grant: string, surface: Surface): Promise<void> {
+  return invoke("agent_revoke", { grant, surface });
 }
 
 /**

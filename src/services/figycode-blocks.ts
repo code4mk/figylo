@@ -26,6 +26,7 @@ export const COMMANDS: Command[] = [
   { name: "/model", summary: "model, keys, limits and prices" },
   { name: "/tools", summary: "what the agent can do, and what it costs to offer" },
   { name: "/project", summary: "the folder, the index, and what else it can reach" },
+  { name: "/permissions", summary: "what you have allowed in this project, and taking it back" },
   { name: "/context", summary: "what is filling the context window" },
   { name: "/usage", summary: "tokens, cache hit rate and spend this session" },
   { name: "/resume", summary: "pick up a conversation from this folder" },
@@ -219,6 +220,17 @@ export interface ToolRow {
    * it is the reason somebody wants.
    */
   why?: string;
+  /**
+   * The grant that let this run without being asked about.
+   *
+   * The whole of the badge. A call nobody was ever asked about and a
+   * call allowed by something said twenty minutes ago looked
+   * identical — and the second is the one worth knowing about,
+   * because it is how you find out you granted something broader than
+   * you meant. Absent on a call that would have been allowed anyway,
+   * which is nearly all of them.
+   */
+  allowedBy?: string;
   /**
    * The call's arguments as they arrive, before it has run.
    *
