@@ -54,7 +54,8 @@ import {
 import { screenFor, type Screen } from "../../services/figycode-views";
 import { projectLabel } from "../../services/figycode-projects";
 import { Transcript } from "../FigyCode/FigyBlocks";
-import { PromptCard } from "../FigyCode/FigyPrompt";
+import { PromptCard, PromptDetails } from "../FigyCode/FigyPrompt";
+import { hasDetails } from "../../services/figycode-proposal";
 import {
   BackgroundBar,
   Composer,
@@ -101,6 +102,17 @@ export function AgentPanel({ root, look, mention, onClose }: AgentPanelProps) {
   const scroll = useRef<HTMLDivElement>(null);
   /** Which compact screen is over the transcript, if any. */
   const [sheet, setSheet] = useState<Sheet>(null);
+  /**
+   * Whether the whole of the proposal is open over the column.
+   *
+   * Its own flag rather than a seventh `Sheet`, because the sheets are
+   * this column's *screens* — context, spend, earlier conversations —
+   * and take their content from the session. A proposal is the card's,
+   * it lasts exactly as long as the card does, and threading it
+   * through `PanelSheet` would mean every screen carrying a prop that
+   * only one of them could ever use.
+   */
+  const [details, setDetails] = useState(false);
 
   /*
     The commands that open one of this column's screens.
@@ -303,6 +315,17 @@ export function AgentPanel({ root, look, mention, onClose }: AgentPanelProps) {
     an ancestor and claims Escape for closing, which would shut the
     whole editor on the keystroke meant to stop a turn.
   */
+  /*
+    The evidence outlives nothing.
+
+    Answer from the window while the panel's dialog is open — same
+    session, two surfaces — and the card goes. What is left is a dialog
+    about a decision already made, and an Escape spent closing it.
+  */
+  useEffect(() => {
+    if (!session.live) setDetails(false);
+  }, [session.live]);
+
   const onKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
       const stop = () => {
@@ -324,7 +347,12 @@ export function AgentPanel({ root, look, mention, onClose }: AgentPanelProps) {
           there is one. With nothing open and nothing running it
           belongs to the editor, which is what this is inside.
         */
-        if (sheet) {
+        if (details) {
+          // Back to the card, and not an answer. The one way out of
+          // the evidence that decides nothing must stay that way.
+          stop();
+          setDetails(false);
+        } else if (sheet) {
           stop();
           setSheet(null);
         } else if (items.length || completion.empty) {
@@ -336,6 +364,17 @@ export function AgentPanel({ root, look, mention, onClose }: AgentPanelProps) {
         } else if (session.running) {
           stop();
           interrupt();
+        }
+        return;
+      }
+
+      /* ⌘D: the evidence, at the length it actually is. The window's
+         key, on the window's condition — at 320px the three-line cap
+         bites more often, so this is needed more here, not less. */
+      if (e.key === "d" && (e.metaKey || e.ctrlKey) && !e.altKey) {
+        if (session.live && hasDetails(session.live.prompt)) {
+          stop();
+          setDetails(true);
         }
         return;
       }
@@ -401,6 +440,7 @@ export function AgentPanel({ root, look, mention, onClose }: AgentPanelProps) {
       completion.at,
       completion.empty,
       completion.items,
+      details,
       enter,
       interrupt,
       session.live,
@@ -603,6 +643,21 @@ export function AgentPanel({ root, look, mention, onClose }: AgentPanelProps) {
         />
       )}
 
+      {/* The same dialog the window opens, and it fits: `.figy-dialog`
+          is `min(560px, 100%)`, so at 320px it is the column. */}
+      {details && session.live && (
+        <PromptDetails
+          prompt={session.live.prompt}
+          selected={choice}
+          onSelect={setChoice}
+          onChoose={(option) => {
+            setDetails(false);
+            answer(option);
+          }}
+          onClose={() => setDetails(false)}
+        />
+      )}
+
       <div className="figy-panel-bottom">
         {!atBottom && session.blocks.length > 0 && (
           <button type="button" className="figy-to-bottom" onClick={toBottom}>
@@ -636,13 +691,19 @@ export function AgentPanel({ root, look, mention, onClose }: AgentPanelProps) {
           </div>
         )}
 
+        {/* Pinned, so a question does not resize the column. Same
+            reason as the window's, and more pressing at 320px, where
+            there is less transcript to lose. */}
         {session.live && (
-          <PromptCard
-            prompt={session.live.prompt}
-            selected={choice}
-            onSelect={setChoice}
-            onChoose={answer}
-          />
+          <div className="figy-prompt-pin">
+            <PromptCard
+              prompt={session.live.prompt}
+              selected={choice}
+              onSelect={setChoice}
+              onChoose={answer}
+              onDetails={() => setDetails(true)}
+            />
+          </div>
         )}
 
         {/* Not while it is waiting on you: nothing is running, and the

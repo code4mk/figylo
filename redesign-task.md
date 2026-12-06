@@ -6,8 +6,8 @@ document is the argument and the evidence; this one is the order and the state.
 Same rule as `docs/figy-harness-plan/TASKS.md`: **checked means written and tested.**
 A task with no test is not done.
 
-**Where it stands (2026-12-06): phase 0 is done.** All four bugs are fixed, and the
-tree is green — `npm test` `fail 0`, `npx tsc --noEmit` clean,
+**Where it stands (2026-12-06): phases 0 and 1 are done.** All four bugs are fixed and
+the consent card is rebuilt; the tree is green — `npm test` `fail 0`, `npx tsc --noEmit` clean,
 `cargo test --lib` 1026 passing. Every phase leaves the tree working and is shippable
 on its own.
 
@@ -107,38 +107,50 @@ and is the reason this phase is first.
 
 ---
 
-## 1 · The consent card — *next, blocked on two decisions*
+## 1 · The consent card — *done*
 
 The thing that disturbs you most, and it is self-contained. Nothing here changes what
 is being asked — only how much room it takes and where the detail lives.
 
-- ◇ **Decision:** pinned overlay above the composer (recommended — nothing moves), or
-      inline at the end of the transcript?
-- ◇ **Decision:** `⌘D` for the details modal, or `tab`, or click only?
-- [ ] The card becomes fixed-height: headline, at most **three lines** of proposal, the
-      options, the keyboard line. The proposal's `max-height: 34vh`
-      (`styles.css:15015`) goes
-- [ ] Anything longer — a 40-line diff, a heredoc, a file list — collapses to a
-      one-line summary with a `details` affordance
-- [ ] `details` opens the existing `Dialog` (`FigyDialog.tsx`) holding the whole diff or
+- ◆ **Decided:** pinned overlay above the composer.
+- ◆ **Decided:** `⌘D` for the details modal.
+- [x] The card becomes fixed-height: headline, at most **three lines** of proposal, the
+      options, the keyboard line. The proposal's `max-height: 34vh` goes — there is
+      nothing left to clamp, because `fitProposal` never hands the card a fourth line
+- [x] Anything longer — a 40-line diff, a heredoc, a file list — collapses to a
+      one-line summary with a `details` affordance. Collapsed *whole*, never truncated:
+      three lines of a 200-line diff is not a smaller diff, it is a misleading one
+- [x] `details` opens the existing `Dialog` (`FigyDialog.tsx`) holding the whole diff or
       command, scrollable, **with the same numbered options at its foot** so a decision
-      can be made from inside it. Escape returns to the card, not to a decision
-- [ ] The card stops resizing the conversation. `.figy-bottom` is `flex-shrink: 0`
-      (`styles.css:15450`) over a `flex-1 min-h-0` body, so today every question shrinks
-      the transcript and every answer grows it back. Either a reserved minimum height or
-      an absolutely positioned lift — one layout change per session, not one per question
-- [ ] A `a decision is waiting ↓` pill when a question arrives while you are scrolled
-      away, reusing the `figy-to-bottom` mechanism that already works
-- [ ] Both surfaces: the panel mounts the same `PromptCard` (`AgentPanel.tsx:632`), and
-      at 320px the three-line cap matters more, not less
-- [ ] Test: a 200-line diff and a 30-line heredoc both produce a card under the height
-      cap; the modal gets the whole thing; answering from the modal answers the card
-- [ ] `styles.test.ts` keeps passing — every new `figy-` class has a rule, and no rule
+      can be made from inside it. Escape returns to the card, not to a decision — in the
+      window this falls out of `escape` reaching `dialog` before `session.live`, which
+      was already written; the panel checks `details` first for the same reason
+- [x] The card stops resizing the conversation. Taken as the absolutely positioned
+      lift: `.figy-prompt-pin` hangs off the top of a now-`relative` `.figy-bottom`, so
+      asking costs the layout nothing — one position change per session, not one per
+      question
+- [x] A `A decision is waiting ↓` pill when a question arrives while you are scrolled
+      away, reusing the `figy-to-bottom` mechanism. *Smaller than written, because the
+      pinned card is never off screen: what is off screen is the work that led to the
+      question, so the pill goes to the rows it is about rather than to the card*
+- [x] Both surfaces: the panel mounts the same `PromptCard`, the same `PromptDetails`
+      and the same `⌘D`. `.figy-dialog` is already `min(560px, 100%)`, so the dialog
+      *is* the column at 320px — which is the panel's own idiom for a screen
+- [x] Test: a 200-line diff and a 30-line heredoc both produce a card under the height
+      cap — `figycode-proposal.test.ts`, twelve cases over counting, fitting and the
+      summary's wording
+- [ ] **Not tested: the modal gets the whole thing; answering from the modal answers
+      the card.** Both are component behaviour, and `scripts/run-ts-tests.mjs` collects
+      only `*.test.ts` and states the rule it keeps — a test must not import anything
+      with a runtime dependency on the browser. Covering these means a DOM harness and
+      a change to that decision, which is a bigger call than this phase. Held together
+      by construction instead: one `ProposalBody`, one `ChoiceList`, one `answer`
+- [x] `styles.test.ts` keeps passing — every new `figy-` class has a rule, and no rule
       is left behind for a class that went
 
 ---
 
-## 2 · The consent types — *blocked on phase 1*
+## 2 · The consent types — *next*
 
 Pure functions with tests; no UI risk. Four branches
 (`figycode-session.ts:1339–1452`) become the nine-row table in `redesign-idea.md` §1.3.

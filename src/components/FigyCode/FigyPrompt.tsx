@@ -20,7 +20,9 @@ import {
 } from "lucide-react";
 
 import type { Prompt, PromptOption } from "../../services/figycode-blocks";
+import { fitProposal, footerFor } from "../../services/figycode-proposal";
 import { Diff, iconFor } from "./FigyBlocks";
+import { Dialog } from "./FigyDialog";
 
 /* ─── The numbered list ───────────────────────────────────────────────────── */
 
@@ -87,18 +89,146 @@ const VARIANT_ICON: Record<Prompt["variant"], LucideIcon> = {
   plan: Map,
 };
 
-export function PromptCard({
+/**
+ * The proposal's own content, at whatever length it happens to be.
+ *
+ * One copy, drawn on the card when it fits and in the details dialog
+ * when it does not. They were never going to be two renderers: a diff
+ * that looks like the row it will become is the whole argument for the
+ * card's shape, and it holds just as much inside the dialog.
+ */
+function ProposalBody({ prompt }: { prompt: Prompt }) {
+  return (
+    <>
+      {prompt.command && (
+        <div className="figy-prompt-command">
+          <span className="figy-dollar">$</span>
+          <span>{prompt.command}</span>
+        </div>
+      )}
+      {prompt.facts && <div className="figy-prompt-facts">{prompt.facts}</div>}
+
+      {/*
+        The plan, numbered.
+
+        Numbered rather than bulleted because the order is the
+        content: a plan is a sequence, and what gets checked before
+        approving it is whether step three can happen after step
+        two.
+      */}
+      {prompt.steps && prompt.steps.length > 0 && (
+        <ol className="figy-prompt-steps">
+          {prompt.steps.map((step, i) => (
+            <li className="figy-prompt-step" key={`${i}-${step}`}>
+              <span className="figy-prompt-step-no">{i + 1}</span>
+              <span>{step}</span>
+            </li>
+          ))}
+        </ol>
+      )}
+      {prompt.diff && (
+        <div className="figy-proposal-diff">
+          <Diff lines={prompt.diff} counts />
+        </div>
+      )}
+    </>
+  );
+}
+
+/**
+ * The headline, which is the transcript's own row.
+ *
+ * Deliberately not a dialog heading: the same glyph and the same
+ * verb-bold-path-not weight the row will have when it has run, so what
+ * you approved and what happened are visibly the same object.
+ */
+function ProposalHead({ prompt }: { prompt: Prompt }) {
+  return (
+    <div className="figy-proposal-head">
+      <span className={`figy-prompt-glyph ${prompt.variant}`} aria-hidden>
+        {(() => {
+          // The tool's own icon where there is a tool, so what you
+          // approved and what ran wear the same mark.
+          const Icon = prompt.tool ? iconFor(prompt.tool) : VARIANT_ICON[prompt.variant];
+          return <Icon size={13} strokeWidth={1.75} />;
+        })()}
+      </span>
+      {prompt.variant === "edit" ? (
+        <>
+          <span className="figy-prompt-title">{prompt.title.split(" ")[0]}</span>
+          <span className="figy-prompt-path">{prompt.title.split(" ").slice(1).join(" ")}</span>
+        </>
+      ) : (
+        <span className="figy-prompt-title">{prompt.title}</span>
+      )}
+      {prompt.subtitle && <span className="figy-prompt-sub">{prompt.subtitle}</span>}
+    </div>
+  );
+}
+
+/**
+ * The whole proposal, and the same decision at its foot.
+ *
+ * The options are here and not only on the card because reading the
+ * diff is what forms the opinion — sending somebody back to the card to
+ * act on what they just read is a step that exists only because the
+ * dialog was built as a viewer. Escape closes this and returns to the
+ * card; it is not an answer. The one way to leave this without deciding
+ * must not be a decision.
+ */
+export function PromptDetails({
   prompt,
   selected,
   onSelect,
   onChoose,
+  onClose,
 }: {
   prompt: Prompt;
   selected: number;
   onSelect: (index: number) => void;
   onChoose: (index: number) => void;
+  onClose: () => void;
+}) {
+  return (
+    <Dialog
+      title={prompt.title}
+      onClose={onClose}
+      footer={
+        <div className="figy-details-foot">
+          <div className="figy-ask-question">{prompt.question}</div>
+          <ChoiceList
+            options={prompt.options}
+            selected={selected}
+            onSelect={onSelect}
+            onChoose={onChoose}
+          />
+          <div className="figy-prompt-footer">{prompt.footer} · esc back to the card</div>
+        </div>
+      }
+    >
+      <div className="figy-details-body">
+        <ProposalBody prompt={prompt} />
+      </div>
+    </Dialog>
+  );
+}
+
+export function PromptCard({
+  prompt,
+  selected,
+  onSelect,
+  onChoose,
+  onDetails,
+}: {
+  prompt: Prompt;
+  selected: number;
+  onSelect: (index: number) => void;
+  onChoose: (index: number) => void;
+  /** Opening the whole proposal. Absent where there is nothing to open. */
+  onDetails?: () => void;
 }) {
   const hasProposal = !!(prompt.command || prompt.diff || prompt.facts || prompt.steps?.length);
+  const fitted = fitProposal(prompt);
 
   /*
     One card, with a line through it.
@@ -125,66 +255,24 @@ export function PromptCard({
     >
       {hasProposal && (
         <div className="figy-proposal">
-          {/*
-            Deliberately the transcript's own row, not a dialog heading:
-            the same glyph and the same verb-bold-path-not weight the row
-            will have when it has run, so what you approved and what
-            happened are visibly the same object.
-          */}
-          <div className="figy-proposal-head">
-            <span className={`figy-prompt-glyph ${prompt.variant}`} aria-hidden>
-              {(() => {
-                // The tool's own icon where there is a tool, so what
-                // you approved and what ran wear the same mark.
-                const Icon = prompt.tool
-                  ? iconFor(prompt.tool)
-                  : VARIANT_ICON[prompt.variant];
-                return <Icon size={13} strokeWidth={1.75} />;
-              })()}
-            </span>
-            {prompt.variant === "edit" ? (
-              <>
-                <span className="figy-prompt-title">{prompt.title.split(" ")[0]}</span>
-                <span className="figy-prompt-path">
-                  {prompt.title.split(" ").slice(1).join(" ")}
-                </span>
-              </>
-            ) : (
-              <span className="figy-prompt-title">{prompt.title}</span>
-            )}
-            {prompt.subtitle && <span className="figy-prompt-sub">{prompt.subtitle}</span>}
-          </div>
-
-          {prompt.command && (
-            <div className="figy-prompt-command">
-              <span className="figy-dollar">$</span>
-              <span>{prompt.command}</span>
-            </div>
-          )}
-          {prompt.facts && <div className="figy-prompt-facts">{prompt.facts}</div>}
+          <ProposalHead prompt={prompt} />
 
           {/*
-            The plan, numbered.
+            Whole, or one line standing in for it.
 
-            Numbered rather than bulleted because the order is the
-            content: a plan is a sequence, and what gets checked before
-            approving it is whether step three can happen after step
-            two.
+            Not "the first three lines of it", which is the version
+            that looks reasonable and is worse than either: three
+            lines of a 200-line diff is not a smaller diff, it is a
+            misleading one — the first three lines of a change that
+            deletes a file are three lines of context.
           */}
-          {prompt.steps && prompt.steps.length > 0 && (
-            <ol className="figy-prompt-steps">
-              {prompt.steps.map((step, i) => (
-                <li className="figy-prompt-step" key={`${i}-${step}`}>
-                  <span className="figy-prompt-step-no">{i + 1}</span>
-                  <span>{step}</span>
-                </li>
-              ))}
-            </ol>
-          )}
-          {prompt.diff && (
-            <div className="figy-proposal-diff">
-              <Diff lines={prompt.diff} counts />
-            </div>
+          {fitted.kind === "whole" ? (
+            <ProposalBody prompt={prompt} />
+          ) : (
+            <button type="button" className="figy-proposal-more" onClick={onDetails}>
+              <span className="figy-proposal-more-text">{fitted.summary}</span>
+              <span className="figy-proposal-more-key">⌘D details</span>
+            </button>
           )}
         </div>
       )}
@@ -198,7 +286,7 @@ export function PromptCard({
           onSelect={onSelect}
           onChoose={onChoose}
         />
-        <div className="figy-prompt-footer">{prompt.footer}</div>
+        <div className="figy-prompt-footer">{footerFor(prompt)}</div>
       </div>
     </div>
   );

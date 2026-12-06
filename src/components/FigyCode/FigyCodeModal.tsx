@@ -72,7 +72,8 @@ import {
   type Totals,
 } from "../../services/figycode-agent";
 import { Transcript } from "./FigyBlocks";
-import { PromptCard } from "./FigyPrompt";
+import { PromptCard, PromptDetails } from "./FigyPrompt";
+import { hasDetails } from "../../services/figycode-proposal";
 import { BackgroundBar, Composer, CompletionPopup, RunningLine } from "./FigyComposer";
 import { ProjectDialog, ResumeDialog, UsageDialog, Welcome } from "./FigyScreens";
 import { FigyProjects } from "./FigyProjects";
@@ -107,7 +108,25 @@ const DEFAULT_SIZE = { w: 960, h: 680 };
  * two body screens, which meant two different ways to be somewhere
  * else and two different ways back.
  */
-type Dialog = "settings" | "resume" | "usage" | "context" | "project" | "tools" | null;
+type Dialog =
+  | "settings"
+  | "resume"
+  | "usage"
+  | "context"
+  | "project"
+  | "tools"
+  /**
+   * The whole of a proposal the card only had room to summarise.
+   *
+   * In this union rather than a flag of its own so that Escape treats
+   * it as what it is — a dialog, which closes and puts you back on the
+   * card. `escape` reaches `dialog` before it reaches `session.live`,
+   * so the one way out of the details that does not decide anything
+   * cannot become a decision. That ordering is the whole safety
+   * argument, and it is already written.
+   */
+  | "details"
+  | null;
 
 /**
  * The prompt the agent is given, built once per session.
@@ -564,6 +583,18 @@ export function FigyCodeModal({
    * while they watch. Escape not stopping the agent because the last
    * thing clicked was a tool row is the bug this exists for.
    */
+  /*
+    The details outlive nothing.
+
+    The card can go without being answered here — the panel is the same
+    session, and a turn can be interrupted — and what is left is a
+    dialog about a decision already made. Only `details`, because every
+    other dialog is about the session rather than about one card.
+  */
+  useEffect(() => {
+    if (!session.live) setDialog((open) => (open === "details" ? null : open));
+  }, [session.live]);
+
   const escape = useCallback(() => {
     if (dialog) {
       setDialog(null);
@@ -659,6 +690,24 @@ export function FigyCodeModal({
       if (e.key === "b" && e.ctrlKey && !e.metaKey && !e.altKey && commandRunning) {
         stop();
         backgroundRunning();
+        return;
+      }
+
+      /*
+        ⌘D: the evidence, at the length it actually is.
+
+        Only where there is something to open — a card showing its
+        proposal whole has nothing more to show, and a key that opens
+        a dialog identical to what is already on screen is a key
+        nobody presses twice. `hasDetails` is the same test the footer
+        draws itself from, so the line and the key agree by
+        construction.
+      */
+      if (e.key === "d" && (e.metaKey || e.ctrlKey) && !e.altKey) {
+        if (session.live && hasDetails(session.live.prompt)) {
+          stop();
+          setDialog("details");
+        }
         return;
       }
 
@@ -1038,7 +1087,19 @@ export function FigyCodeModal({
         */}
         {!atBottom && session.blocks.length > 0 && (
           <button type="button" className="figy-to-bottom" onClick={toBottom}>
-            {session.running ? "Jump to the live answer" : "Jump to the end"} ↓
+            {/*
+              The card is pinned, so a decision is never off screen —
+              what is off screen when one arrives is the work that led
+              to it, which is what you read to answer. So the pill says
+              a decision is waiting and goes to the rows it is about,
+              rather than to a card already in front of you.
+            */}
+            {session.live
+              ? "A decision is waiting"
+              : session.running
+                ? "Jump to the live answer"
+                : "Jump to the end"}{" "}
+            ↓
           </button>
         )}
 
@@ -1068,13 +1129,26 @@ export function FigyCodeModal({
           </div>
         )}
 
+        {/*
+          Pinned, so the conversation does not move.
+
+          `.figy-bottom` is `flex-shrink: 0` over a `flex-1 min-h-0`
+          body, so every question used to shrink the transcript and
+          every answer grew it back — the scroll jumping twice per
+          decision, forty times a session, always just as you were
+          reading. Lifted out of the flow it costs the layout nothing:
+          one position change per session instead of one per question.
+        */}
         {session.live && (
-          <PromptCard
-            prompt={session.live.prompt}
-            selected={choice}
-            onSelect={setChoice}
-            onChoose={answer}
-          />
+          <div className="figy-prompt-pin">
+            <PromptCard
+              prompt={session.live.prompt}
+              selected={choice}
+              onSelect={setChoice}
+              onChoose={answer}
+              onDetails={() => setDialog("details")}
+            />
+          </div>
         )}
 
         {/*
@@ -1268,6 +1342,34 @@ export function FigyCodeModal({
           </div>
         )}
       </div>
+
+      {/*
+        The evidence, at the length it actually is.
+
+        Carries the same options at its foot, because reading the diff
+        is what forms the opinion — being sent back to the card to act
+        on what you have just read is a step that exists only because
+        a viewer was easier to build than a decision. Escape closes it
+        and returns to the card: `escape` reaches `dialog` before
+        `session.live`, so leaving without deciding stays a way of not
+        deciding.
+
+        Falls away with the card. If the turn is answered from
+        underneath — a second surface, a `/`-command — the dialog has
+        nothing left to be about.
+      */}
+      {dialog === "details" && session.live && (
+        <PromptDetails
+          prompt={session.live.prompt}
+          selected={choice}
+          onSelect={setChoice}
+          onChoose={(option) => {
+            setDialog(null);
+            answer(option);
+          }}
+          onClose={() => setDialog(null)}
+        />
+      )}
 
       {dialog === "settings" && (
         <SettingsDialog
