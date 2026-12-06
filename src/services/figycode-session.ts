@@ -778,6 +778,26 @@ export function applyEvent(state: SessionState, event: TurnEvent): SessionState 
         nextId: state.nextId + 1,
       };
 
+    /*
+      The turn has stopped and the plan has not.
+
+      Marked on the list rather than announced as a notice. It is a
+      state the plan is in, and the plan is the thing already on screen
+      that is wrong about it — a notice underneath would be a second
+      place to read the same fact, and one of the two would go stale.
+
+      Nothing is marked done or undone here. The window does not know
+      what the model finished; it knows the work stopped, and that is
+      all it says.
+    */
+    case "planOpen":
+      return {
+        ...state,
+        blocks: state.blocks.map((block) =>
+          block.kind === "todos" ? { ...block, openAtEnd: event.open } : block
+        ),
+      };
+
     case "finished": {
       const base = { ...state, running: false, live: null, blocks: settle(state.blocks) };
       if (event.reason !== "step_limit") return base;

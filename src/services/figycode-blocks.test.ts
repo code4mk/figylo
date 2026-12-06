@@ -19,6 +19,9 @@ import {
   toLatinDigits,
   todosFromText,
   typedNumber,
+  withOpenPlan,
+  type Block,
+  type TodoItem,
 } from "./figycode-blocks";
 
 let failures = 0;
@@ -226,6 +229,56 @@ test("with no headline yet there is nothing to repeat", () => {
 
 test("a result with nothing to measure says nothing", () => {
   assert.equal(rowScale({ meta: "the plan — approved" }), "");
+});
+
+/* ─── The line that reminds the model what is left ─────────────────────────── */
+
+/** A transcript with one plan in it, which is the only shape there is. */
+function withPlan(...items: [string, TodoItem["status"]][]): Block[] {
+  return [
+    { id: 1, kind: "user", text: "fix the timeout" },
+    { id: 2, kind: "todos", items: items.map(([text, status]) => ({ text, status })) },
+  ];
+}
+
+test("a message carries one line naming what the plan still has open", () => {
+  const prompt = withOpenPlan(
+    "now do the docs",
+    withPlan(["read the handler", "done"], ["run npm test", "running"], ["update the docs", "pending"])
+  );
+  assert.equal(
+    prompt,
+    "now do the docs\n\n(the plan still has 2 open: run npm test, update the docs)"
+  );
+});
+
+test("a long plan names the first few and counts the rest, so it stays one line", () => {
+  const prompt = withOpenPlan(
+    "carry on",
+    withPlan(["a", "running"], ["b", "pending"], ["c", "pending"], ["d", "pending"], ["e", "pending"])
+  );
+  assert.equal(prompt, "carry on\n\n(the plan still has 5 open: a, b, c, and 2 more)");
+});
+
+test("a finished plan adds nothing, which is the common case", () => {
+  const blocks = withPlan(["one", "done"], ["two", "done"]);
+  assert.equal(withOpenPlan("thanks", blocks), "thanks");
+});
+
+test("no plan at all adds nothing", () => {
+  assert.equal(withOpenPlan("hello", [{ id: 1, kind: "user", text: "hello" }]), "hello");
+});
+
+test("the line is added once, not once per message", () => {
+  // Sending twice while the same steps are open must not stack two
+  // reminders on the second message: the suffix goes on the message
+  // being sent, and each message is decorated from the plan, not from
+  // the message before it.
+  const blocks = withPlan(["run npm test", "running"]);
+  const once = withOpenPlan("first", blocks);
+  const twice = withOpenPlan("second", blocks);
+  assert.equal(once.match(/the plan still has/g)?.length, 1);
+  assert.equal(twice.match(/the plan still has/g)?.length, 1);
 });
 
 process.exit(failures ? 1 : 0);

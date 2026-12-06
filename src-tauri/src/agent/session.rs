@@ -423,6 +423,25 @@ pub enum TurnEvent {
     Compacted {
         messages: u32,
     },
+    /// The turn is ending and the plan still has steps in it.
+    ///
+    /// Sent just before `Finished`, and only when there is a plan with
+    /// something open in it. Nothing used to look: the model wrote a
+    /// list, worked down it, answered "done" — and the list on screen
+    /// still said `2 of 5`, because the only thing that ever updates it
+    /// is the model remembering to. Over twenty turns, remembering
+    /// every time is not something to design around.
+    ///
+    /// It is a statement about the plan, not a failure: a turn that
+    /// stops to ask a question leaves steps open too. What the window
+    /// does with it is show the state honestly and offer to carry on —
+    /// which is a decision for the person, because carrying on costs a
+    /// turn.
+    PlanOpen {
+        open: u32,
+        /// The first step still open, so the window can say which.
+        first: String,
+    },
     Finished {
         reason: String,
     },
@@ -1188,6 +1207,20 @@ impl Session {
                     }
                 }
 
+                /*
+                  The plan, checked at the one moment it is worth
+                  checking: the model has stopped asking for tools, so
+                  whatever it was going to do about the list, it has
+                  done.
+                */
+                let open = self.plan_open();
+                if let Some(first) = open.first() {
+                    let _ = events.send(TurnEvent::PlanOpen {
+                        open: open.len() as u32,
+                        first: first.clone(),
+                    });
+                }
+
                 let _ = events.send(TurnEvent::Finished {
                     reason: completion.finish_reason,
                 });
@@ -1372,6 +1405,37 @@ impl Session {
         }
         // Whatever is left over is the one edit, if one is still going.
         !slipped || (i >= a.len() && j >= b.len())
+    }
+
+    /// What the plan still has open, from the conversation itself.
+    ///
+    /// The tool keeps no state — each call carries the whole list and the
+    /// last one wins — so the last `todo_write` result in the history *is*
+    /// the plan. Reading it back from there rather than keeping a copy on
+    /// the session is what makes this true after a resume, after a retried
+    /// turn, and after anything else that rebuilds the conversation: there
+    /// is one plan, and it is the one the model is reading.
+    ///
+    /// Empty when there is no plan, when every step is done, and after a
+    /// compaction has summarised the list away — the last of which fails
+    /// quietly, which is the right way for this to fail.
+    fn plan_open(&self) -> Vec<String> {
+        /* Which call id was a `todo_write`, since the result only quotes an id. */
+        let mut plans: BTreeSet<&str> = BTreeSet::new();
+        let mut written: Option<&str> = None;
+        for message in &self.history {
+            for call in &message.tool_calls {
+                if call.name == "todo_write" {
+                    plans.insert(call.id.as_str());
+                }
+            }
+            if let Some(id) = message.tool_call_id.as_deref() {
+                if plans.contains(id) {
+                    written = Some(message.content.as_str());
+                }
+            }
+        }
+        written.map(tools::todo::open_steps).unwrap_or_default()
     }
 
     /// One tool call: the policy, then the tool, then the event.
@@ -1852,6 +1916,108 @@ mod tests {
             e,
             TurnEvent::ToolFinished { name, text, .. } if name == "read" && text.contains("fn main")
         )));
+    }
+
+    /// The to-do bug, from the loop's side: the model writes a plan, works
+    /// part of the way down it, and answers. Nothing used to look at the
+    /// list again, so the window went on showing a plan the work had moved
+    /// past.
+    #[tokio::test]
+    async fn a_turn_that_ends_with_steps_open_says_so_before_it_finishes() {
+        let ctx = scratch("plan-open");
+        let provider = answers(vec![
+            tool_turn(vec![call(
+                "todo_write",
+                json!({ "items": [
+                    { "text": "read the handler", "status": "done" },
+                    { "text": "add the timeout", "status": "running" },
+                    { "text": "test it", "status": "pending" },
+                ] }),
+            )]),
+            text_turn("Done — the timeout is in."),
+        ]);
+        let mut session = session(Mode::Ask);
+
+        let (result, events) = run(&mut session, &provider, &Yes, &ctx, None).await;
+        assert!(result.is_ok());
+
+        let open = events
+            .iter()
+            .find_map(|e| match e {
+                TurnEvent::PlanOpen { open, first } => Some((*open, first.clone())),
+                _ => None,
+            })
+            .expect("a plan with two steps left in it should say so");
+        assert_eq!(open, (2, "add the timeout".to_string()));
+
+        // Before `Finished`, so the window marks the plan it is about to
+        // stop drawing a spinner over.
+        let order: Vec<&str> = events
+            .iter()
+            .filter_map(|e| match e {
+                TurnEvent::PlanOpen { .. } => Some("open"),
+                TurnEvent::Finished { .. } => Some("finished"),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(order, vec!["open", "finished"]);
+    }
+
+    #[tokio::test]
+    async fn a_plan_the_model_finished_says_nothing_at_the_end_of_the_turn() {
+        let ctx = scratch("plan-done");
+        let provider = answers(vec![
+            tool_turn(vec![call(
+                "todo_write",
+                json!({ "items": [{ "text": "read the handler", "status": "done" }] }),
+            )]),
+            text_turn("That was all of it."),
+        ]);
+        let mut session = session(Mode::Ask);
+
+        let (_, events) = run(&mut session, &provider, &Yes, &ctx, None).await;
+        assert!(!events.iter().any(|e| matches!(e, TurnEvent::PlanOpen { .. })));
+    }
+
+    #[tokio::test]
+    async fn a_turn_with_no_plan_at_all_says_nothing_about_one() {
+        let ctx = scratch("no-plan");
+        let provider = answers(vec![text_turn("It is an empty main.")]);
+        let mut session = session(Mode::Ask);
+
+        let (_, events) = run(&mut session, &provider, &Yes, &ctx, None).await;
+        assert!(!events.iter().any(|e| matches!(e, TurnEvent::PlanOpen { .. })));
+    }
+
+    /// The last list wins, because that is what the tool promises.
+    #[tokio::test]
+    async fn the_plan_that_is_read_is_the_last_one_written() {
+        let ctx = scratch("plan-latest");
+        let provider = answers(vec![
+            tool_turn(vec![call(
+                "todo_write",
+                json!({ "items": [
+                    { "text": "one", "status": "running" },
+                    { "text": "two", "status": "pending" },
+                ] }),
+            )]),
+            tool_turn(vec![call(
+                "todo_write",
+                json!({ "items": [
+                    { "text": "one", "status": "done" },
+                    { "text": "two", "status": "running" },
+                ] }),
+            )]),
+            text_turn("Nearly there."),
+        ]);
+        let mut session = session(Mode::Ask);
+
+        let (_, events) = run(&mut session, &provider, &Yes, &ctx, None).await;
+        let open = events.iter().find_map(|e| match e {
+            TurnEvent::PlanOpen { open, first } => Some((*open, first.clone())),
+            _ => None,
+        });
+        assert_eq!(open, Some((1, "two".to_string())));
     }
 
     #[tokio::test]

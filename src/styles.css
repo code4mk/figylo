@@ -16960,6 +16960,40 @@ body > .cm-api-completions .cm-completionDetail {
   color: var(--ft-accent);
 }
 
+/* ─── A plan the turn stopped in the middle of ──────────────────────────────
+
+   Marked on the list rather than announced beside it. The list is the
+   thing that is wrong — it says `2 of 5` under an answer that said the
+   work was done — so the correction belongs on it, where it cannot
+   drift out of step with what it is about.
+
+   Warned, not alarmed. A turn that stops to ask a question leaves steps
+   open too, and the window cannot tell that from a model that forgot;
+   what it can do is say what is left and offer the two answers.
+   ──────────────────────────────────────────────────────────────────────────── */
+
+.figy-todos.stopped {
+  border-color: rgb(var(--ft-warning-rgb) / 0.45);
+}
+
+.figy-todos-open {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 7px;
+  padding-top: 7px;
+  /* The hairline the prompt card uses, for the same reason: what is
+     left of the plan and what to do about it are two things. */
+  border-top: 1px solid var(--ft-border-subtle);
+}
+
+.figy-todos-open-text {
+  min-width: 0;
+  margin-right: auto;
+  color: var(--ft-warning);
+  font-size: 11px;
+}
+
 .light .figy-todos {
   background: rgba(15, 17, 23, 0.025);
 }

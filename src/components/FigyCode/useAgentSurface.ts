@@ -43,9 +43,11 @@ import {
   type ProjectInfo,
 } from "../../services/figycode-files";
 import {
+  closedPlan,
   filterCommands,
   mentionAt,
   modeAfterPlan,
+  withOpenPlan,
   type Notice,
   type PermissionMode,
 } from "../../services/figycode-blocks";
@@ -596,9 +598,23 @@ export function useAgentSurface(options: AgentSurfaceOptions) {
       setStartedAt(Date.now());
       setElapsed(0);
 
+      /*
+        What the model reads: the message, what the surface added to
+        it, and — while a plan is open — one line naming what is left.
+
+        Read from the ref rather than from `session`, like `running`
+        above it, so this callback is not rebuilt on every streamed
+        fragment. The blocks it reads are the ones on screen, which is
+        the plan the model wrote.
+      */
+      const prompt = withOpenPlan(
+        decorate ? decorate(value) : value,
+        sessionRef.current.blocks
+      );
+
       // The promise resolves when the turn is over; everything worth
       // showing has already arrived as events by then.
-      void agentSend(decorate ? decorate(value) : value, mode, system, surface, sending)
+      void agentSend(prompt, mode, system, surface, sending)
         .catch(() => {
           /* The `failed` event already said so, in the transcript. */
         })
@@ -780,6 +796,18 @@ export function useAgentSurface(options: AgentSurfaceOptions) {
   const interrupt = useCallback(() => {
     void agentCancel(surface);
   }, [surface]);
+
+  /**
+   * The person saying the plan is finished, when the model did not say so.
+   *
+   * The other half of a turn that ended with steps open, and the half
+   * that costs nothing. What it means to close a plan is `closedPlan`,
+   * next to the rest of what a block is; this is only where the window
+   * is told.
+   */
+  const closePlan = useCallback(() => {
+    setSession((state) => ({ ...state, blocks: closedPlan(state.blocks) }));
+  }, []);
 
   /**
    * Hands the running command to the background, and leaves it running.
@@ -1269,6 +1297,8 @@ export function useAgentSurface(options: AgentSurfaceOptions) {
     backgroundRunning,
     answer,
     interrupt,
+    /** The person marking an unfinished plan finished. */
+    closePlan,
     newConversation,
     resume,
     forgetConversation,

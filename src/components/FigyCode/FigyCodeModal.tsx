@@ -334,6 +334,7 @@ export function FigyCodeModal({
     send,
     answer,
     interrupt,
+    closePlan,
     backgroundRunning,
     newConversation: clearConversation,
     resume: resumeConversation,
@@ -1025,7 +1026,7 @@ export function FigyCodeModal({
               goes through `send` like any other — "Carry on" is a
               message, not a special path through the loop.
             */}
-            <Transcript blocks={session.blocks} onAction={send} />
+            <Transcript blocks={session.blocks} onAction={send} onClosePlan={closePlan} />
           </div>
         )}
       </div>

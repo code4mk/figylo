@@ -336,6 +336,79 @@ export function todosFromText(text: string): TodoItem[] {
   return items;
 }
 
+/** The chip on an unfinished plan, which is an ordinary message. */
+export const PLAN_CARRY_ON = "Carry on with the plan.";
+
+/**
+ * The plan's open steps, from the transcript.
+ *
+ * There is at most one plan block, so this is the plan — the same thing
+ * the model is reading, drawn.
+ */
+export function openSteps(blocks: Block[]): string[] {
+  const plan = blocks.find((block) => block.kind === "todos");
+  if (!plan || plan.kind !== "todos") return [];
+  return plan.items.filter((item) => item.status !== "done").map((item) => item.text);
+}
+
+/** How many steps a reminder names before it stops being one line. */
+const NAMED = 3;
+
+/**
+ * A message, with one line saying what the plan still has open.
+ *
+ * The cheap half of the to-do fix, and the half that actually keeps the
+ * model honest. The expensive version is an extra model call at the end
+ * of every turn to tidy the list; this is a dozen tokens on a message
+ * that was being sent anyway, and it puts the open steps back in front
+ * of a model whose context is by then forty thousand tokens of file
+ * contents since it last saw them.
+ *
+ * It rides on the message rather than in the system prompt for the
+ * reason the prompt itself gives: the prefix is frozen, and a line that
+ * changed every turn would rewrite the cache every turn.
+ *
+ * Nothing is added when there is no plan, or when it is finished —
+ * which is the common case, and which is why this is safe to do on
+ * every message.
+ */
+export function withOpenPlan(prompt: string, blocks: Block[]): string {
+  const open = openSteps(blocks);
+  if (open.length === 0) return prompt;
+  const named = open.slice(0, NAMED).join(", ");
+  const rest = open.length > NAMED ? `, and ${open.length - NAMED} more` : "";
+  return `${prompt}\n\n(the plan still has ${open.length} open: ${named}${rest})`;
+}
+
+/**
+ * The person saying the plan is finished when the model did not say so.
+ *
+ * One of the two answers to a turn that stopped with steps open. The
+ * other is "carry on", which is a message and costs a turn; this one
+ * costs nothing, because it corrects what the window is showing rather
+ * than asking for anything.
+ *
+ * It does not tell the model, and does not need to: the list the model
+ * reads is the one it wrote, and the next `todo_write` replaces it
+ * wholesale. The worst this can do is leave the model briefly believing
+ * in a step the person has crossed off — better than a round trip
+ * nobody asked for.
+ *
+ * A function rather than a line inside the hook so that what it means
+ * to close a plan is written once and can be tested without a surface.
+ */
+export function closedPlan(blocks: Block[]): Block[] {
+  return blocks.map((block) =>
+    block.kind === "todos"
+      ? {
+          ...block,
+          openAtEnd: undefined,
+          items: block.items.map((item) => ({ ...item, status: "done" as const })),
+        }
+      : block
+  );
+}
+
 export type NoticeTone = "stop" | "warn" | "info" | "error";
 
 export interface NoticeAction {
@@ -444,7 +517,25 @@ export type Block =
    * the list is a thing with a current state, not an event that happened,
    * and ten copies of it down the scroll would bury the work between them.
    */
-  | { id: number; kind: "todos"; items: TodoItem[] };
+  | {
+      id: number;
+      kind: "todos";
+      items: TodoItem[];
+      /**
+       * How many steps were still open when the turn ended, if a turn
+       * has ended since the list was written.
+       *
+       * The to-do bug, said in the one place that can say it honestly.
+       * The window cannot know that the model finished a step — only
+       * the model can say that, and the whole trouble is that it
+       * sometimes does not. What the window *can* know is that the
+       * work stopped with the list unfinished, and that is what this
+       * is: a fact about the turn, not a guess about the work.
+       *
+       * Cleared the moment the list is written again.
+       */
+      openAtEnd?: number;
+    };
 
 /* ─── Reading JSON that is not finished ───────────────────────────────────── */
 

@@ -6,9 +6,10 @@ document is the argument and the evidence; this one is the order and the state.
 Same rule as `docs/figy-harness-plan/TASKS.md`: **checked means written and tested.**
 A task with no test is not done.
 
-**Where it stands (2026-12-05): nothing is started.** Baseline on this branch is
-`npm test` green — `fail 0`. Every phase leaves the tree working and is shippable on
-its own.
+**Where it stands (2026-12-06): 0.1, 0.2 and 0.3 are in; 0.4 is next, and it is the
+last of phase 0.** The tree is green — `npm test` `fail 0`, `npx tsc --noEmit` clean,
+`cargo test --lib` 1026 passing. Every phase leaves the tree working and is shippable
+on its own.
 
 **How this gets built:** one phase at a time, committed straight to `main`, and I stop
 and check in with you between phases even if you have approved the batch. Verification
@@ -21,73 +22,76 @@ needs them. Everything in phase 0 is answerable from the tree and starts immedia
 
 ---
 
-## 0 · The three bugs — *not started*
+## 0 · The three bugs — *0.4 left*
 
 Bugs, not taste. No design decisions in this phase. One of them is a consent defect
 and is the reason this phase is first.
 
 ### 0.1 Enter stops approving what you were objecting to
 
-- [ ] **The defect.** `FigyCodeModal.tsx:692` and `AgentPanel.tsx:371` both run
+- [x] **The defect.** `FigyCodeModal.tsx:692` and `AgentPanel.tsx:371` both run
       `if (session.live) answer(choice)` on Enter, ignoring the composer. `choice`
       is `0`, which is `Yes` on all four approval cards. The placeholder at
       `FigyCodeModal.tsx:894` invites you to type, and Enter then approves
-- [ ] One rule, lifted into `useAgentSurface` so the two surfaces cannot drift:
+- [x] One rule, lifted into `useAgentSurface` so the two surfaces cannot drift:
       card up and composer **empty** → confirm the selected option; card up and
       composer **has text** → `answer(denyIndex)` and then send the text; no card →
       send. Both key handlers call the one function
-- [ ] The text goes through the existing queue (`useAgentSurface.ts:641`), which
+- [x] The text goes through the existing queue (`useAgentSurface.ts:641`), which
       already holds a message while a turn runs and sends it when the turn ends — so
       the denial and the instruction arrive in the right order with no backend change
-- [ ] The placeholder stops lying: `"Answer above — or type and press ↵ to say no and
+- [x] The placeholder stops lying: `"Answer above — or type and press ↵ to say no and
       tell FigyCode what to do instead"`
-- [ ] Test: with a live prompt and text in the box, Enter denies and queues; with an
+- [x] Test: with a live prompt and text in the box, Enter denies and queues; with an
       empty box it confirms `choice`; the digit shortcuts stay empty-box-only
       (`FigyCodeModal.tsx:706`), which is already right
-- [ ] Test: the same three cases through the panel's handler, so a fix in one surface
+- [x] Test: the same three cases through the panel's handler, so a fix in one surface
       is a fix in both
 
 ### 0.2 A turn that ends with the plan unfinished says so
 
-- [ ] **The defect.** `session.rs:1165` ends the turn the moment the model asks for no
+- [x] **The defect.** `session.rs:1165` ends the turn the moment the model asks for no
       tools, and nothing looks at the plan. The model answers "done" over a list that
       says `2 of 5`, and neither side notices the contradiction
-- [ ] The session observes the last `todo_write` payload as it routes it. The tool
+- [x] The session observes the last `todo_write` payload as it routes it. The tool
       stays stateless — this is a read of something already passing through, not a
       second source of truth
-- [ ] New `TurnEvent::PlanOpen { open: usize, first: String }`, emitted at
+- [x] New `TurnEvent::PlanOpen { open: usize, first: String }`, emitted at
       `session.rs:1165` only when the turn is about to finish with items not `done`.
       Mirrored in `figycode-agent.ts` beside the other events
-- [ ] The reducer marks the plan rather than pushing a notice: a notice per unfinished
+- [x] The reducer marks the plan rather than pushing a notice: a notice per unfinished
       turn is four notices on a long task, and the fact belongs on the list it is about
-- [ ] Two chips on the marked plan — **finish them** sends `"carry on with the plan"`
-      as an ordinary message, **looks done** marks the rest done locally. Neither
+- [x] Two chips on the marked plan — **Carry on** sends `PLAN_CARRY_ON` as an ordinary
+      message, **Looks done** marks the rest done locally through `closedPlan`. Neither
       happens by itself: an automatic extra model call on every turn is the one thing
-      this project's cost argument rules out
-- [ ] The free half: while a plan has open items, the next message carries a one-line
-      suffix — `(plan still open: run npm test, update the docs)` — through the
-      `decorate` parameter the panel already uses (`useAgentSurface.ts:560`). No extra
-      request, and it is what actually stops the model forgetting
-- [ ] Rust test: a turn whose last plan has open items emits `PlanOpen`; a turn whose
+      this project's cost argument rules out. *Shipped as "Carry on" rather than
+      "finish them": it is the verb for both halves of what the chip does, continuing
+      a plan and continuing a turn*
+- [x] The free half: while a plan has open items, the next message carries a one-line
+      suffix — `(the plan still has 2 open: run npm test, update the docs)` — added in
+      `send` by `withOpenPlan`, wrapping the `decorate` parameter the panel already
+      uses. No extra request, and it is what actually stops the model forgetting. *Over
+      three open steps it names three and counts the rest, so it stays one line*
+- [x] Rust test: a turn whose last plan has open items emits `PlanOpen`; a turn whose
       plan is complete does not; a turn with no plan at all does not
-- [ ] Reducer test: `PlanOpen` marks the plan without adding a block; **looks done**
+- [x] Reducer test: `PlanOpen` marks the plan without adding a block; **looks done**
       leaves every item `done`; the suffix is appended once and only while items are open
 
 ### 0.3 A plan update is never lost to a validation error
 
-- [ ] **The defect.** `tools/todo.rs:100` refuses the whole call when two items are
+- [x] **The defect.** `tools/todo.rs:100` refuses the whole call when two items are
       `running` — a common model slip — so the step that *was* finished never gets
       marked. `:197` does the same for more than 20 items. This is the likeliest cause
       of "task done, to-do not updated"
-- [ ] Repair instead of refuse: keep the **first** `running` and demote the rest to
+- [x] Repair instead of refuse: keep the **first** `running` and demote the rest to
       `pending`; keep the first `MAX_ITEMS` and drop the tail. One line in the result
       text says what was changed, so the model still reads the correction and still
       learns the rule
-- [ ] An empty list stays an error. An empty plan is a mistake worth saying, and there
+- [x] An empty list stays an error. An empty plan is a mistake worth saying, and there
       is nothing to repair it into
-- [ ] The repair note is one line. This result is re-sent on every remaining turn, and
+- [x] The repair note is one line. This result is re-sent on every remaining turn, and
       `todo.rs:108` is explicit about why that matters
-- [ ] Rust tests: the two refusal tests (`todo.rs:283`, `:319`) invert into repair
+- [x] Rust tests: the two refusal tests (`todo.rs:283`, `:319`) invert into repair
       tests — the detail carries one `running`, the note names what moved, and the
       count is right. The empty-list test stays as it is
 

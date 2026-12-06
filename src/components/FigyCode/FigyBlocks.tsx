@@ -50,6 +50,7 @@ import { ToolViewBody, viewAsText } from "./FigyToolViews";
 import { groupRuns, type Rendered } from "../../services/figycode-session";
 import {
   formatElapsed,
+  PLAN_CARRY_ON,
   rowScale,
   type Block,
   type DiffLine,
@@ -565,11 +566,36 @@ export function NoticeBlock({
  * Memoised for the same reason the assistant turn is: it sits above a
  * streaming answer and has not changed.
  */
-export const Todos = memo(function Todos({ items }: { items: TodoItem[] }) {
+export const Todos = memo(function Todos({
+  items,
+  /**
+   * How many steps were open when the turn stopped, if one has.
+   *
+   * The whole of the to-do fix that the window can see. Until now a
+   * plan that the model stopped updating sat there saying `2 of 5`
+   * under an answer that said the work was done, and nothing on either
+   * side noticed the two disagreed.
+   */
+  openAtEnd,
+  onAction,
+  onClose,
+}: {
+  items: TodoItem[];
+  openAtEnd?: number;
+  onAction?: (label: string) => void;
+  onClose?: () => void;
+}) {
   const done = items.filter((item) => item.status === "done").length;
+  const open = items.length - done;
+  /*
+    Only while it is still true. The mark rides on the block, and the
+    block survives the person ticking the list off by hand — at which
+    point there is nothing open and nothing to say about it.
+  */
+  const stopped = !!openAtEnd && open > 0;
 
   return (
-    <div className="figy-todos">
+    <div className={`figy-todos${stopped ? " stopped" : ""}`}>
       <div className="figy-todos-head">
         <span className="figy-todos-title">Plan</span>
         <span className="figy-todos-count">
@@ -590,6 +616,42 @@ export const Todos = memo(function Todos({ items }: { items: TodoItem[] }) {
           <span className="figy-todo-text">{item.text}</span>
         </div>
       ))}
+
+      {/*
+        The turn stopped; the list did not finish.
+
+        Said as a line on the list rather than as a notice, because it
+        is a state the list is in and the list is already on screen.
+        Deliberately not worded as a failure: a turn that stops to ask
+        a question leaves steps open too, and the window cannot tell
+        the two apart — what it can tell you is what is left, and offer
+        the two things anybody does about it.
+
+        Neither chip happens by itself. Carrying on is a message and
+        costs a turn, and spending one without being asked is the one
+        thing this window does not do.
+      */}
+      {stopped && (
+        <div className="figy-todos-open">
+          <span className="figy-todos-open-text">
+            {open === 1 ? "1 step is still open" : `${open} steps are still open`}
+          </span>
+          {onAction && (
+            <button
+              type="button"
+              className="figy-chip primary"
+              onClick={() => onAction(PLAN_CARRY_ON)}
+            >
+              Carry on
+            </button>
+          )}
+          {onClose && (
+            <button type="button" className="figy-chip" onClick={onClose}>
+              Looks done
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 });
@@ -872,9 +934,12 @@ function subjects(rows: ToolRow[]): string {
 export function Transcript({
   blocks,
   onAction,
+  /** The person marking an unfinished plan finished. See `Todos`. */
+  onClosePlan,
 }: {
   blocks: Block[];
   onAction: (label: string) => void;
+  onClosePlan?: () => void;
 }) {
   return (
     <>
@@ -882,7 +947,12 @@ export function Transcript({
         item.kind === "run" ? (
           <ToolRun run={item} key={`run-${item.id}`} />
         ) : (
-          <BlockView block={item.block} onAction={onAction} key={item.block.id} />
+          <BlockView
+            block={item.block}
+            onAction={onAction}
+            onClosePlan={onClosePlan}
+            key={item.block.id}
+          />
         )
       )}
     </>
@@ -893,9 +963,11 @@ export function Transcript({
 export function BlockView({
   block,
   onAction,
+  onClosePlan,
 }: {
   block: Block;
   onAction: (label: string) => void;
+  onClosePlan?: () => void;
 }) {
   switch (block.kind) {
     case "user":
@@ -907,6 +979,13 @@ export function BlockView({
     case "notice":
       return <NoticeBlock notice={block.notice} onAction={onAction} />;
     case "todos":
-      return <Todos items={block.items} />;
+      return (
+        <Todos
+          items={block.items}
+          openAtEnd={block.openAtEnd}
+          onAction={onAction}
+          onClose={onClosePlan}
+        />
+      );
   }
 }

@@ -146,6 +146,19 @@ export type TurnEvent =
       seconds: number;
       reason: string;
     }
+  /**
+   * The turn is ending and the plan still has steps in it.
+   *
+   * Arrives just before `finished`, and only when there is a plan with
+   * something open. Nothing used to check: the model wrote a list,
+   * worked part of the way down it, answered — and the list on screen
+   * still said `2 of 5`, because the only thing that updates it is the
+   * model remembering to.
+   *
+   * Not a failure. A turn that stops to ask a question leaves steps
+   * open too; the window says what is true and offers to carry on.
+   */
+  | { kind: "planOpen"; open: number; first: string }
   | { kind: "finished"; reason: string }
   | { kind: "failed"; error: string };
 

@@ -206,6 +206,30 @@ struct Item {
     status: Status,
 }
 
+/// The steps a plan still has open, read back out of what the model was
+/// handed.
+///
+/// Here rather than in `session.rs` because the glyphs are written four
+/// lines up: a reader and a writer of the same three characters, in one
+/// file, cannot drift apart. The conversation is also the only copy there
+/// is — the tool keeps no state, by design — so this is how anything
+/// downstream finds out what the plan says, a resumed session included.
+///
+/// A repair note opens with an em dash and is skipped, like the headline.
+pub fn open_steps(text: &str) -> Vec<String> {
+    text.lines()
+        .filter_map(|line| {
+            let mut chars = line.trim().chars();
+            let glyph = chars.next()?;
+            if glyph != Status::Pending.glyph() && glyph != Status::Running.glyph() {
+                return None;
+            }
+            let step = chars.as_str().trim();
+            (!step.is_empty()).then(|| step.to_string())
+        })
+        .collect()
+}
+
 /// A legal plan, and what had to be changed to make it one.
 struct Plan {
     items: Vec<Item>,
@@ -469,6 +493,42 @@ mod tests {
         .unwrap();
         assert!(out.text().contains("○ fix the wrapping bug"));
         assert_eq!(out.text().lines().count(), 2, "a header and one item");
+    }
+
+    #[test]
+    fn what_is_still_open_is_read_back_out_of_the_plan_the_model_was_handed() {
+        let out = call(json!({ "items": [
+            { "text": "read the handler", "status": "done" },
+            { "text": "add the timeout", "status": "running" },
+            { "text": "test it", "status": "pending" },
+        ] }))
+        .unwrap();
+        assert_eq!(
+            open_steps(&out.text()),
+            vec!["add the timeout".to_string(), "test it".to_string()]
+        );
+    }
+
+    #[test]
+    fn a_finished_plan_has_nothing_open() {
+        let out = call(json!({ "items": [
+            { "text": "one", "status": "done" },
+            { "text": "two", "status": "done" },
+        ] }))
+        .unwrap();
+        assert!(open_steps(&out.text()).is_empty());
+    }
+
+    /// Neither the headline nor a repair note is a step.
+    #[test]
+    fn only_the_steps_are_read_as_steps() {
+        let out = call(json!({ "items": [
+            { "text": "one", "status": "running" },
+            { "text": "two", "status": "running" },
+        ] }))
+        .unwrap();
+        let open = open_steps(&out.text());
+        assert_eq!(open, vec!["one".to_string(), "two".to_string()]);
     }
 
     /// A step written in Bengali is cut on a character, not a byte.

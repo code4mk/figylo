@@ -12,7 +12,9 @@ import assert from "node:assert/strict";
 import type { TurnEvent } from "./figycode-agent";
 import type { Block, ToolRow } from "./figycode-blocks";
 import {
+  closedPlan,
   modeAfterPlan,
+  openSteps,
   PLAN_GO_AHEAD,
   PLAN_GO_AHEAD_NO_ASKING,
   PLAN_NOT_YET,
@@ -704,6 +706,59 @@ test("a plan that could not be written keeps its row, in red", () => {
   const block = state.blocks[0];
   assert.equal(block.kind, "tool");
   assert.equal(block.kind === "tool" ? block.tool.failed : false, true);
+});
+
+test("a turn that stops with steps open marks the plan rather than adding to it", () => {
+  /*
+    The to-do bug, from the window's side. A notice underneath would be
+    a second place to read the same fact, and one of the two would go
+    stale — so it is marked on the list, which is the thing that is
+    wrong about it and is already on screen.
+  */
+  const state = play(
+    ...wrote("t1", [["read the handler", "done"], ["add the timeout", "running"]]),
+    { kind: "text", text: "Done — the timeout is in." },
+    { kind: "planOpen", open: 1, first: "add the timeout" },
+    { kind: "finished", reason: "stop" }
+  );
+
+  const todos = state.blocks.filter((block) => block.kind === "todos");
+  assert.equal(todos.length, 1, "the mark rides on the plan; it is not a block of its own");
+  assert.equal(todos[0].kind === "todos" ? todos[0].openAtEnd : undefined, 1);
+  // And nothing was marked done or undone: the window knows the work
+  // stopped, not what the model finished.
+  assert.deepEqual(todos[0].kind === "todos" ? todos[0].items : [], [
+    { text: "read the handler", status: "done" },
+    { text: "add the timeout", status: "running" },
+  ]);
+});
+
+test("writing the plan again clears the mark the last turn left on it", () => {
+  const state = play(
+    ...wrote("t1", [["one", "running"], ["two", "pending"]]),
+    { kind: "planOpen", open: 2, first: "one" },
+    { kind: "finished", reason: "stop" },
+    ...wrote("t2", [["one", "done"], ["two", "running"]])
+  );
+  const plan = state.blocks.find((block) => block.kind === "todos");
+  assert.equal(plan?.kind === "todos" ? plan.openAtEnd : 1, undefined);
+});
+
+test("looks done leaves every step done and nothing left to say about it", () => {
+  const state = play(
+    ...wrote("t1", [["one", "done"], ["two", "running"], ["three", "pending"]]),
+    { kind: "planOpen", open: 2, first: "two" }
+  );
+
+  const after = closedPlan(state.blocks);
+  const plan = after.find((block) => block.kind === "todos");
+  assert.ok(plan?.kind === "todos");
+  assert.deepEqual(
+    plan.items.map((item) => item.status),
+    ["done", "done", "done"]
+  );
+  assert.equal(plan.openAtEnd, undefined, "a finished plan has nothing open to report");
+  assert.deepEqual(openSteps(after), [], "and nothing to remind the model of");
 });
 
 test("a plan is read back out of a resumed conversation's own text", () => {
