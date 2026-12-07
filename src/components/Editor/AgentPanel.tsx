@@ -30,7 +30,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Bot, Eraser, MessageSquare, X } from "lucide-react";
+import { Bot, MessageSquare, Plus, X } from "lucide-react";
 
 import {
   agentTestRouter,
@@ -651,7 +651,25 @@ export function AgentPanel({ root, look, mention, onOpenFile, onClose }: AgentPa
             title="Start a new conversation"
             aria-label="Start a new conversation"
           >
-            <Eraser size={12} />
+            {/*
+              The same plus as everywhere else in the editor.
+
+              It was an eraser, which draws the wrong half of what this
+              does: nobody clicks it to be rid of the conversation
+              behind them, they click it to start the next one — and
+              rubbing out, next to a transcript somebody has been
+              reading, reads as destroy. A pen was worse. In an IDE a
+              pen means editing a file, which is the one thing this
+              button does not do.
+
+              A plus, because this window has already said what a plus
+              means: a new editor tab in `EditorTabs`, a new terminal
+              in `EditorTerminals`, a new one of whatever you are
+              looking at. A glyph the surface has already taught needs
+              no tooltip, and it is the quietest shape of the three
+              beside a bare ✕.
+            */}
+            <Plus size={12} />
           </button>
         )}
         <button
