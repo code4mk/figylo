@@ -15,19 +15,20 @@
  * nothing here takes one, so the screen went with the rest of the fiction.
  */
 
-import { useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   FolderOpen,
   FolderPlus,
   FolderSearch,
   MessageSquare,
   Pencil,
+  Search,
   Trash2,
   X,
 } from "lucide-react";
 import { collapseHome } from "../../services/recent-dirs";
 import { AGENT_NAME } from "../../services/figycode-prompt";
-import { Dialog } from "./FigyDialog";
+import { Dialog, Hint } from "./FigyDialog";
 import { projectLabel, type FigyProject } from "../../services/figycode-projects";
 import { formatCost, formatTokens } from "../../services/figycode-blocks";
 import { grantInWords } from "../../services/figycode-risk";
@@ -36,6 +37,7 @@ import {
   RESUME_EMPTY,
   RESUME_NOTE,
   USAGE_EMPTY,
+  USAGE_TITLE,
   cacheWord,
   conversationRow,
   usageView,
@@ -85,8 +87,17 @@ export function Welcome({
    * the composer is behind you.
    */
   inDialog?: boolean;
-  onPick: (root: string) => void;
-  onBrowse: () => void;
+  /**
+   * Switching folder, where the surface owns its folder at all.
+   *
+   * Absent in the editor's agent column, which works on whatever the
+   * editor has open: "choose one…" there would either do nothing or
+   * move the editor out from under the buffers somebody is editing.
+   * The controls are left out rather than disabled — one that can
+   * never be used here is not a state, it is clutter.
+   */
+  onPick?: (root: string) => void;
+  onBrowse?: () => void;
   onConfigure: () => void;
   onResume: () => void;
 }) {
@@ -125,10 +136,12 @@ export function Welcome({
               <span className="figy-welcome-check-detail truncate" title={root}>
                 {collapseHome(root)}
               </span>
-            ) : (
+            ) : onBrowse ? (
               <button type="button" className="figy-link" onClick={onBrowse}>
                 choose one…
               </button>
+            ) : (
+              <span className="figy-welcome-check-detail dim">none open</span>
             )}
           </div>
 
@@ -211,7 +224,7 @@ export function Welcome({
             </>
           )}
 
-          {others.length > 0 && (
+          {onPick && others.length > 0 && (
             <>
               <div className="figy-welcome-resume-head">switch to</div>
               {others.map((other) => (
@@ -232,10 +245,12 @@ export function Welcome({
             </>
           )}
 
-          <button type="button" className="figy-welcome-resume" onClick={onBrowse}>
-            <FolderSearch size={11} className="figy-welcome-resume-icon" />
-            <span className="figy-welcome-resume-title">Open another folder…</span>
-          </button>
+          {onBrowse && (
+            <button type="button" className="figy-welcome-resume" onClick={onBrowse}>
+              <FolderSearch size={11} className="figy-welcome-resume-icon" />
+              <span className="figy-welcome-resume-title">Open another folder…</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -303,12 +318,22 @@ export function ProjectDialog({
    * which a large folder takes a second or two to do.
    */
   counts: Record<string, DirCount | null>;
-  onPick: (root: string) => void;
-  onBrowse: () => void;
+  /**
+   * Switching folder, and widening what this one reaches.
+   *
+   * Absent when the surface does not own its folder — the editor's
+   * agent column works on whatever is open in the editor, and a
+   * "Choose a folder" button there would either do nothing or move the
+   * editor out from under the buffers somebody has open. The whole
+   * group is left out rather than shown disabled: a control that is
+   * never going to be usable here is not a state, it is clutter.
+   */
+  onPick?: (root: string) => void;
+  onBrowse?: () => void;
   onConfigure: () => void;
   onResume: () => void;
-  onAddDir: () => void;
-  onRemoveDir: (dir: string) => void;
+  onAddDir?: () => void;
+  onRemoveDir?: (dir: string) => void;
   onClose: () => void;
 }) {
   /*
@@ -338,14 +363,20 @@ export function ProjectDialog({
           rules={rules}
           others={others}
           earlier={earlier}
-          onPick={(picked) => {
-            onClose();
-            onPick(picked);
-          }}
-          onBrowse={() => {
-            onClose();
-            onBrowse();
-          }}
+          onPick={
+            onPick &&
+            ((picked) => {
+              onClose();
+              onPick(picked);
+            })
+          }
+          onBrowse={
+            onBrowse &&
+            (() => {
+              onClose();
+              onBrowse();
+            })
+          }
           onConfigure={() => {
             onClose();
             onConfigure();
@@ -356,7 +387,9 @@ export function ProjectDialog({
           }}
         />
 
-        {root && (
+        {/* Only where the folder set is this surface's to change. The
+            editor's column reads it and cannot add to it. */}
+        {root && onAddDir && onRemoveDir && (
           <div className="figy-extra">
             <div className="figy-extra-head">
               <span>Also reachable</span>
@@ -481,78 +514,269 @@ export function ResumeDialog({
   /* Which row is being renamed, by id. One at a time: two open boxes
      is two things that could be half-typed when the dialog closes. */
   const [editing, setEditing] = useState<string | null>(null);
+  /* Which row is being asked about before it is forgotten. */
+  const [confirming, setConfirming] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  /** The row the keyboard is on. Highlight only — it opens nothing. */
+  const [picked, setPicked] = useState<string | null>(null);
+
+  const searchRef = useRef<HTMLInputElement | null>(null);
+
+  /**
+   * The list, narrowed to what was typed.
+   *
+   * It searches the title, which in this list *is* the message: a
+   * conversation's name is its first user message, unless somebody has
+   * renamed it — in which case the name they chose is the thing they
+   * will look for. The model goes in too, because "the one I ran on
+   * the local Qwen" is how half of these get remembered.
+   */
+  const shown = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    if (!needle) return conversations;
+    return conversations.filter((one) =>
+      `${one.title} ${one.model}`.toLowerCase().includes(needle)
+    );
+  }, [conversations, query]);
+
+  /*
+    Arrow keys walk the list and Enter picks it up.
+
+    On the document and in the capture phase, like the settings dialog's
+    own handler and for the same reason: the window closes whatever
+    dialog is open on Escape from a listener of its own, and a list you
+    are typing in has its own answer for some of these keys first.
+  */
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && query) {
+        e.stopPropagation();
+        e.preventDefault();
+        setQuery("");
+        return;
+      }
+      if (editing) return;
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        if (shown.length === 0) return;
+        e.preventDefault();
+        const at = shown.findIndex((one) => one.sessionId === picked);
+        const next =
+          e.key === "ArrowDown"
+            ? Math.min(at + 1, shown.length - 1)
+            : Math.max(at < 0 ? 0 : at - 1, 0);
+        setPicked(shown[next].sessionId);
+        return;
+      }
+      if (e.key === "Enter" && picked && shown.some((one) => one.sessionId === picked)) {
+        e.preventDefault();
+        onResume(picked);
+      }
+    };
+    document.addEventListener("keydown", onKey, true);
+    return () => document.removeEventListener("keydown", onKey, true);
+  }, [editing, onResume, picked, query, shown]);
 
   return (
-    <Dialog title="Earlier in this folder" onClose={onClose}>
-      <div className="figy-dialog-body">
-        <div className="figy-dialog-note">{RESUME_NOTE}</div>
+    <Dialog
+      /*
+        Named for what you came to do, not for where the rows came from.
 
+        "Earlier in this folder" is a true sentence about the list and a
+        useless one as a title: it is an adverb and a place, so it names
+        no object and promises no action. Everything in this window is in
+        this folder — that is the window's own scope, and the footer
+        says so with a number. What this dialog is *for* is picking a
+        conversation back up, and the command that opens it is `/resume`,
+        so the title and the command now say the same word.
+      */
+      title="Resume a conversation"
+      size="list"
+      onClose={onClose}
+      footer={
+        <>
+          <span className="figy-foot-note">
+            {conversations.length === 0
+              ? RESUME_EMPTY
+              : query.trim()
+                ? `${shown.length} of ${conversations.length} shown`
+                : `${conversations.length} conversation${
+                    conversations.length === 1 ? "" : "s"
+                  } in this folder`}
+          </span>
+          <div className="figy-foot-actions">
+            <button type="button" className="figy-button" onClick={onClose}>
+              Close
+            </button>
+          </div>
+        </>
+      }
+    >
+      {/*
+        The search box above the list rather than inside the scroll.
+
+        It is the first thing a folder with forty conversations in it
+        needs, and the last thing a folder with two needs to see move —
+        so it stays put while the rows under it come and go.
+      */}
+      <div className="figy-list-head">
+        <div className="figy-tab-search">
+          <Search size={12} className="figy-tab-search-icon" />
+          <input
+            ref={searchRef}
+            className="figy-tab-search-input"
+            value={query}
+            placeholder="Search these conversations"
+            spellCheck={false}
+            autoFocus
+            aria-label="Search these conversations"
+            onChange={(e) => setQuery(e.target.value)}
+            onPaste={(e) => e.stopPropagation()}
+          />
+          {query && (
+            <button
+              type="button"
+              className="figy-tab-search-clear"
+              onClick={() => {
+                setQuery("");
+                searchRef.current?.focus();
+              }}
+              aria-label="Clear the search"
+            >
+              <X size={11} />
+            </button>
+          )}
+        </div>
+        {/* The warning that used to be three lines of prose above the
+            list, in the one place it is still true and none of the
+            places it was in the way. */}
+        <span className="figy-list-head-note">
+          Resuming is not free
+          <Hint>{RESUME_NOTE}</Hint>
+        </span>
+      </div>
+
+      <div className="figy-dialog-body">
         {conversations.length === 0 ? (
           <div className="figy-empty">{RESUME_EMPTY}</div>
+        ) : shown.length === 0 ? (
+          <div className="figy-empty">Nothing here matches &ldquo;{query.trim()}&rdquo;.</div>
         ) : (
           <div className="figy-resume-list">
-            {conversations.map((conversation) => {
+            {shown.map((conversation) => {
               /* The same title and the same meta line the editor
                  panel's list shows — it said "turns" where this said
                  "messages", about the same number. */
               const row = conversationRow(conversation);
+              const id = conversation.sessionId;
 
-              if (editing === conversation.sessionId) {
+              if (editing === id) {
                 return (
                   <RenameRow
-                    key={conversation.sessionId}
+                    key={id}
                     title={row.title}
                     onDone={(title) => {
                       setEditing(null);
-                      if (title && title !== row.title) {
-                        onRename(conversation.sessionId, title);
-                      }
+                      if (title && title !== row.title) onRename(id, title);
                     }}
                   />
                 );
               }
 
               return (
-                <div className="figy-resume-row" key={conversation.sessionId}>
-                  <button
-                    type="button"
-                    className="figy-resume-open"
-                    onClick={() => onResume(conversation.sessionId)}
-                    title={row.title}
-                  >
-                    <MessageSquare size={12} className="figy-resume-icon" />
-                    <span className="figy-resume-title truncate">{row.title}</span>
-                    <span className="figy-resume-meta">{row.meta}</span>
-                  </button>
+                <div
+                  className={`figy-resume-row ${picked === id ? "on" : ""}`}
+                  key={id}
+                  onDoubleClick={() => onResume(id)}
+                >
                   {/*
-                    Renaming, for the conversation whose name the model
-                    got wrong — or the one somebody thinks of by a name
-                    nothing in its first turn would have produced.
+                    Selects. It does not open.
 
-                    Beside "forget" rather than on the title itself: a
-                    click on the row opens the conversation, which is
-                    what a click on a row in a list of conversations
-                    should do, and a title that turned into a text box
-                    when you clicked it would cost that.
+                    It used to: the whole row was one button and a click
+                    anywhere on it re-sent the conversation, which costs
+                    real money on the first message. A list you cannot
+                    read without buying something is a list people stop
+                    opening — so picking a row now only highlights it,
+                    and the one thing that spends is a button that says
+                    what it does. Double-click still resumes, for whoever
+                    had learned the old gesture.
                   */}
                   <button
                     type="button"
-                    className="figy-iconbtn"
-                    onClick={() => setEditing(conversation.sessionId)}
-                    title="Rename this conversation"
-                    aria-label={`Rename ${row.title}`}
+                    className="figy-resume-open"
+                    onClick={() => setPicked(id)}
+                    aria-pressed={picked === id}
+                    title={row.title}
                   >
-                    <Pencil size={11} />
+                    <MessageSquare size={12} className="figy-resume-icon" />
+                    <span className="figy-resume-text">
+                      <span className="figy-resume-title truncate">{row.title}</span>
+                      <span className="figy-resume-meta">
+                        {row.meta}
+                        {conversation.model && ` · ${conversation.model}`}
+                      </span>
+                    </span>
                   </button>
-                  <button
-                    type="button"
-                    className="figy-iconbtn"
-                    onClick={() => onForget(conversation.sessionId)}
-                    title="Forget this conversation"
-                    aria-label={`Forget ${row.title}`}
-                  >
-                    <Trash2 size={11} />
-                  </button>
+
+                  {confirming === id ? (
+                    /* Asked on the row, not in a window of its own: the
+                       thing being forgotten is the line you are looking
+                       at, and a dialog over a dialog would hide it. */
+                    <div className="figy-resume-actions">
+                      <span className="figy-resume-ask">Forget it?</span>
+                      <button
+                        type="button"
+                        className="figy-button"
+                        onClick={() => setConfirming(null)}
+                      >
+                        Keep
+                      </button>
+                      <button
+                        type="button"
+                        className="figy-button danger"
+                        onClick={() => {
+                          setConfirming(null);
+                          onForget(id);
+                        }}
+                      >
+                        Forget
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="figy-resume-actions">
+                      <button
+                        type="button"
+                        className="figy-button"
+                        onClick={() => onResume(id)}
+                        title="Pick this conversation up — the first message re-sends all of it"
+                      >
+                        Resume
+                      </button>
+                      {/*
+                        Renaming, for the conversation whose name the
+                        model got wrong — or the one somebody thinks of
+                        by a name nothing in its first turn would have
+                        produced.
+                      */}
+                      <button
+                        type="button"
+                        className="figy-iconbtn"
+                        onClick={() => setEditing(id)}
+                        title="Rename this conversation"
+                        aria-label={`Rename ${row.title}`}
+                      >
+                        <Pencil size={11} />
+                      </button>
+                      <button
+                        type="button"
+                        className="figy-iconbtn danger"
+                        onClick={() => setConfirming(id)}
+                        title="Forget this conversation"
+                        aria-label={`Forget ${row.title}`}
+                      >
+                        <Trash2 size={11} />
+                      </button>
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -635,7 +859,7 @@ export function UsageDialog({ totals, onClose }: { totals: Totals; onClose: () =
 
   if (view.turns === 0) {
     return (
-      <Dialog title="Tokens and spend" onClose={onClose}>
+      <Dialog title={USAGE_TITLE} size="list" onClose={onClose}>
         <div className="figy-dialog-body">
           <div className="figy-empty">{USAGE_EMPTY}</div>
         </div>
@@ -644,29 +868,54 @@ export function UsageDialog({ totals, onClose }: { totals: Totals; onClose: () =
   }
 
   return (
-    <Dialog title="Tokens and spend" onClose={onClose}>
+    <Dialog
+      /*
+        Named for the number it leads with.
+
+        "Tokens and spend" put two things on an equal footing and led
+        with neither: the headline figure was the dollar total and the
+        token count was a footnote under the turn counter, three tiles
+        along. Tokens are what somebody opens this to see — the bill
+        follows from them, and on a local model there is no bill at
+        all and the screen was headed by `$0.00`.
+      */
+      title={USAGE_TITLE}
+      size="list"
+      onClose={onClose}
+      footer={
+        <>
+          <span className="figy-foot-note">
+            This conversation only. {view.turns} turn{view.turns === 1 ? "" : "s"} ·{" "}
+            {formatTokens(view.tokens.perTurn)} tokens a turn
+          </span>
+          <div className="figy-foot-actions">
+            <button type="button" className="figy-button" onClick={onClose}>
+              Close
+            </button>
+          </div>
+        </>
+      }
+    >
       <div className="figy-dialog-body">
         {/*
-          The two numbers somebody opened this for, before any of the
-          detail: what it has cost, and whether the cache is working.
-          Everything under them explains one or the other.
+          The number somebody opened this for, at the size of the
+          question. Everything below it is that number taken apart:
+          first how it splits, then what it cost.
         */}
-        <div className="figy-figures">
-          <div className="figy-figure">
-            <span className="figy-figure-value">{formatCost(view.total)}</span>
-            <span className="figy-figure-label">this session</span>
-            <span className="figy-figure-note">{formatCost(view.perTurn)} a turn</span>
-          </div>
-          <div className={`figy-figure ${view.healthy ? "good" : "warn"}`}>
-            <span className="figy-figure-value">{view.hitRate}%</span>
-            <span className="figy-figure-label">read from cache</span>
-            <span className="figy-figure-note">{cacheWord(totals)}</span>
-          </div>
-          <div className="figy-figure">
-            <span className="figy-figure-value">{view.turns}</span>
-            <span className="figy-figure-label">turns</span>
-            <span className="figy-figure-note">{formatTokens(totals.input)} in</span>
-          </div>
+        <div className="figy-usage-hero">
+          <span className="figy-usage-total">{formatTokens(view.tokens.all)}</span>
+          <span className="figy-usage-unit">
+            tokens
+            <Hint>
+              Everything that crossed the wire this conversation: what was sent up each
+              turn plus what came back. Input dominates, because every turn re-sends the
+              whole conversation — which is why the cached share below is where nearly all
+              of the saving is.
+            </Hint>
+          </span>
+          <span className="figy-usage-split">
+            {formatTokens(view.tokens.input)} in · {formatTokens(view.tokens.output)} out
+          </span>
         </div>
 
         {/*
@@ -702,6 +951,29 @@ export function UsageDialog({ totals, onClose }: { totals: Totals; onClose: () =
           </tbody>
         </table>
 
+        {/*
+          The three supporting figures, under the headline rather than
+          beside it: the cache rate is a verdict on the split above, and
+          the money is a consequence of the count.
+        */}
+        <div className="figy-figures">
+          <div className={`figy-figure ${view.healthy ? "good" : "warn"}`}>
+            <span className="figy-figure-value">{view.hitRate}%</span>
+            <span className="figy-figure-label">read from cache</span>
+            <span className="figy-figure-note">{cacheWord(totals)}</span>
+          </div>
+          <div className="figy-figure">
+            <span className="figy-figure-value">{formatTokens(view.tokens.fresh)}</span>
+            <span className="figy-figure-label">sent fresh</span>
+            <span className="figy-figure-note">paid for at full price</span>
+          </div>
+          <div className="figy-figure">
+            <span className="figy-figure-value">{formatCost(view.total)}</span>
+            <span className="figy-figure-label">spent</span>
+            <span className="figy-figure-note">{formatCost(view.perTurn)} a turn</span>
+          </div>
+        </div>
+
         <div className="figy-dialog-section">
           <div className="figy-dialog-section-head">Spend</div>
           <table className="figy-table figy-table-plain">
@@ -727,14 +999,38 @@ export function UsageDialog({ totals, onClose }: { totals: Totals; onClose: () =
         )}
 
         {view.verdict && (
-          <div className={`figy-card figy-notice ${view.verdict.healthy ? "info" : "warn"}`}>
-            <div className="figy-notice-main">
-              <div className="figy-notice-title">
-                <span className="figy-notice-glyph">{view.verdict.healthy ? "◔" : "!"}</span>
-                {view.verdict.value}{" "}
-                {view.verdict.healthy ? "read from cache" : "read from cache — too low"}
+          /*
+            The title said "39% read from cache — too low" and the body
+            then opened with "read from cache. Below about 70%…" — the
+            same four words twice, two lines apart, because the body was
+            written back when the title was only the figure.
+
+            The figure is already the tile above and the card is already
+            about the cache, so this names the band and explains it.
+            Three bands rather than two: 68% is a prefix that shifts now
+            and again, 4% is the conversation being re-sent whole, and
+            the thing to go and look at is different.
+
+            Its own card, not the transcript's `figy-notice`. That one
+            is a three-column grid — a 16px glyph gutter, the text, and
+            a trailing slot — drawn for *one line the window said*
+            between two tool rows. This borrowed the class but nested
+            the glyph inside the text block, so `figy-notice-main`
+            landed in the 16px column and the whole paragraph wrapped
+            one character to a line, several hundred lines of it. A
+            card three sentences tall was never that row and should not
+            have been wearing its clothes.
+          */
+          <div className={`figy-verdict ${view.verdict.band}`}>
+            <span className="figy-verdict-glyph">
+              {view.verdict.band === "good" ? "◔" : "!"}
+            </span>
+            <div className="figy-verdict-main">
+              <div className="figy-verdict-title">
+                {view.verdict.headline}
+                <span className="figy-verdict-at">{view.verdict.value} cached</span>
               </div>
-              <div className="figy-notice-body">{view.verdict.text}</div>
+              <p className="figy-verdict-text">{view.verdict.text}</p>
             </div>
           </div>
         )}

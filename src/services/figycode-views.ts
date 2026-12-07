@@ -96,6 +96,20 @@ export function screenFor(name: string): Screen | "clear" | null {
  * by anything before it changing. A list in any other order is a list
  * that cannot be reasoned about.
  */
+/**
+ * Named for the thing, not for the command.
+ *
+ * "Context" on its own is a word with three meanings in this window and
+ * none of them a noun somebody would look for. What the screen is about
+ * is the model's context window — how much of it the next message will
+ * fill, and with what.
+ *
+ * Here rather than in the component because the editor panel's sheet is
+ * the same view under its own heading, and the two drifting apart is the
+ * bug `contextView` exists to prevent.
+ */
+export const CONTEXT_TITLE = "Context window";
+
 export const CONTEXT_PARTS = [
   {
     key: "tools",
@@ -149,8 +163,26 @@ export interface ContextView {
   percent: number | null;
   parts: Part[];
   heaviest: { name: string; tokens: number; share: number }[];
-  /** The lines of fact under the breakdown, in order. */
-  facts: string[];
+  /**
+   * What is in the window besides tokens, as figures rather than prose.
+   *
+   * These were three sentences strung together with middle dots —
+   * *"24 messages · 8 from you · 2 pictures · gpt-5.6"* — which is a
+   * paragraph pretending to be a readout. Nothing in it could be
+   * scanned, nothing lined up with anything, and a reader looking for
+   * one of the four had to parse the other three to find it. A label
+   * and a value each, so the screen can lay them out in a row.
+   */
+  facts: { label: string; value: string }[];
+  /**
+   * The one thing on this screen that has to be said in words.
+   *
+   * The parts are characters over four and `measured` is the
+   * provider's own count for one request. They will not agree, and
+   * scaling the parts until they did would make the sum honest and
+   * every part a lie — so the screen admits it instead.
+   */
+  caveat: string;
   /** Why the heaviest list is worth reading. */
   heaviestNote: string;
 }
@@ -181,35 +213,47 @@ export function contextView(context: ContextBreakdown): ContextView {
       "Each of these is re-sent with every later message. A 3k result on turn three of a " +
       "thirty-turn session is about 80k input tokens.",
     facts: [
-      `${context.messages} message${context.messages === 1 ? "" : "s"} · ${
-        context.turns
-      } from you${
-        context.images > 0
-          ? ` · ${context.images} picture${context.images === 1 ? "" : "s"}`
-          : ""
-      } · ${context.model || "no model"}`,
+      {
+        label: "Messages",
+        value: `${context.messages} · ${context.turns} from you`,
+      },
       /*
         What the picker did, said here and nowhere else.
 
         A router that cannot be reached offers everything and says
         nothing during the turn, which is the right behaviour and makes
         "narrowed", "switched off" and "not running" identical from the
-        transcript. This line is the difference.
+        transcript. This figure is the difference.
       */
-      `${context.toolsOffered} of ${context.toolsTotal} tools offered${
-        context.picker ? ` · picker: ${context.picker}` : " · no tool picker"
-      }`,
-      /*
-        Said rather than hidden. The parts are an estimate at four
-        characters a token; the provider's own count for the last
-        request is the real number, and they will not agree.
-      */
-      context.measured > 0
-        ? `The last request measured ${formatTokens(
-            context.measured
-          )}. The breakdown above is an estimate.`
-        : "An estimate at four characters a token, until the first turn is measured.",
+      {
+        label: "Tools offered",
+        value: `${context.toolsOffered} of ${context.toolsTotal}${
+          context.picker ? ` · ${context.picker}` : ""
+        }`,
+      },
+      /* Only when there are any: a row reading "Pictures 0" is a row
+         somebody reads and learns nothing from. */
+      ...(context.images > 0
+        ? [
+            {
+              label: context.images === 1 ? "Picture" : "Pictures",
+              value: String(context.images),
+            },
+          ]
+        : []),
+      {
+        label: "Last request",
+        /* The exact figure, labelled as the one measurement on a screen
+           of estimates — it was buried in the middle of a sentence
+           explaining itself. */
+        value: context.measured > 0 ? formatTokens(context.measured) : "not yet measured",
+      },
+      { label: "Model", value: context.model || "none" },
     ],
+    caveat:
+      context.measured > 0
+        ? "The breakdown above is an estimate at four characters a token. Only the last request's figure is the provider's own count, so the two will not add up."
+        : "An estimate at four characters a token, until the first turn is measured.",
   };
 }
 
@@ -225,6 +269,28 @@ export interface UsageView {
   /** The model and the tools together, which is what was spent. */
   total: number;
   perTurn: number;
+  /**
+   * The token figures, totalled once.
+   *
+   * Both screens were computing these from `totals` by hand at the
+   * point of use — `formatTokens(totals.input)` in one place,
+   * `input - cached` in another — which is how the window came to show
+   * input as "the tokens" and the panel to show the same number under
+   * a different word. They are the headline of the usage screen now,
+   * so they are worked out where every other figure on it is.
+   */
+  tokens: {
+    /** Everything that crossed the wire: sent and written back. */
+    all: number;
+    input: number;
+    output: number;
+    /** The part of input the provider served from its cache. */
+    cached: number;
+    /** The part of input it had not seen before. */
+    fresh: number;
+    /** `all` over the turns, for the figure under the headline. */
+    perTurn: number;
+  };
   hitRate: number;
   /** Below about 70 over a long session is a bug, not a tuning chance. */
   healthy: boolean;
@@ -233,7 +299,7 @@ export interface UsageView {
   /** The model, the tools, and the total — kept apart on purpose. */
   spend: { key: string; label: string; note?: string; cost: number; total?: boolean }[];
   /** The verdict on the cache, once there is enough session to judge. */
-  verdict: { value: string; healthy: boolean; text: string } | null;
+  verdict: CacheVerdict | null;
   /** The early warning, when there is one. */
   largest: { tokens: number; note: string } | null;
 }
@@ -242,12 +308,23 @@ export function usageView(totals: Totals): UsageView {
   const fresh = Math.max(0, totals.input - totals.cached);
   const all = Math.max(1, totals.input + totals.output);
   const total = totals.costUsd + totals.toolCostUsd;
-  const healthy = totals.hitRate >= 70;
+  const band = cacheBand(totals.hitRate);
+  const healthy = band === "good";
+
+  const allTokens = totals.input + totals.output;
 
   return {
     turns: totals.turns,
     total,
     perTurn: totals.turns > 0 ? total / totals.turns : 0,
+    tokens: {
+      all: allTokens,
+      input: totals.input,
+      output: totals.output,
+      cached: totals.cached,
+      fresh,
+      perTurn: totals.turns > 0 ? Math.round(allTokens / totals.turns) : 0,
+    },
     hitRate: totals.hitRate,
     healthy,
     flow: [
@@ -284,10 +361,10 @@ export function usageView(totals: Totals): UsageView {
       totals.turns > 2
         ? {
             value: `${totals.hitRate}%`,
+            band,
             healthy,
-            text: healthy
-              ? "read from cache — most of each turn's input is not being re-sent, which is where nearly all of the saving is."
-              : "read from cache. Below about 70% over a long conversation means something is changing the start of the request between turns — the tool list and the system prompt are the usual culprits.",
+            headline: CACHE_HEADLINE[band],
+            text: CACHE_TEXT[band],
           }
         : null,
     /*
@@ -308,9 +385,70 @@ export function usageView(totals: Totals): UsageView {
 export const USAGE_EMPTY = "Nothing has been sent yet.";
 
 /** How healthy a cache rate reads, in one word. Both screens. */
+/**
+ * How well the cache is doing, as a band rather than a boolean.
+ *
+ * It used to be one line at 70%: above it the screen said nothing
+ * useful and below it the screen said *too low* and gave one
+ * explanation, the same one at 68% and at 4%. Those are not the same
+ * situation. Sixty-eight per cent is a prefix that shifts now and
+ * again — a tool the picker added, a system prompt with a clock in it.
+ * Four per cent is a conversation being re-sent whole every turn, and
+ * the thing to go and look at is different.
+ *
+ * Three bands, because three is what the advice splits into. A fourth
+ * would be a shade of the same sentence.
+ */
+export type CacheBand = "good" | "low" | "bad";
+
+export interface CacheVerdict {
+  value: string;
+  band: CacheBand;
+  /** Kept: `good` is the old `healthy`, and two screens tint by it. */
+  healthy: boolean;
+  /** The short form, for the title of the card. */
+  headline: string;
+  /**
+   * The explanation. It does **not** open with "read from cache" — the
+   * card's own title said that, so the screen read *"39% read from
+   * cache — too low"* and then *"read from cache. Below about 70%…"*,
+   * which is the same four words twice in two lines.
+   */
+  text: string;
+}
+
+/** The band alone, for the places that only tint. */
+export function cacheBand(hitRate: number): CacheBand {
+  if (hitRate >= 70) return "good";
+  return hitRate >= 40 ? "low" : "bad";
+}
+
+const CACHE_HEADLINE: Record<CacheBand, string> = {
+  good: "The cache is doing its job",
+  low: "The cache is slipping",
+  bad: "Almost nothing is being cached",
+};
+
+const CACHE_TEXT: Record<CacheBand, string> = {
+  good:
+    "Most of each turn's input is served from the provider's cache instead of being sent " +
+    "again, which is where nearly all of the saving is. Cached input is usually around a " +
+    "tenth of the price of fresh input.",
+  low:
+    "Something is changing the start of the request between turns, so the provider can only " +
+    "match part of it. The usual causes are a tool list that grew mid-conversation and a " +
+    "system prompt with something variable in it — a clock, a file list, a token count.",
+  bad:
+    "Nearly the whole conversation is being sent fresh every turn, at full price. Something " +
+    "is rewriting the very start of the request: a tool the picker added mid-session, a " +
+    "system prompt that embeds something which changes, or a model switch — a different " +
+    "provider has never seen this conversation and has nothing to match.",
+};
+
+/** The one word under the figure. Same bands, same line. */
 export function cacheWord(totals: Totals): string {
-  if (totals.hitRate >= 70) return "healthy";
-  return totals.turns > 2 ? "too low" : "early days";
+  if (totals.turns <= 2 && totals.hitRate < 70) return "early days";
+  return { good: "healthy", low: "slipping", bad: "barely hitting" }[cacheBand(totals.hitRate)];
 }
 
 /* ─── /tools ──────────────────────────────────────────────────────────────── */
@@ -470,3 +608,40 @@ export const RESUME_NOTE =
   "for — the provider's cache is keyed on a prefix it saw minutes ago, not days.";
 
 export const RESUME_EMPTY = "Nothing has been asked in this folder yet.";
+
+/* ─── /usage ──────────────────────────────────────────────────────────────── */
+
+/**
+ * Named for the number it leads with.
+ *
+ * "Tokens and spend" put two things on an equal footing and led with
+ * neither — the headline was the dollar total and the token count was
+ * a footnote under the turn counter. Tokens are what somebody opens
+ * this to see: the bill follows from them, and against a local model
+ * there is no bill at all, so the screen was headed by `$0.00`.
+ *
+ * Here rather than in the component because the editor panel's sheet
+ * is the same view under its own heading, and the two drifting apart
+ * is the bug `usageView` was written to end.
+ */
+export const USAGE_TITLE = "Token usage";
+
+/**
+ * A session that has not spent anything yet.
+ *
+ * Shared because both surfaces need one and both had their own: the
+ * window's was a module constant at the foot of `FigyCodeModal` and
+ * the panel reached the same place by never rendering the view at all.
+ * `usageView` turns this into the empty state, so there is one
+ * definition of "nothing has happened yet" rather than two.
+ */
+export const EMPTY_TOTALS: Totals = {
+  turns: 0,
+  input: 0,
+  cached: 0,
+  output: 0,
+  costUsd: 0,
+  toolCostUsd: 0,
+  hitRate: 0,
+  largestToolResult: 0,
+};

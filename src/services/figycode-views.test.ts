@@ -21,6 +21,7 @@ import { COMMANDS } from "./figycode-blocks";
 import {
   COMMAND_SCREEN,
   CONTEXT_PARTS,
+  CONTEXT_TITLE,
   cacheWord,
   contextView,
   conversationRow,
@@ -28,6 +29,8 @@ import {
   toolsView,
   screenFor,
   usageView,
+  USAGE_TITLE,
+  cacheBand,
   when,
 } from "./figycode-views";
 
@@ -197,15 +200,24 @@ test("the shares are of the window when there is one and of the parts when there
 
 /* ─── The three lines of fact ─────────────────────────────────────────────── */
 
+/** The value filed under a label, or `undefined` if there is no such fact. */
+function fact(view: { facts: { label: string; value: string }[] }, label: string) {
+  return view.facts.find((one) => one.label === label)?.value;
+}
+
 test("the facts say the message count, the tools offered and which number is exact", () => {
-  // The panel was missing two of these entirely, because they were
-  // three hand-written spans in the window rather than a list.
-  const facts = contextView(breakdown()).facts;
-  assert.equal(facts.length, 3);
-  assert.match(facts[0], /9 messages · 4 from you · gpt-5\.4-nano/);
-  assert.match(facts[1], /24 of 24 tools offered · no tool picker/);
+  /*
+    Labelled figures rather than a sentence of middle dots. They read
+    "9 messages · 4 from you · gpt-5.4-nano" once, which is a paragraph
+    pretending to be a readout: nothing lined up with anything, and
+    finding one of the four meant reading the other three.
+  */
+  const view = contextView(breakdown());
+  assert.equal(fact(view, "Messages"), "9 · 4 from you");
+  assert.equal(fact(view, "Tools offered"), "24 of 24");
+  assert.equal(fact(view, "Model"), "gpt-5.4-nano");
   // `formatTokens` drops the decimal above 10k — see its own tests.
-  assert.match(facts[2], /measured 12k/);
+  assert.equal(fact(view, "Last request"), "12k");
 });
 
 test("a picker that narrowed says so, here and nowhere else", () => {
@@ -214,18 +226,41 @@ test("a picker that narrowed says so, here and nowhere else", () => {
     during the turn, which is right and makes "narrowed", "switched
     off" and "not running" identical from the transcript.
   */
-  const facts = contextView(breakdown({ toolsOffered: 5, picker: "jev-latest" })).facts;
-  assert.match(facts[1], /5 of 24 tools offered · picker: jev-latest/);
+  const view = contextView(breakdown({ toolsOffered: 5, picker: "jev-latest" }));
+  assert.equal(fact(view, "Tools offered"), "5 of 24 · jev-latest");
 });
 
 test("pictures are counted in the facts only when there are some", () => {
-  assert.doesNotMatch(contextView(breakdown()).facts[0], /picture/);
-  assert.match(contextView(breakdown({ images: 2, imageTokens: 2200 })).facts[0], /2 pictures/);
-  assert.match(contextView(breakdown({ images: 1, imageTokens: 1100 })).facts[0], /1 picture/);
+  // A row reading "Pictures 0" is a row somebody reads and learns
+  // nothing from, so the fact is absent rather than zero.
+  assert.equal(fact(contextView(breakdown()), "Pictures"), undefined);
+  assert.equal(fact(contextView(breakdown({ images: 2, imageTokens: 2200 })), "Pictures"), "2");
+  assert.equal(fact(contextView(breakdown({ images: 1, imageTokens: 1100 })), "Picture"), "1");
 });
 
 test("before the first turn the estimate is named as an estimate", () => {
-  assert.match(contextView(breakdown({ measured: 0 })).facts[2], /until the first turn is measured/);
+  const early = contextView(breakdown({ measured: 0 }));
+  assert.match(early.caveat, /until the first turn is measured/);
+  assert.equal(fact(early, "Last request"), "not yet measured");
+});
+
+test("once there is a measurement, the caveat says the two will not agree", () => {
+  /*
+    The parts are characters over four and `measured` is the provider's
+    own count for one request. Scaling the parts until they summed to
+    it would make the total honest and every part a lie, so the screen
+    admits it instead — in one place, as a caveat, rather than as the
+    third of three sentences run together in a footer.
+  */
+  const caveat = contextView(breakdown()).caveat;
+  assert.match(caveat, /estimate at four characters a token/);
+  assert.match(caveat, /will not add up/);
+});
+
+test("the context screen is named for the thing, not for the command", () => {
+  // "Context" alone is a word with three meanings in this window and
+  // none of them a noun anybody would go looking for.
+  assert.equal(CONTEXT_TITLE, "Context window");
 });
 
 /* ─── Spend ───────────────────────────────────────────────────────────────── */
@@ -274,6 +309,45 @@ test("the per-turn figure does not divide by zero", () => {
   assert.equal(usageView(totals({ turns: 0 })).perTurn, 0);
 });
 
+/*
+  The headline, and the three places it used to be worked out by hand.
+
+  Both screens computed their own token figures at the point of use —
+  `formatTokens(totals.input)` on one and `input - cached` on the
+  other — which is how the window came to call input "the tokens"
+  while the panel called the same number something else. They come
+  from the view now, so the test is on the view.
+*/
+test("the token total is everything that crossed the wire, both ways", () => {
+  const view = usageView(totals());
+  assert.equal(view.tokens.all, 42_000, "input and output together");
+  assert.equal(view.tokens.input, 40_000);
+  assert.equal(view.tokens.output, 2_000);
+});
+
+test("cached and fresh are the two halves of input, and fresh is the remainder", () => {
+  const view = usageView(totals());
+  assert.equal(view.tokens.cached, 32_000);
+  assert.equal(view.tokens.fresh, 8_000);
+  assert.equal(view.tokens.cached + view.tokens.fresh, view.tokens.input);
+  // The same clamp the flow has: a backend that reports more cached
+  // than input must not produce a negative headline.
+  assert.equal(usageView(totals({ input: 100, cached: 500 })).tokens.fresh, 0);
+});
+
+test("tokens a turn is whole, and does not divide by zero", () => {
+  assert.equal(usageView(totals()).tokens.perTurn, 7_000);
+  assert.equal(usageView(totals({ turns: 0 })).tokens.perTurn, 0);
+  // Rounded, because "6,999.83 tokens a turn" is a figure nobody reads.
+  assert.equal(usageView(totals({ turns: 4 })).tokens.perTurn, 10_500);
+});
+
+test("the usage screen is named for the figure it leads with", () => {
+  // It was "Tokens and spend", which led with neither — the headline
+  // was the dollar total, which reads as $0.00 against a local model.
+  assert.equal(USAGE_TITLE, "Token usage");
+});
+
 /* ─── The cache verdict ───────────────────────────────────────────────────── */
 
 test("the verdict waits until there is a session to judge", () => {
@@ -289,8 +363,71 @@ test("seventy per cent is the line, and the words agree with it", () => {
   assert.equal(usageView(totals({ hitRate: 70 })).healthy, true);
   assert.equal(usageView(totals({ hitRate: 69 })).healthy, false);
   assert.equal(cacheWord(totals({ hitRate: 80 })), "healthy");
-  assert.equal(cacheWord(totals({ hitRate: 20, turns: 9 })), "too low");
+  assert.equal(cacheWord(totals({ hitRate: 55, turns: 9 })), "slipping");
+  assert.equal(cacheWord(totals({ hitRate: 20, turns: 9 })), "barely hitting");
   assert.equal(cacheWord(totals({ hitRate: 20, turns: 1 })), "early days");
+});
+
+/*
+  Three bands, because three is what the advice splits into.
+
+  It was one line at 70%, so the screen gave the same sentence at 68%
+  and at 4%. Those are not the same situation: a prefix that shifts now
+  and again is a tool list or a clock in the system prompt, and a
+  conversation being re-sent whole is the start of the request being
+  rewritten — usually a model switch, where the new provider has never
+  seen any of it.
+*/
+test("the cache has three bands, divided at seventy and forty", () => {
+  assert.equal(cacheBand(100), "good");
+  assert.equal(cacheBand(70), "good");
+  assert.equal(cacheBand(69), "low");
+  assert.equal(cacheBand(40), "low");
+  assert.equal(cacheBand(39), "bad");
+  assert.equal(cacheBand(0), "bad");
+});
+
+test("each band gets its own verdict, and they are all different", () => {
+  const at = (hitRate: number) => usageView(totals({ hitRate, turns: 9 })).verdict;
+  const good = at(85);
+  const low = at(55);
+  const bad = at(12);
+
+  assert.equal(good?.band, "good");
+  assert.equal(low?.band, "low");
+  assert.equal(bad?.band, "bad");
+
+  const texts = [good?.text, low?.text, bad?.text];
+  assert.equal(new Set(texts).size, 3, "one explanation per band, not one shared");
+  assert.equal(
+    new Set([good?.headline, low?.headline, bad?.headline]).size,
+    3,
+    "and one headline each"
+  );
+
+  // Only the top band is tinted as fine. `healthy` is what two screens
+  // colour by, and it has to keep meaning "nothing to do here".
+  assert.equal(good?.healthy, true);
+  assert.equal(low?.healthy, false);
+  assert.equal(bad?.healthy, false);
+});
+
+test("a verdict does not say what the title beside it already said", () => {
+  /*
+    The card read "39% read from cache — too low" and then, two lines
+    down, "read from cache. Below about 70%…". The body was written
+    when the title was only the figure, and nothing caught it when the
+    title grew.
+  */
+  for (const hitRate of [85, 55, 12]) {
+    const verdict = usageView(totals({ hitRate, turns: 9 })).verdict;
+    assert.doesNotMatch(
+      verdict?.text ?? "",
+      /^read from cache/i,
+      `the ${verdict?.band} text opens by repeating its own title`
+    );
+    assert.doesNotMatch(verdict?.headline ?? "", /%/, "the headline is words, not the figure");
+  }
 });
 
 test("the largest result is reported only when there is one", () => {

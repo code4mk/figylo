@@ -71,7 +71,6 @@ import {
   agentTestRouter,
   settingsFrom,
   type AgentSettings,
-  type Totals,
 } from "../../services/figycode-agent";
 import { ModelBar, PlanBar, Transcript, useDensity, useModelChange } from "./FigyBlocks";
 import { planStrip } from "../../services/figycode-blocks";
@@ -97,7 +96,7 @@ import { AGENT_NAME, SYSTEM_PROMPT } from "../../services/figycode-prompt";
 import { ContextDialog } from "./FigyContext";
 import { ToolsDialog } from "./FigyTools";
 import { useAgentSurface } from "./useAgentSurface";
-import { screenFor, type Screen } from "../../services/figycode-views";
+import { EMPTY_TOTALS, screenFor, type Screen } from "../../services/figycode-views";
 
 export interface FigyCodeModalProps {
   visible: boolean;
@@ -1418,12 +1417,15 @@ export function FigyCodeModal({
             dialog === "settings" ? "on" : ""
           } shrink-0`}
           onClick={() => show("settings")}
-          title="Models, keys, limits and the permission mode"
+          /* Not the app's Settings, which is a different window off the
+             native menu. This one is the harness: models, keys, tools
+             and what a conversation may spend. */
+          title="The harness: models, keys, tools and limits"
           aria-haspopup="dialog"
           aria-expanded={dialog === "settings"}
         >
           <Settings2 size={11} className="shrink-0" />
-          <span>Settings</span>
+          <span>Harness</span>
         </button>
 
 {/*
@@ -1490,13 +1492,8 @@ export function FigyCodeModal({
           key={`${status.models.length}|${status.active ?? ""}|${status.model}`}
           status={status}
           surface={SURFACE}
-          mode={mode}
-          earlier={past.length}
-          rules={rules?.name ?? null}
-          onMode={setMode}
           onSave={saveSettings}
           onTest={() => agentTestRouter(SURFACE)}
-          onCommand={command}
           onClose={() => setDialog(null)}
         />
       )}
@@ -1512,7 +1509,7 @@ export function FigyCodeModal({
       )}
 
       {dialog === "usage" && (
-        <UsageDialog totals={totals ?? emptyTotals} onClose={() => setDialog(null)} />
+        <UsageDialog totals={totals ?? EMPTY_TOTALS} onClose={() => setDialog(null)} />
       )}
 
       {dialog === "context" && (
@@ -1592,13 +1589,3 @@ export function FigyCodeModal({
   );
 }
 
-const emptyTotals: Totals = {
-  turns: 0,
-  input: 0,
-  cached: 0,
-  output: 0,
-  costUsd: 0,
-  toolCostUsd: 0,
-  hitRate: 0,
-  largestToolResult: 0,
-};

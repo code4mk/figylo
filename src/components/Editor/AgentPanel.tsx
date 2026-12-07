@@ -52,7 +52,7 @@ import {
   withContext,
   type EditorContext,
 } from "../../services/figycode-panel";
-import { screenFor, type Screen } from "../../services/figycode-views";
+import { EMPTY_TOTALS, screenFor, type Screen } from "../../services/figycode-views";
 import { projectLabel } from "../../services/figycode-projects";
 import { ModelBar, PlanBar, Transcript, useDensity, useModelChange } from "../FigyCode/FigyBlocks";
 import { openTarget } from "../../services/figycode-open";
@@ -67,7 +67,26 @@ import {
 import { Background } from "../FigyCode/FigyBackground";
 import { ModelPicker } from "../FigyCode/FigyModelPicker";
 import { useAgentSurface } from "../FigyCode/useAgentSurface";
-import { PanelSheet, type Sheet } from "./AgentPanelSheets";
+/*
+  The window's dialogs, not a second set of this column's own.
+
+  There was a second set — `AgentPanelSheets.tsx`, six screens and a
+  switcher, about a thousand lines — written because a dialog does not
+  fit in a 320px column. True, and the wrong conclusion: what does not
+  fit is the column, so the dialog leaves it. `FloatingDialogs` is how,
+  and the file is gone. If this column ever wants a screen the window
+  does not have, the screen belongs in `FigyCode/`, not here.
+*/
+import { FloatingDialogs } from "../FigyCode/FigyDialog";
+import { SettingsDialog } from "../FigyCode/FigySettings";
+import { ContextDialog } from "../FigyCode/FigyContext";
+import { ToolsDialog } from "../FigyCode/FigyTools";
+import {
+  PermissionsDialog,
+  ProjectDialog,
+  ResumeDialog,
+  UsageDialog,
+} from "../FigyCode/FigyScreens";
 
 /** This is the `panel` surface; the FigyCode window is the other. */
 const SURFACE = "panel" as const;
@@ -116,7 +135,7 @@ export interface AgentPanelProps {
 export function AgentPanel({ root, look, mention, onOpenFile, onClose }: AgentPanelProps) {
   const scroll = useRef<HTMLDivElement>(null);
   /** Which compact screen is over the transcript, if any. */
-  const [sheet, setSheet] = useState<Sheet>(null);
+  const [sheet, setSheet] = useState<Screen | null>(null);
   /**
    * Whether the whole of the proposal is open over the column.
    *
@@ -177,7 +196,6 @@ export function AgentPanel({ root, look, mention, onOpenFile, onClose }: AgentPa
     complete,
     insert,
     enter,
-    notice,
     jobs,
     stopJob,
     openJob,
@@ -704,53 +722,92 @@ export function AgentPanel({ root, look, mention, onOpenFile, onClose }: AgentPa
       </div>
 
       {/*
-        One screen at a time, over the transcript rather than beside it.
+        The window's dialogs, floated over the app.
 
-        The window can afford a dialog in front of a 960px transcript.
-        Here the sheet *is* the column while it is open, and Escape
-        closes it — which is why Escape checks for it first.
+        These were six screens of this column's own — `PanelSheet`, a
+        switcher and about a thousand lines — built on the reasoning
+        that a dialog cannot fit in 320px. That was true and the
+        conclusion was wrong: what does not fit is the *column*, so the
+        dialog should leave it. `FloatingDialogs` lifts them to the
+        viewport, where they have the same room the window's have.
+
+        What that buys is not tidiness. It is that there was one agent
+        with two designs for every screen it has — two spend views, two
+        context breakdowns, two model pickers — and every improvement
+        to one of them was a thing that silently failed to happen to
+        the other. `contextView` and `usageView` exist because those
+        two had already drifted on the numbers; this is the same fix
+        applied one level up, to the pixels.
       */}
-      {sheet && (
-        <PanelSheet
-          sheet={sheet}
-          onView={show}
-          context={context}
-          totals={totals}
-          past={past}
-          status={status}
-          tools={tools}
-          root={root}
-          index={index}
-          rules={rules}
-          onResume={(id) => void resume(id).then(() => setSheet(null))}
-          onRename={renameConversation}
-          onForget={forgetConversation}
-          /*
-            Picking a model leaves the sheet open.
+      <FloatingDialogs>
+        {sheet === "settings" && (
+          <SettingsDialog
+            /* Remounted when what is stored changes, so the draft
+               starts from the saved state rather than from whatever
+               was on screen last time. */
+            key={`${status.models.length}|${status.active ?? ""}|${status.model}`}
+            status={status}
+            surface={SURFACE}
+            onSave={(next: AgentSettings) => saveSettings(next, true)}
+            onTest={() => agentTestRouter(SURFACE)}
+            onClose={() => setSheet(null)}
+          />
+        )}
 
-            It used to close, which was right when this was five
-            one-shot screens and wrong now it is a place: the save is
-            quiet, so closing left somebody looking at a transcript
-            with no sign anything had happened. Staying put, the row
-            lights and that *is* the confirmation.
-          */
-          onPick={(next: AgentSettings) => void saveSettings(next, true)}
-          onTest={() => agentTestRouter(SURFACE)}
-          /*
-            A notice lands in the transcript, which is *behind* the
-            sheet — so anything that answers with one has to put the
-            transcript back first. Otherwise the router check is a
-            button that visibly does nothing.
-          */
-          onNotice={(one) => {
-            setSheet(null);
-            notice(one);
-          }}
-          onClose={() => setSheet(null)}
-          grants={grants}
-          onRevoke={revokeGrant}
-        />
-      )}
+        {sheet === "context" && (
+          <ContextDialog context={context} onClose={() => setSheet(null)} />
+        )}
+
+        {sheet === "usage" && (
+          <UsageDialog totals={totals ?? EMPTY_TOTALS} onClose={() => setSheet(null)} />
+        )}
+
+        {sheet === "tools" && (
+          <ToolsDialog tools={tools} context={context} onClose={() => setSheet(null)} />
+        )}
+
+        {sheet === "resume" && (
+          <ResumeDialog
+            conversations={past}
+            onResume={(id) => void resume(id).then(() => setSheet(null))}
+            onRename={renameConversation}
+            onForget={forgetConversation}
+            onClose={() => setSheet(null)}
+          />
+        )}
+
+        {sheet === "permissions" && (
+          <PermissionsDialog
+            root={root}
+            grants={grants}
+            onRevoke={revokeGrant}
+            onClose={() => setSheet(null)}
+          />
+        )}
+
+        {sheet === "project" && (
+          <ProjectDialog
+            root={root}
+            index={index}
+            model={status.model}
+            configured={configured}
+            rules={rules}
+            /*
+              No folder switching from here, which is why those props
+              are optional now. This column works on whatever the
+              editor has open — changing it from a dialog would move
+              the editor out from under the buffers somebody is in.
+            */
+            others={[]}
+            earlier={past.length}
+            extraDirs={[]}
+            counts={{}}
+            onConfigure={() => show("settings")}
+            onResume={() => show("resume")}
+            onClose={() => setSheet(null)}
+          />
+        )}
+      </FloatingDialogs>
 
       {/* The same dialog the window opens, and it fits: `.figy-dialog`
           is `min(560px, 100%)`, so at 320px it is the column. */}

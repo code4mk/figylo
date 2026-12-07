@@ -395,13 +395,28 @@ export function ToolCall({
           The target is the fallback rather than the preference: an
           older backend sends no reason, and a row with an empty
           middle is worse than a row showing a path.
+
+          ## Both are in the DOM, and only one is ever on screen
+
+          The fallback used to be a `?:`, so a row with a reason had
+          no target in it at all. That is fine until the column gets
+          narrow — and at 520px the stylesheet hides the reason,
+          because prose is the first thing a cramped row should give
+          up. Together those two rules met in the middle: in the
+          editor's panel, every `Bash` row with a reason rendered its
+          verb, its counts, and nothing between them. The command was
+          not truncated, it was never there to truncate.
+
+          So both are rendered and CSS picks. Wide rows show the
+          reason and hide `.spare`; narrow rows do the reverse and
+          fall back to the fact, which is the trade the container
+          query was always describing.
         */}
         <span className="figy-tool-what">
-          {tool.why ? (
-            <span className="figy-tool-why">{tool.why}</span>
-          ) : (
-            tool.target && <span className="figy-tool-target">{tool.target}</span>
+          {tool.target && (
+            <span className={`figy-tool-target ${tool.why ? "spare" : ""}`}>{tool.target}</span>
           )}
+          {tool.why && <span className="figy-tool-why">{tool.why}</span>}
 
           {/*
             Allowed by something you said earlier.

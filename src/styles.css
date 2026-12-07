@@ -14070,6 +14070,18 @@ body > .cm-api-completions .cm-completionDetail {
 }
 
 /*
+  The target that is standing by behind a reason.
+
+  Rendered, not displayed: the row prefers the model's sentence while
+  there is room for it, and keeps the command in the DOM so the
+  narrow-width rule below has something to fall back to. Without this
+  pair the two rules cancelled — see `figy-tool-what` in `FigyBlocks`.
+*/
+.figy-tool-target.spare {
+  display: none;
+}
+
+/*
   The reason, in the model's own words — and now the whole of what
   the row says it is doing.
 
@@ -14475,7 +14487,9 @@ body > .cm-api-completions .cm-completionDetail {
   The order of loss, and the reason for each:
 
     1. The reason (`why`). Prose, and the only thing on a row that is
-       the model's opinion rather than a fact.
+       the model's opinion rather than a fact — and the command or
+       path it was covering takes the room back, so the column never
+       empties out.
     2. The author on a commit. Most repositories an agent touches have
        one or two, and the date answers "is this recent" on its own.
     3. The scale's count. The caret stays: it is the affordance, and a
@@ -14486,6 +14500,11 @@ body > .cm-api-completions .cm-completionDetail {
 @container transcript (max-width: 520px) {
   .figy-tool-why {
     display: none;
+  }
+
+  /* And the fact it was standing in front of comes back out. */
+  .figy-tool-target.spare {
+    display: block;
   }
 
   /* Tighter columns: eight characters of verb is a quarter of this
@@ -15969,20 +15988,41 @@ a.figy-view-page-url:hover {
 
 .figy-button {
   height: 28px;
-  padding: 0 12px;
+  padding: 0 13px;
   border: 1px solid var(--ft-border);
-  border-radius: 8px;
+  border-radius: 7px;
   background: var(--ft-elevated);
   color: var(--ft-text);
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
   font-size: 11.5px;
   font-weight: 600;
+  white-space: nowrap;
   cursor: pointer;
-  transition: background 0.12s ease, border-color 0.12s ease;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease,
+    opacity 0.12s ease;
 }
 
-.figy-button:hover {
+.figy-button:hover:not(:disabled) {
   border-color: var(--ft-text-muted);
+}
+
+.figy-button:focus-visible {
+  outline: none;
+  border-color: rgb(var(--ft-accent-rgb) / 0.6);
+  box-shadow: 0 0 0 3px rgb(var(--ft-accent-rgb) / 0.16);
+}
+
+/*
+  Dimmed rather than hidden, which is the whole point of Apply.
+
+  A button that appears when there is something to write and vanishes
+  when there is not is a button nobody learns the position of. Greyed,
+  it is a readout: it says whether this dialog is holding anything
+  back, from across the room and without reading the footer.
+*/
+.figy-button:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
 
 .figy-button.primary {
@@ -15991,8 +16031,30 @@ a.figy-view-page-url:hover {
   color: #fff;
 }
 
-.figy-button.primary:hover {
+.figy-button.primary:hover:not(:disabled) {
   background: var(--ft-accent-hover);
+}
+
+/* No border and no fill: an action that is available and is not one of
+   the decisions — Reset, beside three buttons that all do something. */
+.figy-button.ghost {
+  border-color: transparent;
+  background: transparent;
+  color: var(--ft-text-secondary);
+  font-weight: 500;
+}
+
+.figy-button.ghost:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--ft-text);
+}
+
+/* Red on hover rather than red always: a row of warnings is a row
+   nobody reads, and the one here deletes a model. */
+.figy-button.danger:hover:not(:disabled) {
+  border-color: rgb(248 81 73 / 0.5);
+  background: rgb(248 81 73 / 0.12);
+  color: #fca5a5;
 }
 
 /* ─── Catching up ───────────────────────────────────────────────────────── */
@@ -16948,12 +17010,25 @@ a.figy-view-page-url:hover {
   background: rgba(248, 81, 73, 0.26);
 }
 
-/* ─── A form, for /model ─────────────────────────────────────────────────── */
+/* ─── A form ─────────────────────────────────────────────────────────────── */
 
+/*
+  Two columns: a label rail, and everything else.
+
+  Label-above-box reads fine as one field and badly as nine. Every
+  label starts at a different left edge, so there is no column for the
+  eye to run down and no way to see at a glance which boxes are still
+  empty — which is most of what somebody is doing on a settings page
+  they have opened for the first time.
+
+  A fixed label column is where every settings window this size lands,
+  and it costs exactly one wrapper: `figy-field-main`, so that the hint
+  sits under the box rather than under the label.
+*/
 .figy-form {
   display: flex;
   flex-direction: column;
-  gap: 13px;
+  gap: 11px;
   max-width: 560px;
 }
 
@@ -16966,37 +17041,78 @@ a.figy-view-page-url:hover {
 
 .figy-field,
 .figy-field-row {
+  display: grid;
+  grid-template-columns: var(--figy-label-col, 150px) minmax(0, 1fr);
+  column-gap: 14px;
+  align-items: start;
+}
+
+/*
+  Centred on the box, not on the whole field.
+
+  A line height equal to the input's own height puts the label beside
+  the first row of controls and leaves the hint underneath unattended,
+  which is what the alignment is for. `align-items: center` on the grid
+  would centre it against label-plus-hint instead, so a three-line hint
+  drags its own label halfway down the field.
+*/
+.figy-field-label {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 5px;
+  justify-self: end;
+  max-width: 100%;
+  min-width: 0;
+  color: var(--ft-text-secondary);
+  font-size: 11px;
+  line-height: 29px;
+  text-align: right;
+}
+
+.figy-field-main {
   display: flex;
   flex-direction: column;
   gap: 5px;
-}
-
-.figy-field-label {
-  color: var(--ft-text-secondary);
-  font-size: 11px;
+  min-width: 0;
 }
 
 .figy-field-hint {
   color: var(--ft-text-muted);
   font-size: 10.5px;
+  line-height: 1.5;
+}
+
+/* A button that belongs to a field, on the field's own row. */
+.figy-field-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .figy-field-group {
   display: flex;
   gap: 8px;
+  min-width: 0;
 }
 
-/* A full-width field put in a row shares it. Without this the text
-   box takes its content width and the number beside it is squeezed
-   into whatever is left. */
+/* A field put inside a group shares the row and goes back to
+   label-above-box: the group's own label is the one that matters, and
+   three right-aligned rails inside one row is noise. */
 .figy-field-group > .figy-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
   flex: 1;
   min-width: 0;
 }
 
-.figy-field.narrow {
-  flex: 1;
-  min-width: 0;
+.figy-field.narrow > .figy-field-label {
+  justify-content: flex-start;
+  justify-self: start;
+  color: var(--ft-text-muted);
+  line-height: 1.4;
+  text-align: left;
 }
 
 .figy-input {
@@ -17004,7 +17120,7 @@ a.figy-view-page-url:hover {
   height: 29px;
   padding: 0 9px;
   border: 1px solid var(--ft-border);
-  border-radius: 8px;
+  border-radius: 7px;
   background: var(--ft-bg);
   color: var(--ft-text);
   font-family: var(--figy-mono);
@@ -17017,9 +17133,71 @@ a.figy-view-page-url:hover {
   color: var(--ft-text-muted);
 }
 
+.figy-input:hover:not(:focus) {
+  border-color: var(--ft-text-muted);
+}
+
 .figy-input:focus {
   border-color: rgb(var(--ft-accent-rgb) / 0.6);
   box-shadow: 0 0 0 3px rgb(var(--ft-accent-rgb) / 0.12);
+}
+
+/*
+  What a search result flashes.
+
+  Two seconds of a tinted outline, which is the whole of the handshake:
+  somebody typed a word, picked a line out of the rail, and landed on a
+  page with nine fields on it. Without this they have to find the one
+  they asked for, which is the thing the search was for.
+*/
+.figy-field.hit,
+.figy-field-row.hit,
+.figy-dialog-section.hit {
+  border-radius: 8px;
+  animation: figy-settings-flash 1.8s ease forwards;
+}
+
+@keyframes figy-settings-flash {
+  0%,
+  55% {
+    box-shadow: 0 0 0 2px rgb(var(--ft-accent-rgb) / 0.5);
+    background: rgb(var(--ft-accent-rgb) / 0.09);
+  }
+  100% {
+    box-shadow: 0 0 0 2px rgb(var(--ft-accent-rgb) / 0);
+    background: rgb(var(--ft-accent-rgb) / 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .figy-field.hit,
+  .figy-field-row.hit,
+  .figy-dialog-section.hit {
+    animation: none;
+    box-shadow: 0 0 0 2px rgb(var(--ft-accent-rgb) / 0.5);
+  }
+}
+
+/*
+  Narrow enough that a label rail would leave no room for the box.
+
+  A container query rather than a media query, because what is narrow
+  here is the pane and not the screen: this dialog lives inside the
+  Figy Code window, which can be four hundred pixels wide on a monitor
+  with a yard of space around it.
+*/
+@container figy-settings (max-width: 480px) {
+  .figy-field,
+  .figy-field-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .figy-field-label {
+    justify-content: flex-start;
+    justify-self: start;
+    line-height: 1.4;
+    text-align: left;
+  }
 }
 
 /* ─── The settings dialog ────────────────────────────────────────────────── */
@@ -17041,6 +17219,26 @@ a.figy-view-page-url:hover {
   padding: 18px;
   background: rgba(0, 0, 0, 0.45);
   backdrop-filter: blur(1.5px);
+}
+
+/*
+  The same dialog, over the whole app instead of over one surface.
+
+  The editor's agent column is 320px and Harness Settings wants 940, so
+  a dialog confined to its surface would be a column — which is the
+  shape all of these screens were redesigned to stop being. Fixed to
+  the viewport, and `Dialog`'s `float` renders it through
+  `OverlayPortal` so it sits beside the app's own modals rather than
+  inside the subtree they mark inert.
+*/
+.figy-dialog-layer.float {
+  position: fixed;
+  /* `APP_DIALOG_Z` in `overlay-stack.ts`, which is where that number is
+     decided and the only place it should be. Written out because a
+     stylesheet cannot import it; one above, because this opens *from*
+     an app dialog — the editor — and has to clear it. */
+  z-index: 601;
+  padding: 36px;
 }
 
 .figy-dialog {
@@ -17077,10 +17275,17 @@ a.figy-view-page-url:hover {
 }
 
 .figy-dialog.wide {
-  /* Six columns and a tab rail. The table truncates rather than
-     pushing past this now, but below it the model names go first and
-     the comparison the table exists for goes with them. */
-  width: min(760px, 100%);
+  /*
+    Six columns, a tab rail and a label rail inside the form.
+
+    760 was the width that fitted the table and nothing else: the
+    two-column form had to come out of whatever the table left, and a
+    hint beside a 150px label rail in 440px of pane wraps to four
+    lines. Wider is not a preference — it is the measure the layout
+    needs, and the dialog still takes `100%` when the window is
+    smaller than this.
+  */
+  width: min(940px, 100%);
 
   /*
     A fixed height, capped at what there is.
@@ -17093,7 +17298,21 @@ a.figy-view-page-url:hover {
     whichever is smaller, so it is stable when there is room and it
     still fits when there is not.
   */
-  height: min(540px, 100%);
+  height: min(620px, 100%);
+}
+
+/*
+  A column of rows, rather than a form.
+
+  Wider than the default so a title and its figures are not fighting
+  over one line, and a fixed height for the same reason the settings
+  dialog has one: the list under the search box grows and shrinks as
+  somebody types, and a dialog that resized with it would read as
+  something coming loose. `min()` keeps it inside a short window.
+*/
+.figy-dialog.list {
+  width: min(680px, 100%);
+  height: min(560px, 100%);
 }
 
 /* A column of sections beside the one being edited. A tab strip across
@@ -17105,16 +17324,101 @@ a.figy-view-page-url:hover {
   min-height: 0;
 }
 
+/* ─── The rail ───────────────────────────────────────────────────────────── */
 
+/*
+  A search box, then the pages under their group names.
 
+  The rail used to be five buttons in a row of equal weight, which is
+  a list rather than a structure: nothing said that Models and
+  Behaviour are the agent and that Web search and Atlas are things it
+  can be handed, and nothing at all helped somebody who knew the word
+  "Exa" and not the page it lives on. The headings cost two lines each
+  and the box costs one row, and between them they answer both.
+*/
 .figy-tabs {
   display: flex;
   flex-direction: column;
-  gap: 1px;
   flex: none;
-  width: 158px;
-  padding: 9px 7px;
+  width: 196px;
+  min-height: 0;
+  padding: 0;
   border-right: 1px solid var(--ft-border-subtle);
+  background: rgba(0, 0, 0, 0.12);
+}
+
+.figy-tab-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: none;
+  padding: 9px 9px 7px;
+}
+
+.figy-tab-search-icon {
+  position: absolute;
+  left: 18px;
+  color: var(--ft-text-muted);
+  pointer-events: none;
+}
+
+.figy-tab-search-input {
+  width: 100%;
+  height: 27px;
+  padding: 0 24px 0 25px;
+  border: 1px solid var(--ft-border);
+  border-radius: 7px;
+  background: var(--ft-bg);
+  color: var(--ft-text);
+  font-family: inherit;
+  font-size: 11.5px;
+  outline: none;
+  transition: border-color 0.12s ease, box-shadow 0.12s ease;
+}
+
+.figy-tab-search-input::placeholder {
+  color: var(--ft-text-muted);
+}
+
+.figy-tab-search-input:focus {
+  border-color: rgb(var(--ft-accent-rgb) / 0.6);
+  box-shadow: 0 0 0 3px rgb(var(--ft-accent-rgb) / 0.12);
+}
+
+.figy-tab-search-clear {
+  position: absolute;
+  right: 13px;
+  display: flex;
+  padding: 2px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ft-text-muted);
+  cursor: pointer;
+}
+
+.figy-tab-search-clear:hover {
+  color: var(--ft-text);
+}
+
+.figy-tab-list {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden auto;
+  padding: 2px 7px 10px;
+}
+
+.figy-nav-group + .figy-nav-group {
+  margin-top: 9px;
+}
+
+.figy-nav-group-head {
+  padding: 4px 9px 5px;
+  color: var(--ft-text-muted);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
 }
 
 .figy-tab {
@@ -17122,7 +17426,8 @@ a.figy-view-page-url:hover {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 7px 9px;
+  width: 100%;
+  padding: 6px 9px;
   border: none;
   border-radius: 6px;
   background: transparent;
@@ -17141,8 +17446,8 @@ a.figy-view-page-url:hover {
   content: "";
   position: absolute;
   left: 0;
-  top: 7px;
-  bottom: 7px;
+  top: 6px;
+  bottom: 6px;
   width: 2px;
   border-radius: 2px;
   background: var(--ft-accent);
@@ -17178,6 +17483,51 @@ a.figy-view-page-url:hover {
   font-variant-numeric: tabular-nums;
 }
 
+/* An edit on a page you are not looking at. It takes the margin before
+   the count rather than after, so the two never swap places. */
+.figy-tab-dot {
+  flex: none;
+  width: 5px;
+  height: 5px;
+  margin-left: auto;
+  border-radius: 50%;
+  background: var(--ft-accent);
+}
+
+.figy-tab-dot + .figy-tab-count {
+  margin-left: 0;
+}
+
+/* A setting the search found, under the page that holds it. Indented
+   to the page's own label, so the rail still reads as two levels. */
+.figy-nav-hit {
+  display: block;
+  width: 100%;
+  padding: 4px 9px 4px 29px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ft-text-muted);
+  font-family: inherit;
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.figy-nav-hit:hover {
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--ft-text);
+}
+
+.figy-nav-empty {
+  padding: 14px 10px;
+  color: var(--ft-text-muted);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+/* ─── The page ───────────────────────────────────────────────────────────── */
+
 .figy-dialog-body {
   flex: 1;
   /*
@@ -17192,14 +17542,73 @@ a.figy-view-page-url:hover {
   min-width: 0;
   min-height: 0;
   overflow: hidden auto;
-  padding: 12px 14px 14px;
+  padding: 14px 18px 18px;
+  /* Named, so the form inside can ask how wide *this* is rather than
+     how wide the display is. */
+  container: figy-settings / inline-size;
+  --figy-label-col: 150px;
+}
+
+/* The settings pane is the one body with a sticky heading of its own,
+   and `top: 0` is measured from the padding box — so a top pad here
+   would leave a strip of content scrolling above the heading it is
+   supposed to be under. The heading carries that space instead. */
+.figy-dialog-split .figy-dialog-body {
+  padding-top: 0;
+}
+
+/*
+  Where you are, at the top of where you are.
+
+  A rail selection is a few per cent of background tint seen out of the
+  corner of the eye; it is not a heading, and a screenshot of the right
+  half of this dialog used to be unidentifiable. The crumb says which
+  group, the title says which page, and the line underneath says what
+  the page is for — which is also the sentence that stops somebody
+  reading nine fields to find out they are on the wrong one.
+*/
+.figy-page-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 14px 0 12px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--ft-border-subtle);
+  background: var(--ft-surface);
+}
+
+.figy-page-crumb {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-bottom: 3px;
+  color: var(--ft-text-muted);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.figy-page-title {
+  margin: 0;
+  color: var(--ft-text);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.figy-page-blurb {
+  max-width: 62ch;
+  margin: 4px 0 0;
+  color: var(--ft-text-secondary);
+  font-size: 11.5px;
+  line-height: 1.55;
 }
 
 .figy-dialog-section {
-  padding: 11px 0;
+  padding: 14px 0;
 }
 
-/* The first one in a panel is already under the panel's own padding. */
+/* The first one in a panel is already under the page heading's rule. */
 .figy-dialog-section.first {
   padding-top: 0;
 }
@@ -17208,12 +17617,25 @@ a.figy-view-page-url:hover {
   border-top: 1px solid var(--ft-border-subtle);
 }
 
+/* A rule that runs on past the words, which is what makes a line of
+   small capitals read as a divider rather than as a stray label. */
 .figy-dialog-section-head {
-  margin-bottom: 7px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
   color: var(--ft-text-muted);
   font-size: 10px;
-  letter-spacing: 0.04em;
+  font-weight: 600;
+  letter-spacing: 0.07em;
   text-transform: uppercase;
+}
+
+.figy-dialog-section-head::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--ft-border-subtle);
 }
 
 .figy-dialog-note {
@@ -17223,11 +17645,17 @@ a.figy-view-page-url:hover {
   line-height: 1.5;
 }
 
-/* Buttons that belong to each other, side by side. */
+/* Buttons that belong to each other, side by side — and set off from
+   the form above them. Without the top margin a Test button sits
+   straight under the last input at the same gap the fields use between
+   themselves, so it reads as another row of the form rather than as
+   the thing you press when the form is filled in. */
 .figy-dialog-row {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
-  margin-bottom: 9px;
+  margin: 14px 0 9px;
 }
 
 .figy-dialog-note.muted {
@@ -17241,28 +17669,207 @@ a.figy-view-page-url:hover {
   font-size: 11.5px;
 }
 
+/* ─── The why, on hover ──────────────────────────────────────────────────── */
+
+/*
+  This window used to say all of it out loud.
+
+  A paragraph per section about round trips, prefix caching and what a
+  vector width decides — all true, none of it what somebody opening
+  Settings to paste a key is reading, and together it pushed the
+  fields off the bottom of the page. The sentences were not wrong,
+  they were in the wrong place: the screen says *what* a setting is
+  and this says *why*, for the one time in fifty it is wanted.
+*/
+.figy-hint {
+  display: inline-flex;
+  position: relative;
+  align-items: center;
+  flex: none;
+  color: var(--ft-text-muted);
+  cursor: help;
+  vertical-align: middle;
+}
+
+.figy-hint:hover,
+.figy-hint:focus-visible {
+  color: var(--ft-accent);
+  outline: none;
+}
+
+/*
+  `max-content` capped at a measure, hung from whichever corner has
+  room.
+
+  A fixed width leaves a four-word hint in a box built for forty, so
+  it takes its content and stops at a readable line. Which way it
+  opens is not CSS's to decide: the pane scrolls and clips, so a
+  bubble above an icon near the top of it is laid out at negative
+  coordinates and disappears. `Hint` measures and sets the class.
+*/
+.figy-hint-bubble {
+  position: absolute;
+  /* The default edge; `.flip` swaps it when the right of the pane is
+     closer than the bubble is wide. */
+  left: -8px;
+  z-index: 5;
+  width: max-content;
+  max-width: 280px;
+  padding: 8px 10px;
+  border: 1px solid var(--ft-border);
+  border-radius: 8px;
+  background: var(--ft-elevated);
+  box-shadow: 0 12px 28px -12px rgba(0, 0, 0, 0.7);
+  color: var(--ft-text-secondary);
+  font-size: 11px;
+  font-weight: 400;
+  letter-spacing: 0;
+  line-height: 1.55;
+  text-align: left;
+  text-transform: none;
+  white-space: normal;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.12s ease, transform 0.12s ease, visibility 0.12s;
+}
+
+/* The four corners it can hang from. Two classes, set by `Hint` after
+   it has measured, rather than one position that is right most of the
+   time and invisible the rest. */
+.figy-hint.above .figy-hint-bubble {
+  bottom: calc(100% + 7px);
+  transform: translateY(3px);
+}
+
+.figy-hint.below .figy-hint-bubble {
+  top: calc(100% + 7px);
+  transform: translateY(-3px);
+}
+
+.figy-hint.flip .figy-hint-bubble {
+  left: auto;
+  right: -8px;
+}
+
+.figy-hint:hover .figy-hint-bubble,
+.figy-hint:focus-visible .figy-hint-bubble {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(0);
+}
+
+.figy-hint-bubble code,
+.figy-hint-bubble strong {
+  color: var(--ft-text);
+}
+
+/*
+  Said out loud rather than hidden behind an ⓘ.
+
+  Two things earn this: a prerequisite somebody needs before they fill
+  anything in, and money. The Atlas estimate is the second — a price
+  that only appears on hover is not a price anybody agreed to.
+*/
+.figy-callout {
+  margin: 0 0 12px;
+  padding: 9px 11px;
+  border: 1px solid var(--ft-border-subtle);
+  border-left: 2px solid rgb(var(--ft-accent-rgb) / 0.55);
+  border-radius: 7px;
+  background: rgb(var(--ft-accent-rgb) / 0.06);
+  color: var(--ft-text-secondary);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
+.figy-callout.warn {
+  border-left-color: var(--ft-warning, #d29922);
+  background: rgb(210 153 34 / 0.09);
+}
+
+.figy-callout strong {
+  color: var(--ft-text);
+}
+
+/* ─── The footer ─────────────────────────────────────────────────────────── */
+
+/*
+  Reset on the left, what is going on in the middle, the three
+  decisions on the right.
+
+  This bar had no rule at all for most of its life — only a light-mode
+  background — so the buttons sat against the body with no padding and
+  no line above them, and the only one of them was called Save and did
+  not close. Three is the set every settings dialog converges on
+  because they are three different intentions: write and stay, write
+  and leave, leave and put it back. Giving them one button taught
+  people to close this with Escape and hope.
+*/
+.figy-dialog-foot {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: none;
+  padding: 10px 14px;
+  border-top: 1px solid var(--ft-border-subtle);
+  background: rgba(255, 255, 255, 0.015);
+}
+
+/* What the footer is saying, between Reset and the decisions. It takes
+   the slack so the buttons stay pinned to the right whatever it says. */
+.figy-foot-note {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ft-text-muted);
+  font-size: 10.5px;
+  line-height: 1.45;
+}
+
+.figy-foot-note.warn {
+  color: var(--ft-warning, #d29922);
+}
+
+.figy-foot-note.ok {
+  color: var(--ft-success);
+}
+
+.figy-foot-actions {
+  display: flex;
+  gap: 8px;
+  flex: none;
+}
+
+/*
+  Escape with unsaved changes, answered in the footer.
+
+  A browser `confirm()` is a different window with a different font
+  that steals the focus, and the thing being asked about is right
+  there. It replaces the buttons rather than sitting above them, so
+  there is no moment where Discard and Apply are both one click away.
+*/
+.figy-discard {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+}
+
+.figy-discard-ask {
+  flex: 1;
+  min-width: 0;
+  color: var(--ft-text-secondary);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
 /* ─── /context ───────────────────────────────────────────────────────────── */
 
-.figy-context-head {
-  display: flex;
-  align-items: baseline;
-  gap: 9px;
-  margin-bottom: 9px;
-  font-family: var(--figy-mono);
-}
-
-.figy-context-total {
-  color: var(--ft-text);
-  font-size: 19px;
-  font-variant-numeric: tabular-nums;
-}
-
-.figy-context-of,
-.figy-context-percent {
-  margin-left: auto;
-  color: var(--ft-text-muted);
-  font-size: 12px;
-}
+/* The headline was `figy-context-head` and two spans of its own, at
+   19px, with `of 200k` and `34% full` both claiming `margin-left: auto`
+   and only one of them in a flex parent to claim it with. It is
+   `figy-usage-hero` now — the same headline the usage screen has, at
+   the same size, because they are the same kind of answer. */
 
 /* One bar in wire order rather than a pie: these are parts of a
    sequence — tools, then the prompt, then the conversation — and the
@@ -17283,44 +17890,32 @@ a.figy-view-page-url:hover {
    colour is a second signal rather than the only one, so the list
    reads the same for anybody who cannot separate two of them. */
 .figy-context-slice.tools,
-.figy-context-key.tools,
-.figy-sheet-bar-slice.tools,
-.figy-sheet-row-fill.tools {
+.figy-context-key.tools, {
   background: #7c5cff;
 }
 
 .figy-context-slice.system,
-.figy-context-key.system,
-.figy-sheet-bar-slice.system,
-.figy-sheet-row-fill.system {
+.figy-context-key.system, {
   background: #3f8cff;
 }
 
 .figy-context-slice.user,
-.figy-context-key.user,
-.figy-sheet-bar-slice.user,
-.figy-sheet-row-fill.user {
+.figy-context-key.user, {
   background: #27c2a0;
 }
 
 .figy-context-slice.assistant,
-.figy-context-key.assistant,
-.figy-sheet-bar-slice.assistant,
-.figy-sheet-row-fill.assistant {
+.figy-context-key.assistant, {
   background: #e0a33a;
 }
 
 .figy-context-slice.toolResults,
-.figy-context-key.toolResults,
-.figy-sheet-bar-slice.toolResults,
-.figy-sheet-row-fill.toolResults {
+.figy-context-key.toolResults, {
   background: #e06c9a;
 }
 
 .figy-context-slice.imageTokens,
-.figy-context-key.imageTokens,
-.figy-sheet-bar-slice.imageTokens,
-.figy-sheet-row-fill.imageTokens {
+.figy-context-key.imageTokens, {
   background: #9b6cff;
 }
 
@@ -17334,14 +17929,29 @@ a.figy-view-page-url:hover {
   flex-direction: column;
 }
 
+/*
+  One line a part, with its explanation behind an ⓘ.
+
+  Each row used to carry its note as a second line — "Sent before
+  anything else, on every turn, for the whole session", and five more
+  like it — so six parts took twelve lines and the figures, which are
+  the reason the screen exists, sat too far apart to compare at a
+  glance. Comparing them is the whole job.
+*/
 .figy-context-row {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 9px;
-  padding: 5px 0;
+  padding: 6px 0;
   border-bottom: 1px solid var(--ft-border-subtle);
   font-family: var(--figy-mono);
   font-size: 12px;
+}
+
+/* Free is a leftover rather than a part, and reads as one. */
+.figy-context-row.free .figy-context-label,
+.figy-context-row.free .figy-context-tokens {
+  color: var(--ft-text-muted);
 }
 
 .figy-context-key {
@@ -17349,21 +17959,15 @@ a.figy-view-page-url:hover {
   width: 8px;
   height: 8px;
   border-radius: 2px;
-  transform: translateY(-1px);
 }
 
 .figy-context-label {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  align-items: center;
+  gap: 5px;
   min-width: 0;
   flex: 1;
   color: var(--ft-text-secondary);
-}
-
-.figy-context-note {
-  color: var(--ft-text-muted);
-  font-size: 10.5px;
 }
 
 .figy-context-tokens {
@@ -17372,17 +17976,108 @@ a.figy-view-page-url:hover {
   font-variant-numeric: tabular-nums;
 }
 
-/* The measured number against the estimate. They will not agree, and
-   the footer is where that is admitted rather than smoothed over. */
-.figy-context-foot {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin-top: 12px;
+/* A fixed column, right-aligned, so the percentages line up into
+   something you can read down. Without the width they sit wherever
+   their own digits put them, which is the one thing a share column
+   must not do. */
+.figy-context-share {
+  flex: none;
+  width: 38px;
   color: var(--ft-text-muted);
   font-size: 11px;
-  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
 }
+
+/*
+  The heaviest results, with a bar behind each name.
+
+  These are the rows somebody can act on, and the question they are
+  asked is "is one of these much worse than the others". Five numbers
+  in a column answer that slowly; five bars answer it at a glance,
+  scaled against the largest rather than against the window — the
+  comparison is between them, not with the budget.
+*/
+.figy-context-heavy {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--ft-border-subtle);
+  font-family: var(--figy-mono);
+  font-size: 12px;
+}
+
+.figy-context-heavy-name {
+  flex: 1;
+  min-width: 0;
+  color: var(--ft-text-secondary);
+}
+
+.figy-context-heavy-track {
+  flex: none;
+  width: 110px;
+  height: 5px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.06);
+  overflow: hidden;
+}
+
+.figy-context-heavy-fill {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: #e06c9a;
+}
+
+/*
+  The four facts as figures rather than as a sentence.
+
+  They were run together with middle dots — "24 messages · 8 from you ·
+  2 pictures · gpt-5.6" — which is a paragraph pretending to be a
+  readout: nothing lined up with anything, and finding one of them
+  meant reading the other three. `auto-fit` so three facts fill the row
+  and five wrap rather than shrinking into ellipses.
+*/
+.figy-context-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));
+  gap: 1px;
+  border: 1px solid var(--ft-border-subtle);
+  border-radius: 9px;
+  overflow: hidden;
+  background: var(--ft-border-subtle);
+}
+
+.figy-context-fact {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 9px 11px;
+  background: var(--ft-surface);
+}
+
+.figy-context-fact-label {
+  color: var(--ft-text-muted);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+
+.figy-context-fact-value {
+  color: var(--ft-text);
+  font-family: var(--figy-mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* `figy-context-foot` was three sentences stacked at the bottom of the
+   page: the message count, what the picker did, and the admission that
+   the estimate and the measured figure will not agree. The first two
+   are figures and are laid out as figures now; the third is a caveat
+   and lives in the dialog's own footer, which is what a footer is. */
 
 .light .figy-context-slice.free,
 .light .figy-context-key.free {
@@ -17586,52 +18281,18 @@ a.figy-view-page-url:hover {
    rule, which is the check that would have caught it in a second.
    ────────────────────────────────────────────────────────────────── */
 
-/* A view of the session rather than a setting: one line, and it opens in
-   the body where there is room to read it. */
-.figy-settings-link {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  width: 100%;
-  padding: 5px 7px;
-  border: none;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--ft-text-secondary);
-  font-family: inherit;
-  font-size: 12px;
-  text-align: left;
-  cursor: pointer;
-}
-
-.figy-settings-link:hover,
-.figy-settings-link:focus-visible {
-  background: rgba(255, 255, 255, 0.06);
-  color: var(--ft-text);
-  outline: none;
-}
-
-.figy-settings-link-label::after {
-  content: " →";
-  color: var(--ft-text-muted);
-}
-
-.figy-settings-link-value {
-  min-width: 0;
-  margin-left: auto;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--ft-text-muted);
-  font-size: 11px;
-}
+/* `.figy-settings-link` and its two children were here, for the Session
+   page: five rows that ran /context, /tools, /resume, /usage and
+   /clear. The page is gone — those were views of a conversation rather
+   than settings of it, and every one of them is a slash command that
+   was always faster to type. The rules went with it. */
 
 .figy-settings-row {
   display: flex;
-  align-items: baseline;
-  gap: 8px;
+  align-items: center;
+  gap: 9px;
   width: 100%;
-  padding: 5px 8px;
+  padding: 6px 8px;
   border: none;
   border-radius: 6px;
   background: transparent;
@@ -17653,16 +18314,36 @@ a.figy-view-page-url:hover {
   color: var(--ft-text);
 }
 
+/*
+  A box, not a tick that appears out of nowhere.
+
+  Off used to be an empty 13px gap: there was nothing to click at, no
+  way to tell a switch from a line of text, and no way to see that a
+  thing was off rather than merely absent. A bordered square costs the
+  same room and is the one control everybody already knows.
+*/
 .figy-settings-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
   flex: none;
-  width: 13px;
-  color: var(--ft-text-muted);
-  /* Icons sit on the cap line, not the baseline the text uses. */
-  transform: translateY(2px);
+  width: 14px;
+  height: 14px;
+  border: 1px solid var(--ft-border);
+  border-radius: 4px;
+  background: var(--ft-bg);
+  color: transparent;
+  transition: background 0.12s ease, border-color 0.12s ease;
 }
 
 .figy-settings-row.on .figy-settings-icon {
-  color: var(--ft-accent);
+  border-color: transparent;
+  background: var(--ft-accent);
+  color: #fff;
+}
+
+.figy-settings-row:hover .figy-settings-icon {
+  border-color: var(--ft-text-muted);
 }
 
 .figy-settings-label {
@@ -17926,8 +18607,6 @@ a.figy-view-page-url:hover {
 
 .light .figy-settings-row:hover,
 .light .figy-settings-row:focus-visible,
-.light .figy-settings-link:hover,
-.light .figy-settings-link:focus-visible,
 .light .figy-status-right.on {
   background: rgba(15, 17, 23, 0.06);
 }
@@ -18542,10 +19221,159 @@ a.figy-view-page-url:hover {
 /* Two or three numbers, before any of the detail. What it has cost
    and whether the cache is working are the questions; everything
    under them explains one or the other. */
+/*
+  The headline of the usage screen: one number, at the size of the
+  question.
+
+  It used to be a tile in a row of three, and the row led with the
+  dollar total — so the figure somebody opened the screen for was a
+  footnote under the turn counter, and against a local model the whole
+  screen was headed by `$0.00`. The bill follows from the token count,
+  not the other way round.
+*/
+.figy-usage-hero {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 9px;
+  margin-bottom: 12px;
+}
+
+.figy-usage-total {
+  color: var(--ft-text);
+  font-family: var(--figy-mono);
+  font-size: 38px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  line-height: 1;
+}
+
+/* Three quarters of the window is where this stops being a readout and
+   becomes a warning: what is left has to hold the next question *and*
+   its answer, and a large tool result landing in the last of it is
+   what compaction happens in the middle of. */
+.figy-usage-total.warn,
+.figy-usage-split .warn {
+  color: var(--ft-warning);
+}
+
+.figy-usage-unit {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--ft-text-secondary);
+  font-size: 13px;
+}
+
+/* In and out, on the headline's own line: the split is the first thing
+   anybody asks of a total, and a row away is a row too far. */
+.figy-usage-split {
+  margin-left: auto;
+  color: var(--ft-text-muted);
+  font-family: var(--figy-mono);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
 .figy-figures {
   display: flex;
   gap: 10px;
-  margin-bottom: 14px;
+  margin: 14px 0;
+}
+
+/*
+  The cache verdict, as a card of its own.
+
+  It used to borrow `figy-notice`, which is the transcript's one-line
+  row: a three-column grid with a 16px glyph gutter, drawn for a
+  sentence the window says between two tool runs. The glyph here was
+  nested inside the text instead of beside it, so the text block
+  landed in that 16px column and the paragraph wrapped one character
+  to a line — several hundred lines of it, with the dialog scrolled to
+  the bottom of the wreckage. Two columns, declared here, and the
+  gutter is a gutter.
+*/
+.figy-verdict {
+  display: grid;
+  grid-template-columns: 15px minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+  margin-top: 14px;
+  padding: 11px 13px;
+  border: 1px solid var(--ft-border-subtle);
+  border-left-width: 2px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.02);
+}
+
+/* The one place on this screen a colour is a verdict rather than
+   decoration, so the three bands get three edges. */
+.figy-verdict.good {
+  border-left-color: var(--ft-success);
+}
+
+.figy-verdict.low {
+  border-left-color: var(--figy-amber);
+}
+
+.figy-verdict.bad {
+  border-left-color: var(--figy-del);
+}
+
+.figy-verdict-glyph {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 17px;
+  color: var(--ft-text-muted);
+  font-family: var(--figy-mono);
+}
+
+.figy-verdict.good .figy-verdict-glyph {
+  color: var(--ft-success);
+}
+
+.figy-verdict.low .figy-verdict-glyph {
+  color: var(--figy-amber);
+}
+
+.figy-verdict.bad .figy-verdict-glyph {
+  color: var(--figy-del);
+}
+
+.figy-verdict-main {
+  min-width: 0;
+}
+
+.figy-verdict-title {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  color: var(--ft-text);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 17px;
+}
+
+/* The figure the title is a verdict on, after it and quieter: it is
+   already a tile further up the screen, and repeating it at the same
+   weight makes the card read as a second reading of something. */
+.figy-verdict-at {
+  flex: none;
+  margin-left: auto;
+  color: var(--ft-text-muted);
+  font-family: var(--figy-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
+}
+
+.figy-verdict-text {
+  margin: 3px 0 0;
+  color: var(--ft-text-secondary);
+  font-size: 11.5px;
+  line-height: 1.6;
 }
 
 .figy-figure {
@@ -18603,6 +19431,26 @@ a.figy-view-page-url:hover {
   background: rgba(15, 17, 23, 0.02);
 }
 
+/* The rail is a recess in both themes: on dark that is a wash of black,
+   and on paper the same number is a hole. Ink at 0.025 is the weight
+   every quiet surface in this file was tuned to. */
+.light .figy-tabs {
+  background: rgba(15, 17, 23, 0.025);
+}
+
+/* The hover vocabulary of the new rows, which was written white-on-dark
+   like every other one here and so did nothing on paper. */
+.light .figy-nav-hit:hover,
+.light .figy-button.ghost:hover:not(:disabled) {
+  background: rgba(15, 17, 23, 0.06);
+}
+
+/* Elevation by hairline and a hint, as `.light .figy-dialog` already
+   does: the dark side's shadow is a grey smudge on a pale surface. */
+.light .figy-hint-bubble {
+  box-shadow: 0 12px 28px -12px rgba(15, 23, 42, 0.18);
+}
+
 .light .figy-table tbody tr:hover > td {
   background: rgba(15, 17, 23, 0.04);
 }
@@ -18614,18 +19462,59 @@ a.figy-view-page-url:hover {
 
 /* ─── /resume ────────────────────────────────────────────────────────────── */
 
+/*
+  A search box and a caveat, above a list that scrolls under them.
+
+  Shared with any dialog that is a column of rows rather than a form.
+  It sits outside `figy-dialog-body` on purpose: the box is the first
+  thing a folder with forty conversations in it reaches for, and the
+  last thing that should scroll away while it is being used.
+*/
+.figy-list-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: none;
+  padding: 11px 14px;
+  border-bottom: 1px solid var(--ft-border-subtle);
+}
+
+.figy-list-head .figy-tab-search {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+}
+
+.figy-list-head .figy-tab-search-icon {
+  left: 9px;
+}
+
+.figy-list-head .figy-tab-search-clear {
+  right: 4px;
+}
+
+.figy-list-head-note {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  color: var(--ft-text-muted);
+  font-size: 10.5px;
+}
+
 .figy-resume-list {
   display: flex;
   flex-direction: column;
 }
 
-/* The row is the button plus the one thing that is not it. Laid out
-   here rather than inside the button, so "forget" is never something
-   you hit while reaching for "open". */
+/* The row is the thing you select plus the things you can do to it,
+   laid out side by side so "forget" is never something you hit while
+   reaching for "resume". */
 .figy-resume-row {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
+  padding-right: 4px;
   border-bottom: 1px solid var(--ft-border-subtle);
 }
 
@@ -18633,13 +19522,28 @@ a.figy-view-page-url:hover {
   background: rgba(255, 255, 255, 0.04);
 }
 
+/* The keyboard's row. A tint and a bar, because the hover wash is a few
+   per cent and the two have to be told apart when both are on. */
+.figy-resume-row.on {
+  box-shadow: inset 2px 0 0 var(--ft-accent);
+  background: rgb(var(--ft-accent-rgb) / 0.08);
+}
+
+/*
+  Selects. It does not open.
+
+  The whole row used to be one button that re-sent the conversation —
+  which costs real money on the first message — so reading the list
+  meant not clicking it. Now this highlights, and the button beside it
+  is the one that spends.
+*/
 .figy-resume-open {
   display: flex;
-  align-items: baseline;
-  gap: 9px;
+  align-items: center;
+  gap: 10px;
   flex: 1;
   min-width: 0;
-  padding: 8px 6px;
+  padding: 9px 6px 9px 10px;
   border: none;
   background: transparent;
   color: var(--ft-text-secondary);
@@ -18655,31 +19559,66 @@ a.figy-view-page-url:hover {
 
 .figy-resume-icon {
   flex: none;
-  /* Baseline-aligned text beside an icon puts the icon too high. */
-  transform: translateY(2px);
   color: var(--ft-text-muted);
 }
 
-.figy-resume-title {
+/* Two lines, because the figures were competing with the title for the
+   same line and losing it: a long first message pushed the cost and
+   the date off the end, which are two of the three things the choice
+   turns on. */
+.figy-resume-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
   min-width: 0;
   flex: 1;
 }
 
+.figy-resume-title {
+  min-width: 0;
+  color: var(--ft-text);
+}
+
 .figy-resume-meta {
-  flex: none;
   color: var(--ft-text-muted);
-  font-size: 11px;
+  font-size: 10.5px;
   font-variant-numeric: tabular-nums;
 }
 
+.figy-resume-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+}
+
+.figy-resume-ask {
+  color: var(--ft-text-secondary);
+  font-family: var(--figy-mono);
+  font-size: 11px;
+}
+
+/*
+  Resume is always there; rename and forget come out on hover.
+
+  Not symmetry for its own sake. One of these three is what the list is
+  for and the other two are housekeeping, and a row with three equal
+  buttons on it makes somebody read all three every time.
+*/
 .figy-resume-row .figy-iconbtn {
   flex: none;
   opacity: 0;
 }
 
 .figy-resume-row:hover .figy-iconbtn,
+.figy-resume-row.on .figy-iconbtn,
 .figy-resume-row .figy-iconbtn:focus-visible {
   opacity: 1;
+}
+
+.figy-resume-row .figy-button {
+  height: 25px;
+  padding: 0 11px;
 }
 
 /*
@@ -18974,7 +19913,7 @@ a.figy-view-page-url:hover {
   background: rgba(15, 17, 23, 0.04);
 }
 
-/* A chip keeps its weight in both themes, as `.figy-sheet-tag` does. */
+/* A chip keeps its weight in both themes rather than fading out. */
 .light .figy-tab-count {
   background: rgba(15, 17, 23, 0.07);
 }
@@ -19448,516 +20387,6 @@ a.figy-view-page-url:hover {
 
 .light .figy-queued-drop:hover {
   background: rgba(15, 17, 23, 0.06);
-}
-
-/* ─── The agent panel's sheet ─────────────────────────────────────────────── *
-
-  One sheet, five views, over the whole column.
-
-  Absolutely positioned rather than floated: a dialog floats over
-  something you can still read, and at 320px there is nothing behind it
-  to read. The sheet *is* the column while it is open.
-
-  The idea that makes the views readable at this width is that no
-  proportion is ever a column. Label, number and share would be three
-  columns in 300px, and the labels truncate to nothing long before the
-  numbers do — so every share is a bar *under* its own row.
-*/
-
-.figy-sheet {
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  background: var(--ft-bg);
-}
-
-.figy-sheet-head {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex-shrink: 0;
-  padding: 7px 6px 6px;
-}
-
-.figy-sheet-heading {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-width: 0;
-  line-height: 1.25;
-}
-
-.figy-sheet-title {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--ft-text);
-  font-size: 12px;
-  font-weight: 650;
-  letter-spacing: -0.01em;
-}
-
-/* The model every figure on the sheet is about, said once. */
-.figy-sheet-sub {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--ft-text-muted);
-  font-family: var(--figy-mono);
-  font-size: 9.5px;
-}
-
-.figy-sheet-icon {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  width: 22px;
-  height: 22px;
-  border-radius: 5px;
-  color: var(--ft-text-muted);
-  transition: background 0.12s ease, color 0.12s ease;
-}
-
-.figy-sheet-icon:hover {
-  background: rgba(255, 255, 255, 0.06);
-  color: var(--ft-text);
-}
-
-/* The switcher spans the column, so its five segments are equal and
-   wide enough to hit. */
-.figy-sheet-tabs {
-  flex-shrink: 0;
-  padding: 0 8px 8px;
-}
-
-.figy-sheet-tabs .seg-tabs {
-  width: 100%;
-}
-
-.figy-sheet-body {
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  overflow: hidden auto;
-  padding: 2px 10px 12px;
-}
-
-/* ─── The figure a view opens with ────────────────────────────────────────── */
-
-.figy-sheet-figure {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  padding-bottom: 9px;
-  margin-bottom: 9px;
-  border-bottom: 1px solid var(--ft-border-subtle);
-}
-
-.figy-sheet-figure-line {
-  display: flex;
-  align-items: baseline;
-  gap: 5px;
-  min-width: 0;
-}
-
-.figy-sheet-figure-value {
-  color: var(--ft-text);
-  font-family: var(--figy-mono);
-  font-size: 22px;
-  font-weight: 600;
-  letter-spacing: -0.02em;
-  /* Tabular, so the figure does not shuffle sideways as it climbs. */
-  font-variant-numeric: tabular-nums;
-  line-height: 1.1;
-}
-
-.figy-sheet-figure.warn .figy-sheet-figure-value {
-  color: var(--figy-amber);
-}
-
-.figy-sheet-figure-unit {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--ft-text-muted);
-  font-size: 10.5px;
-}
-
-.figy-sheet-figure-note {
-  color: var(--ft-text-muted);
-  font-size: 10px;
-  opacity: 0.85;
-}
-
-/* ─── The composition bar ─────────────────────────────────────────────────── */
-
-.figy-sheet-bar {
-  display: flex;
-  gap: 1.5px;
-  height: 5px;
-  margin-bottom: 11px;
-  border-radius: 3px;
-  overflow: hidden;
-}
-
-.figy-sheet-bar-slice {
-  min-width: 2px;
-  border-radius: 1px;
-}
-
-/*
-  The slices take their colours from the window's context dialog, which
-  already has a hue per part under these same class names — see
-  `.figy-context-slice` above, where both are defined together.
-
-  One palette on purpose: the sheet and the dialog are the same
-  quantities seen in two places, and "tool results" changing from pink
-  to amber between them would make them two different pictures.
-*/
-
-/* ─── A row, with its share under it ──────────────────────────────────────── */
-
-.figy-sheet-rows {
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
-}
-
-.figy-sheet-row {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.figy-sheet-row-line {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-  min-width: 0;
-}
-
-.figy-sheet-row-label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--ft-text);
-  font-size: 11.5px;
-}
-
-.figy-sheet-row-value {
-  flex-shrink: 0;
-  color: var(--ft-text-secondary);
-  font-family: var(--figy-mono);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-}
-
-.figy-sheet-row-note {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--ft-text-muted);
-  font-size: 9.5px;
-  line-height: 1.3;
-}
-
-/*
-  The share, as 3px of colour rather than a percentage column.
-
-  The track stays visible at zero so a row with nothing in it still
-  reads as a row rather than as a gap in the list.
-*/
-.figy-sheet-row-track {
-  display: block;
-  height: 3px;
-  margin-top: 2px;
-  border-radius: 2px;
-  background: rgba(255, 255, 255, 0.055);
-  overflow: hidden;
-}
-
-.figy-sheet-row-fill {
-  display: block;
-  height: 100%;
-  border-radius: 2px;
-  background: var(--ft-text-muted);
-  transition: width 240ms cubic-bezier(0.32, 0.72, 0, 1);
-}
-
-/* ─── Sections, notes and verdicts ────────────────────────────────────────── */
-
-.figy-sheet-section {
-  margin-top: 14px;
-}
-
-.figy-sheet-section-head {
-  margin-bottom: 7px;
-  color: var(--ft-text-muted);
-  font-size: 9.5px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
-
-/*
-  The sentence that introduces a section, above its rows.
-
-  The window puts this in a `figy-dialog-note`, which is a boxed aside.
-  At this width a box inside a section inside a sheet is three nested
-  frames, so it is just the text, set quieter than the rows it explains.
-*/
-.figy-sheet-lede {
-  margin: -2px 0 8px;
-  color: var(--ft-text-muted);
-  font-size: 10px;
-  line-height: 1.5;
-}
-
-/*
-  The lines of fact at the foot of the context view.
-
-  The same three the window's dialog ends with, which is why they are a
-  list here rather than three hand-written lines — writing them out
-  twice is how the panel came to be missing two of them.
-*/
-.figy-sheet-facts {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  margin-top: 12px;
-  padding-top: 9px;
-  border-top: 1px solid var(--ft-border-subtle);
-  color: var(--ft-text-muted);
-  font-size: 10px;
-  line-height: 1.45;
-}
-
-/* The row that is the sum of the ones above it. */
-.figy-sheet-row.total {
-  margin-top: 1px;
-  padding-top: 6px;
-  border-top: 1px solid var(--ft-border-subtle);
-}
-
-.figy-sheet-row.total .figy-sheet-row-label,
-.figy-sheet-row.total .figy-sheet-row-value {
-  color: var(--ft-text);
-  font-weight: 600;
-}
-
-/* Whatever is left of the window, which is not one of the parts. */
-.figy-sheet-bar-slice.free,
-.figy-sheet-row-fill.free {
-  background: rgba(255, 255, 255, 0.08);
-}
-
-.light .figy-sheet-bar-slice.free,
-.light .figy-sheet-row-fill.free {
-  background: rgba(15, 17, 23, 0.1);
-}
-
-.figy-sheet-empty {
-  padding: 18px 2px;
-  color: var(--ft-text-muted);
-  font-size: 11.5px;
-  line-height: 1.55;
-}
-
-.figy-sheet-note {
-  margin-top: 12px;
-  padding-top: 9px;
-  border-top: 1px solid var(--ft-border-subtle);
-  color: var(--ft-text-muted);
-  font-size: 10px;
-  line-height: 1.5;
-}
-
-.figy-sheet-note strong {
-  color: var(--ft-text-secondary);
-  font-family: var(--figy-mono);
-  font-weight: 600;
-}
-
-/*
-  The one number on these screens that is a verdict rather than a
-  measurement, so it is the one thing drawn as a judgement.
-*/
-.figy-sheet-verdict {
-  display: flex;
-  align-items: baseline;
-  gap: 7px;
-  margin-top: 12px;
-  padding: 8px 9px;
-  border-radius: 7px;
-  border: 1px solid var(--ft-border-subtle);
-  font-size: 10.5px;
-  line-height: 1.5;
-}
-
-.figy-sheet-verdict.good {
-  border-color: rgb(var(--ft-accent-rgb) / 0.3);
-  background: rgb(var(--ft-accent-rgb) / 0.07);
-}
-
-.figy-sheet-verdict.warn {
-  border-color: rgba(227, 179, 65, 0.35);
-  background: rgba(227, 179, 65, 0.08);
-}
-
-.figy-sheet-verdict-value {
-  flex-shrink: 0;
-  font-family: var(--figy-mono);
-  font-size: 15px;
-  font-weight: 650;
-  font-variant-numeric: tabular-nums;
-}
-
-.figy-sheet-verdict.good .figy-sheet-verdict-value {
-  color: var(--ft-accent);
-}
-
-.figy-sheet-verdict.warn .figy-sheet-verdict-value {
-  color: var(--figy-amber);
-}
-
-.figy-sheet-verdict-text {
-  color: var(--ft-text-secondary);
-}
-
-.figy-sheet-action {
-  width: 100%;
-  margin-top: 12px;
-  padding: 7px 9px;
-  border: 1px solid var(--ft-border);
-  border-radius: 7px;
-  color: var(--ft-text-secondary);
-  font-size: 11px;
-  text-align: left;
-  transition: background 0.12s ease, color 0.12s ease;
-}
-
-.figy-sheet-action:hover {
-  background: rgba(255, 255, 255, 0.05);
-  color: var(--ft-text);
-}
-
-/* ─── Lists: earlier conversations, and the models ────────────────────────── */
-
-.figy-sheet-list {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.figy-sheet-list li {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  min-width: 0;
-}
-
-.figy-sheet-list-row {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  flex: 1;
-  min-width: 0;
-  padding: 7px 8px;
-  border-radius: 7px;
-  border: 1px solid transparent;
-  text-align: left;
-  transition: background 0.12s ease, border-color 0.12s ease;
-}
-
-.figy-sheet-list-row:hover {
-  background: rgba(255, 255, 255, 0.05);
-}
-
-/*
-  The current model, marked by the row itself rather than a tick.
-
-  A tick is 11px of glyph that shifts the label sideways on the one row
-  that matters; a tinted row with a left edge reads from across the
-  column and moves nothing.
-*/
-.figy-sheet-list-row.on {
-  border-color: rgb(var(--ft-accent-rgb) / 0.35);
-  background: rgb(var(--ft-accent-rgb) / 0.09);
-}
-
-.figy-sheet-list-title {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  min-width: 0;
-  color: var(--ft-text);
-  font-size: 11.5px;
-  font-weight: 550;
-}
-
-.figy-sheet-list-title > :first-child {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.figy-sheet-list-meta {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--ft-text-muted);
-  font-family: var(--figy-mono);
-  font-size: 9.5px;
-}
-
-/*
-  A conversation's name, being typed.
-
-  Shaped like the row it stands in for — same padding, same radius,
-  same type as `.figy-sheet-list-title` — so renaming reads as writing
-  on the row rather than as a form opening inside the list. Tinted
-  rather than outlined, because a 320px column has no width to spend
-  on a border and the tint says "this one" from across it.
-*/
-.figy-sheet-list-input {
-  flex: 1;
-  min-width: 0;
-  padding: 7px 8px;
-  border: 1px solid rgb(var(--ft-accent-rgb) / 0.35);
-  border-radius: 7px;
-  background: rgb(var(--ft-accent-rgb) / 0.09);
-  color: var(--ft-text);
-  font-size: 11.5px;
-  font-weight: 550;
-  outline: none;
-}
-
-.figy-sheet-tag {
-  flex-shrink: 0;
-  padding: 0 4px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.07);
-  color: var(--ft-text-muted);
-  font-size: 8.5px;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-
-.light .figy-sheet-icon:hover,
-.light .figy-sheet-action:hover,
-.light .figy-sheet-list-row:hover {
-  background: rgba(15, 17, 23, 0.05);
-}
-
-.light .figy-sheet-row-track,
-.light .figy-sheet-tag {
-  background: rgba(15, 17, 23, 0.07);
 }
 
 /*

@@ -183,16 +183,30 @@ export function ToolsDialog({
         <div className="figy-dialog-note muted">{view.note}</div>
 
         {offered && (
-          <div className="figy-card figy-notice info">
-            <div className="figy-notice-main">
-              <div className="figy-notice-title">
-                <span className="figy-notice-glyph">◔</span>
-                {offered.count} of {view.count} offered on the last message
+          /*
+            `figy-verdict`, not the transcript's `figy-notice`.
+
+            This wore `figy-notice` and put the glyph *inside*
+            `figy-notice-main` rather than beside it. That class is a
+            three-column grid with a 16px glyph gutter, so the text
+            block landed in the gutter and wrapped a character to a
+            line. It went unnoticed here because the sentence is short
+            and the picker is usually off; the usage screen's copy of
+            the same mistake was three sentences long and unmissable.
+          */
+          <div className="figy-verdict good">
+            <span className="figy-verdict-glyph">◔</span>
+            <div className="figy-verdict-main">
+              <div className="figy-verdict-title">
+                Narrowed before the model was asked
+                <span className="figy-verdict-at">
+                  {offered.count} of {view.count}
+                </span>
               </div>
-              <div className="figy-notice-body">
-                Narrowed by {offered.by} before the model was asked, so the definitions it did not
-                need were never sent.
-              </div>
+              <p className="figy-verdict-text">
+                {offered.by} picked the tools for the last message, so the definitions it did
+                not need were never sent.
+              </p>
             </div>
           </div>
         )}
