@@ -1442,6 +1442,7 @@ export function FigyCodeModal({
         <PermissionsDialog
           root={activeRoot}
           grants={grants}
+          surface={SURFACE}
           onRevoke={revokeGrant}
           onClose={() => setDialog(null)}
         />

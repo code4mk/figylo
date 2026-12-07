@@ -54,22 +54,12 @@ pub struct Candidate {
 
 /// Secrets, by name, whatever `.gitignore` says.
 ///
-/// The list is the one in `docs/code-intillegence-idea/FIGY-ATLAS.md`. It is
-/// deliberately short and deliberately crude: every entry here is a filename
-/// people actually use, and a clever pattern that misses one is worse than a
-/// blunt one that catches it.
-pub fn is_secret(name: &str) -> bool {
-    let lower = name.to_ascii_lowercase();
-    lower.starts_with(".env")
-        || lower.starts_with("id_rsa")
-        || lower.starts_with("id_ed25519")
-        || lower.starts_with("credentials")
-        || lower.ends_with(".pem")
-        || lower.ends_with(".key")
-        || lower.ends_with(".p12")
-        || lower.ends_with(".pfx")
-        || lower.ends_with(".keystore")
-}
+/// The list moved to `agent/permissions.rs` and this is the same function
+/// under its old name, because the indexer was never the only thing that
+/// should have had it: the atlas would not embed your `.env`, and the agent
+/// would read it straight into a request and send it to whichever provider
+/// was selected. One list, so a name added for one of them protects both.
+pub use crate::agent::permissions::is_secret;
 
 /// Generated, minified or vendored output — true of the bytes, useless to a
 /// reader, and expensive to embed.

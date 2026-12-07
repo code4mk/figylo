@@ -37,6 +37,7 @@ use crate::agent::code::{Ask, Bridge, Lsp};
 use crate::agent::delegate::{Delegate, SubAgent};
 use crate::agent::ledger::{Ledger, Price, Surface, Totals};
 use crate::agent::message::{Image, ToolCall};
+use crate::agent::permissions;
 use crate::agent::policy::{Mode, ModeCell};
 use crate::agent::picker::Jev;
 use crate::agent::provider::{OpenAiProvider, ProviderConfig};
@@ -315,6 +316,12 @@ pub struct AgentState {
     /// Still a session: closing the application forgets all of it,
     /// which is the promise the option makes.
     remembered: Mutex<HashMap<PathBuf, Vec<String>>>,
+    /// The standing permission rules, opened once and shared.
+    ///
+    /// Beside the ledger rather than inside `remembered` above, because the
+    /// two are opposites: that is a session's worth of yeses, forgotten on
+    /// quit by design, and this is written down precisely so it is not.
+    rules: Mutex<Option<Arc<permissions::Rules>>>,
     /// Opened once, on disk, and shared: two windows write to one file.
     ledger: Mutex<Option<Arc<Ledger>>>,
     /// The conversations, so a restart is an interruption rather than an
@@ -1291,6 +1298,31 @@ struct WindowApprover<'a> {
     state: &'a AgentState,
     /// Which project's grants apply. See `AgentState::remembered`.
     root: PathBuf,
+    /// The standing rules, read once when the turn starts.
+    ///
+    /// Read once rather than per call: a turn can make forty of them and a
+    /// query each would be forty round trips to answer a question whose
+    /// answer cannot change in between — nothing in a running turn can edit
+    /// the list. A rule written while a turn is in flight therefore applies
+    /// to the next one, which is the same promise `/permissions` already
+    /// makes about the session's grants.
+    project_rules: Vec<permissions::Rule>,
+    global_rules: Vec<permissions::Rule>,
+}
+
+impl WindowApprover<'_> {
+    /// The path as somebody would write a rule about it.
+    ///
+    /// The model passes `/Users/me/app/src/a.ts` and nobody writes rules
+    /// that way — they write `src/**`. Both forms are offered to the
+    /// matcher, so either spelling works and neither has to be guessed at.
+    fn project_relative(&self, subject: &str) -> Option<String> {
+        Path::new(subject)
+            .strip_prefix(&self.root)
+            .ok()
+            .map(|rest| rest.to_string_lossy().to_string())
+            .filter(|rest| !rest.is_empty())
+    }
 }
 
 impl Approver for WindowApprover<'_> {
@@ -1307,6 +1339,16 @@ impl Approver for WindowApprover<'_> {
 
     fn remembered(&self, key: &str) -> bool {
         granted(self.state, &self.root, key)
+    }
+
+    fn ruling(&self, tool: &str, subject: &str) -> permissions::Verdict {
+        let relative = self.project_relative(subject).unwrap_or_default();
+        permissions::consult(
+            tool,
+            &[subject, &relative],
+            &self.project_rules,
+            &self.global_rules,
+        )
     }
 }
 
@@ -1381,6 +1423,91 @@ pub fn agent_approve(
         // worth showing: the answer simply has nowhere to go.
         None => Ok(()),
     }
+}
+
+/* ─── Standing rules ─────────────────────────────────────────────────────── */
+
+/// Which list a command is about.
+///
+/// A scope rather than a boolean because there are two screens and they
+/// differ in exactly one way: `/permissions` works on the folder it has
+/// open, Settings works on `global`. Everything else about them is the same
+/// and so is everything below here.
+fn scope_of(
+    window: &Window,
+    workspace: &Workspace,
+    surface: Option<Surface>,
+    global: bool,
+) -> Result<String, String> {
+    if global {
+        return Ok(permissions::GLOBAL.to_string());
+    }
+    workspace
+        .root(&key(window.label(), surface.unwrap_or(Surface::Window)))
+        .map(|root| root.to_string_lossy().to_string())
+        .ok_or_else(|| {
+            "No folder is open, and a project rule has to belong to one. Open a \
+             folder, or write it under Settings where it applies everywhere."
+                .to_string()
+        })
+}
+
+/// The rules in one scope, oldest first.
+#[tauri::command]
+pub fn agent_permissions(
+    app: AppHandle,
+    window: Window,
+    state: State<AgentState>,
+    workspace: State<Workspace>,
+    surface: Option<Surface>,
+    global: bool,
+) -> Result<Vec<permissions::Rule>, String> {
+    // An empty list rather than an error when no folder is open: the dialog
+    // draws the empty state, which already says grants belong to a project.
+    let Ok(scope) = scope_of(&window, &workspace, surface, global) else {
+        return Ok(Vec::new());
+    };
+    rules(&app, &state)
+        .ok_or_else(|| "The permission rules could not be opened.".to_string())?
+        .list(&scope)
+}
+
+/// Writes a rule, or changes the one already written for that pattern.
+#[tauri::command]
+pub fn agent_permission_add(
+    app: AppHandle,
+    window: Window,
+    state: State<AgentState>,
+    workspace: State<Workspace>,
+    surface: Option<Surface>,
+    global: bool,
+    rule: permissions::Rule,
+) -> Result<Vec<permissions::Rule>, String> {
+    let scope = scope_of(&window, &workspace, surface, global)?;
+    let store = rules(&app, &state)
+        .ok_or_else(|| "The permission rules could not be opened.".to_string())?;
+    store.add(&scope, &rule)?;
+    // The new list, rather than nothing: the dialog redraws from what was
+    // stored instead of from what it hoped would be, so a rule the store
+    // normalised looks the way it will behave.
+    store.list(&scope)
+}
+
+#[tauri::command]
+pub fn agent_permission_remove(
+    app: AppHandle,
+    window: Window,
+    state: State<AgentState>,
+    workspace: State<Workspace>,
+    surface: Option<Surface>,
+    global: bool,
+    id: i64,
+) -> Result<Vec<permissions::Rule>, String> {
+    let scope = scope_of(&window, &workspace, surface, global)?;
+    let store = rules(&app, &state)
+        .ok_or_else(|| "The permission rules could not be opened.".to_string())?;
+    store.remove(id)?;
+    store.list(&scope)
 }
 
 /// What this project has been granted, in the order it was granted.
@@ -2097,7 +2224,15 @@ pub async fn agent_send(
             Turn {
                 provider: &provider,
                 picker,
-                approver: &WindowApprover { state: &state, root: root.clone() },
+                approver: &{
+                    let (project_rules, global_rules) = rules_for(&app, &state, &root);
+                    WindowApprover {
+                        state: &state,
+                        root: root.clone(),
+                        project_rules,
+                        global_rules,
+                    }
+                },
                 ctx: &{
                     let ctx = ToolContext::new(root.clone())
                         .with_extra(extra)
@@ -2749,6 +2884,36 @@ fn store(app: &AppHandle, state: &AgentState) -> Option<Arc<Store>> {
         *guard = Store::open(&database(app)?).ok().map(Arc::new);
     }
     guard.clone()
+}
+
+/// The permission rules, opened once and shared.
+///
+/// A third connection to the same file, for the same reason the store is a
+/// second one: a different question, a different lifetime, and one file to
+/// delete when somebody wants none of it kept.
+fn rules(app: &AppHandle, state: &AgentState) -> Option<Arc<permissions::Rules>> {
+    let mut guard = state.rules.lock().ok()?;
+    if guard.is_none() {
+        *guard = permissions::Rules::open(&database(app)?).ok().map(Arc::new);
+    }
+    guard.clone()
+}
+
+/// Both lists a turn needs, in one read.
+///
+/// `(project, global)`. A missing store answers with two empty lists rather
+/// than failing the turn: a window whose rules cannot be opened should behave
+/// like one with no rules written, which is how it behaved before they
+/// existed. The built-in floor is in `permissions::consult` and does not come
+/// from here, so it survives even that.
+fn rules_for(app: &AppHandle, state: &AgentState, root: &Path) -> (Vec<permissions::Rule>, Vec<permissions::Rule>) {
+    let Some(store) = rules(app, state) else {
+        return (Vec::new(), Vec::new());
+    };
+    (
+        store.list(&root.to_string_lossy()).unwrap_or_default(),
+        store.list(permissions::GLOBAL).unwrap_or_default(),
+    )
 }
 
 fn database(app: &AppHandle) -> Option<PathBuf> {

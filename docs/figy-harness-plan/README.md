@@ -15,6 +15,7 @@ the context window — is the rest of the year.
 | [`TOOLS.md`](./TOOLS.md) | Every tool the agent gets, what backs it, what it may return, and what it is not allowed to do |
 | [`TOOL-PRESENTATION.md`](./TOOL-PRESENTATION.md) | How a result *reads* and how it *looks* — one headline grammar across all 26 tools, and the rows that draw them |
 | [`TOOL-TASKS.md`](./TOOL-TASKS.md) | That work in order, as things to tick off. Separate from `TASKS.md`, which stays the record for the agent itself |
+| [`PERMISSIONS.md`](./PERMISSIONS.md) | How to manage what the agent may touch: the four layers and their order, how a pattern is matched, what is refused in code and cannot be re-opened, and what a new installation starts with |
 | [`TASKS.md`](./TASKS.md) | The order it is built in, and what is actually done. Sections 1–8 are the agent; 9–11 are what makes it a harness |
 | [`COST.md`](./COST.md) | What a turn costs and how to make the harness cost less — fewer round trips, a lighter conversation, cheaper tokens, and the six numbers that are invisible today. **Proposed, not started** |
 | [`COST-TASKS.md`](./COST-TASKS.md) | That programme in order, as things to tick off, with the gates that can close three of its phases before they are built |

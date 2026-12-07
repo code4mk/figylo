@@ -81,6 +81,12 @@ native-tls = "0.2"
 # is what makes deleting a file from the explorer recoverable.
 notify = "8"
 ignore = "0.4"
+# The matcher behind a permission rule's pattern — `src/**`, `*.pem`, `npm *`.
+# ripgrep's, which is what `ignore` above already builds on, so this is a name
+# for something in the tree rather than a new dependency. Hand-rolling `**`
+# is a short function that is wrong in a way nobody notices until a `deny`
+# quietly matches nothing. See `agent/permissions.rs`.
+globset = "0.4"
 regex = "1"
 trash = "5"
 

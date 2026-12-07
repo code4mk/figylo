@@ -1130,6 +1130,7 @@ dependencies = [
  "base64 0.22.1",
  "env_logger",
  "futures-util",
+ "globset",
  "gtk",
  "ignore",
  "keyring",

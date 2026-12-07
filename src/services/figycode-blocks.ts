@@ -26,7 +26,10 @@ export const COMMANDS: Command[] = [
   { name: "/model", summary: "model, keys, limits and prices" },
   { name: "/tools", summary: "what the agent can do, and what it costs to offer" },
   { name: "/project", summary: "the folder, the index, and what else it can reach" },
-  { name: "/permissions", summary: "what you have allowed in this project, and taking it back" },
+  {
+    name: "/permissions",
+    summary: "this project's rules, what you have allowed, and taking either back",
+  },
   { name: "/context", summary: "what is filling the context window" },
   { name: "/usage", summary: "tokens, cache hit rate and spend this session" },
   { name: "/resume", summary: "pick up a conversation from this folder" },

@@ -46,10 +46,12 @@ import {
   Globe,
   Plus,
   Search,
+  ShieldCheck,
   Split,
   Trash2,
   X,
 } from "lucide-react";
+import { RulesEditor } from "./FigyPermissions";
 import { Dialog, Hint } from "./FigyDialog";
 import {
   formatCost,
@@ -84,7 +86,7 @@ import {
 
 /* ─── The pages ───────────────────────────────────────────────────────────── */
 
-type Tab = "models" | "picker" | "web" | "atlas";
+type Tab = "models" | "picker" | "web" | "atlas" | "permissions";
 
 type Group = "Agent" | "Tools";
 
@@ -125,6 +127,13 @@ const PAGES: Page[] = [
     label: "Atlas",
     icon: Database,
     blurb: "Index this project so the agent can search it by meaning.",
+  },
+  {
+    id: "permissions",
+    group: "Agent",
+    label: "Permissions",
+    icon: ShieldCheck,
+    blurb: "Standing rules for every project. A project's own rules win over these.",
   },
 ];
 
@@ -194,6 +203,13 @@ const INDEX: Entry[] = [
     label: "This project",
     anchor: "atlas.project",
     words: "index reindex embed store forget project chunks files estimate spend billed progress",
+  },
+  {
+    tab: "permissions",
+    label: "Rules for every project",
+    anchor: "permissions.rules",
+    words:
+      "permission permissions rule rules allow deny ask block exclude ignore secret secrets env dotenv credentials key pem certificate private read write edit bash command glob pattern safety guard",
   },
 ];
 
@@ -1824,6 +1840,15 @@ export function SettingsDialog({
           {tab === "web" && webPanel}
           {/* Its own component, because it loads and saves itself. */}
           {tab === "atlas" && <AtlasPanel surface={surface} flash={flash} />}
+          {/* Its own component too, and the same one `/permissions` draws:
+              a global rule and a project rule differ by a boolean. */}
+          {tab === "permissions" && (
+            <RulesEditor
+              scope={{ global: true, surface }}
+              anchor="permissions.rules"
+              where="Applied in every project, unless that project has a rule of its own about the same thing — a project's list wins, so one repository can be looser than this and not only stricter."
+            />
+          )}
         </div>
       </div>
     </Dialog>

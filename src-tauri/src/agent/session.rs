@@ -52,6 +52,7 @@ use tokio::sync::{mpsc::UnboundedSender, oneshot};
 use crate::agent::ledger::{Ledger, Price, Surface, TurnRecord};
 use crate::agent::message::{Image, Message, Role, ToolCall};
 use crate::agent::store::Snapshot;
+use crate::agent::permissions::Verdict;
 use crate::agent::policy::{approval_key, decide, Decision, Mode, ModeCell};
 use crate::agent::provider::{Provider, StreamEvent, TurnRequest, CANCELLED};
 use crate::agent::tools::{self, output::approx_tokens, ToolContext};
@@ -234,6 +235,19 @@ fn subject_of(arguments: &Value) -> String {
         }
     }
     String::new()
+}
+
+/// Where a call would put something, when that is a second path.
+///
+/// Only `move` has one, and without this the floor sees only what is being
+/// moved: `move(from: notes.txt, to: .env)` would create the file the floor
+/// spends the rest of its existence refusing to read.
+fn destination_of(arguments: &Value) -> String {
+    arguments
+        .get("to")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string()
 }
 
 /// What a named tool does to the world, if the registry has it.
@@ -587,6 +601,20 @@ pub trait Approver: Send + Sync {
     ) -> impl std::future::Future<Output = bool> + Send;
     /// Whether this command has already been approved for the session.
     fn remembered(&self, key: &str) -> bool;
+
+    /// What the standing rules say, before the mode is consulted at all.
+    ///
+    /// Separate from [`Self::remembered`] because the two answer different
+    /// questions: that one is "did you say yes to this twenty minutes ago",
+    /// and this is "is there a rule about it" — written down, surviving the
+    /// session, and able to say *no* as well as yes. See
+    /// `agent/permissions.rs`.
+    ///
+    /// Defaulted so a test approver can ignore it: a harness that cares
+    /// about the mode should not have to restate that it has no rules.
+    fn ruling(&self, _tool: &str, _subject: &str) -> Verdict {
+        Verdict::NoOpinion
+    }
 }
 
 /// Everything a turn needs that is not the conversation.
@@ -1789,7 +1817,63 @@ impl Session {
         */
         let command = command_of(&arguments);
         let key = approval_key(spec.name, command);
-        let remembered = approver.remembered(&key);
+
+        /*
+          The standing rules, which outrank everything below them.
+
+          Three outcomes, and only one of them is new work. A `Deny` ends
+          the call here — including the built-in refusal of `.env` and the
+          rest, which is the whole reason this sits *above* the mode rather
+          than beside it: reads are allowed in every mode, so a check that
+          ran after `decide` would never have been reached for the one tool
+          that most needed it.
+
+          An `Allow` is folded into `remembered` rather than short-circuiting,
+          and that is deliberate. It means "do not ask me about this", not
+          "do it whatever the mode says" — so plan mode still refuses to
+          write, and a rule cannot quietly undo the key somebody is holding
+          down. See the header of `permissions.rs`.
+        */
+        let subject = subject_of(&arguments);
+
+        /*
+          The floor first, and here rather than inside the approver.
+
+          `Approver` is a trait, and `ruling` has a default so a test harness
+          need not restate that it has no rules — which means an implementor
+          can decline to consult the rules at all. That is fine for *stored*
+          rules, which are the user's own business, and it is not fine for
+          the built-in refusal of `.env` and private keys: the first test
+          written against this used an approver that said yes to everything,
+          and the secret was read. Enforcement an implementor can forget is
+          enforcement that gets forgotten, so this call does not go through
+          the trait.
+        */
+        let destination = destination_of(&arguments);
+        let floored: Vec<&str> = [subject.as_str(), destination.as_str()]
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect();
+        if let Some(why) = crate::agent::permissions::floor(spec.name, &floored) {
+            let _ = events.send(TurnEvent::ToolRefused {
+                id: call.id.clone(),
+                name: call.name.clone(),
+                reason: why.clone(),
+            });
+            return Ran::said(why);
+        }
+
+        let ruling = approver.ruling(spec.name, &subject);
+        if let Verdict::Deny(why) = ruling {
+            let _ = events.send(TurnEvent::ToolRefused {
+                id: call.id.clone(),
+                name: call.name.clone(),
+                reason: why.clone(),
+            });
+            return Ran::said(why);
+        }
+
+        let remembered = approver.remembered(&key) || ruling == Verdict::Allow;
 
         /*
           Which grant allowed this, when one did.
@@ -1805,7 +1889,18 @@ impl Session {
             && decide(self.mode.get(), spec.class, false) == Decision::Ask)
             .then(|| key.clone());
 
-        match decide(self.mode.get(), spec.class, remembered) {
+        /*
+          A rule that says `ask` has to be able to raise a card for a class
+          that is normally silent — which is `read`, and which is the point
+          of being able to write one. Only the `Allow` arm is rewritten: a
+          refusal stays a refusal, and an `Ask` is already asking.
+        */
+        let decision = match decide(self.mode.get(), spec.class, remembered) {
+            Decision::Allow if ruling == Verdict::Ask => Decision::Ask,
+            settled => settled,
+        };
+
+        match decision {
             Decision::Allow => {}
             Decision::Refuse(why) => {
                 let _ = events.send(TurnEvent::ToolRefused {
@@ -2116,6 +2211,28 @@ mod tests {
         }
     }
 
+    /// Says yes to every card, and consults a real set of rules first.
+    ///
+    /// `Yes` with the default `ruling` is the *old* approver, and both are
+    /// worth having: a test that passes with `Yes` and fails with this one
+    /// has found a rule that is not being applied, which is the whole of
+    /// what can go wrong here.
+    struct Ruled {
+        project: Vec<crate::agent::permissions::Rule>,
+    }
+
+    impl Approver for Ruled {
+        async fn approve(&self, _call: &ToolCall, _args: &Value) -> bool {
+            true
+        }
+        fn remembered(&self, _key: &str) -> bool {
+            false
+        }
+        fn ruling(&self, tool: &str, subject: &str) -> Verdict {
+            crate::agent::permissions::consult(tool, &[subject], &self.project, &[])
+        }
+    }
+
     fn scratch(name: &str) -> ToolContext {
         let dir = std::env::temp_dir().join(format!("figy-session-{name}"));
         let _ = std::fs::remove_dir_all(&dir);
@@ -2209,6 +2326,214 @@ mod tests {
         assert!(events
             .iter()
             .any(|e| matches!(e, TurnEvent::Finished { reason } if reason == "stop")));
+    }
+
+    #[tokio::test]
+    async fn a_dotenv_is_refused_even_though_reads_are_never_asked_about() {
+        /*
+          The bug this closes, end to end.
+
+          `decide` allows every `read` in every mode — deliberately, because
+          a card on every file read is a card nobody looks at. So the atlas
+          would not embed your `.env` and the agent would read it straight
+          into a request, and nothing in the window said a word. The refusal
+          has to come *before* the mode is consulted, and this is the test
+          that it does.
+        */
+        let ctx = scratch("dotenv");
+        std::fs::write(ctx.root().join(".env"), "STRIPE_SECRET=sk_live_xyz\n").unwrap();
+
+        let path = ctx.root().join(".env").to_string_lossy().to_string();
+        let provider = answers(vec![
+            tool_turn(vec![call("read", json!({ "path": path }))]),
+            text_turn("I cannot read that one."),
+        ]);
+        let mut session = session(Mode::Ask);
+
+        // `Yes` — a user who would have said yes to anything. The refusal is
+        // not a card they declined; it is never put to them.
+        let (result, events) = run(&mut session, &provider, &Yes, &ctx, None).await;
+        assert!(result.is_ok());
+
+        assert!(
+            events.iter().any(|e| matches!(
+                e,
+                TurnEvent::ToolRefused { reason, .. } if reason.contains("credentials")
+            )),
+            "reading .env was not refused"
+        );
+        assert!(
+            !events.iter().any(|e| matches!(e, TurnEvent::NeedsApproval { .. })),
+            "the floor is a refusal, not a question"
+        );
+        // And the secret never reached the conversation that gets sent.
+        assert!(
+            !session.history().iter().any(|m| m.content.contains("sk_live_xyz")),
+            "the contents of .env reached the history"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_example_beside_a_dotenv_can_be_read_and_written() {
+        // The other side of the floor, and the one a false positive costs:
+        // `.env.example` is in the repository on purpose, and adding a
+        // variable to the code means adding it to the template.
+        let ctx = scratch("dotenv-example");
+        let path = ctx.root().join(".env.example").to_string_lossy().to_string();
+        std::fs::write(&path, "STRIPE_SECRET=\n").unwrap();
+
+        let provider = answers(vec![
+            tool_turn(vec![
+                call("read", json!({ "path": path })),
+                call(
+                    "write",
+                    json!({
+                        "path": path,
+                        "content": "STRIPE_SECRET=\nSENTRY_DSN=\n",
+                        "overwrite": true,
+                    }),
+                ),
+            ]),
+            text_turn("Added the new variable to the template."),
+        ]);
+        let mut session = session(Mode::AcceptEdits);
+
+        let (result, events) = run(&mut session, &provider, &Yes, &ctx, None).await;
+        assert!(result.is_ok());
+        assert!(
+            !events.iter().any(|e| matches!(e, TurnEvent::ToolRefused { .. })),
+            "a template was treated as a secret"
+        );
+        assert!(std::fs::read_to_string(ctx.root().join(".env.example"))
+            .unwrap()
+            .contains("SENTRY_DSN"));
+    }
+
+    #[tokio::test]
+    async fn grep_does_not_quote_back_a_file_read_is_refused() {
+        /*
+          `grep` is the one tool the floor cannot check by its argument: it is
+          given a regex, not a path, and it opens whatever the walk reaches.
+          Hidden and ignored files are already skipped, which covers `.env` —
+          but a `credentials.json` that somebody committed is neither, and a
+          hit is a matched *line*. The filter has to be in the walk.
+        */
+        let ctx = scratch("grep-floor");
+        std::fs::write(ctx.root().join("credentials.json"), "{\"token\":\"live_xyz\"}\n").unwrap();
+        std::fs::write(ctx.root().join("server.pem"), "token = live_xyz\n").unwrap();
+        std::fs::write(ctx.root().join("notes.md"), "the token is in there\n").unwrap();
+
+        // A word in all three, so the walk reaches every one of them and the
+        // only thing deciding what comes back is the floor.
+        let provider = answers(vec![
+            tool_turn(vec![call("grep", json!({ "pattern": "token" }))]),
+            text_turn("One file."),
+        ]);
+        let mut session = session(Mode::Ask);
+
+        let (result, _) = run(&mut session, &provider, &Yes, &ctx, None).await;
+        assert!(result.is_ok());
+
+        let seen = session.history().iter().map(|m| m.content.clone()).collect::<String>();
+        assert!(seen.contains("notes.md"), "the ordinary file was not searched");
+        assert!(!seen.contains("credentials.json"), "credentials.json was quoted back");
+        assert!(!seen.contains("server.pem"), "server.pem was quoted back");
+    }
+
+    #[tokio::test]
+    async fn a_file_cannot_be_moved_into_being_a_dotenv() {
+        // The floor reads the path a tool was given, and `move` is given two.
+        // Checking only the first leaves a way to create the very file the
+        // rest of this refuses to open.
+        let ctx = scratch("move-to-dotenv");
+        std::fs::write(ctx.root().join("notes.txt"), "ours\n").unwrap();
+
+        let provider = answers(vec![
+            tool_turn(vec![call("move", json!({ "from": "notes.txt", "to": ".env" }))]),
+            text_turn("I cannot put it there."),
+        ]);
+        let mut session = session(Mode::Ask);
+
+        let (result, events) = run(&mut session, &provider, &Yes, &ctx, None).await;
+        assert!(result.is_ok());
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, TurnEvent::ToolRefused { .. })),
+            "moving a file onto .env was not refused"
+        );
+        assert!(!ctx.root().join(".env").exists(), "the move happened anyway");
+    }
+
+    #[tokio::test]
+    async fn a_rule_that_says_ask_puts_a_card_in_front_of_a_read() {
+        // The other half of being able to write a rule about reads: `ask`
+        // has to be able to raise a card for a class that is normally silent.
+        let ctx = scratch("ask-read");
+        std::fs::create_dir_all(ctx.root().join("private")).unwrap();
+        std::fs::write(ctx.root().join("private/notes.md"), "ours\n").unwrap();
+
+        let path = ctx.root().join("private/notes.md").to_string_lossy().to_string();
+        let approver = Ruled {
+            project: vec![crate::agent::permissions::Rule {
+                id: 1,
+                tool: "read".into(),
+                pattern: "**/private/**".into(),
+                effect: crate::agent::permissions::Effect::Ask,
+                note: None,
+            }],
+        };
+
+        let provider = answers(vec![
+            tool_turn(vec![call("read", json!({ "path": path }))]),
+            text_turn("Read it."),
+        ]);
+        let mut session = session(Mode::Ask);
+
+        let (result, events) = run(&mut session, &provider, &approver, &ctx, None).await;
+        assert!(result.is_ok());
+        assert!(
+            events.iter().any(|e| matches!(e, TurnEvent::NeedsApproval { .. })),
+            "a rule saying ask did not raise a card"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_allow_rule_does_not_override_plan_mode() {
+        /*
+          An `allow` means "do not ask me about this", not "do it whatever
+          the mode says". Plan mode is a key somebody is holding down, and a
+          live decision beats a stored one — otherwise a rule written weeks
+          ago quietly turns plan mode into a mode that writes.
+        */
+        let ctx = scratch("allow-vs-plan");
+        let approver = Ruled {
+            project: vec![crate::agent::permissions::Rule {
+                id: 1,
+                tool: "write".into(),
+                pattern: "**".into(),
+                effect: crate::agent::permissions::Effect::Allow,
+                note: None,
+            }],
+        };
+
+        let path = ctx.root().join("new.txt").to_string_lossy().to_string();
+        let provider = answers(vec![
+            tool_turn(vec![call("write", json!({ "path": path, "content": "x" }))]),
+            text_turn("Planning only."),
+        ]);
+        let mut session = session(Mode::Plan);
+
+        let (result, events) = run(&mut session, &provider, &approver, &ctx, None).await;
+        assert!(result.is_ok());
+        assert!(
+            events.iter().any(|e| matches!(
+                e,
+                TurnEvent::ToolRefused { reason, .. } if reason.contains("Plan mode")
+            )),
+            "an allow rule let a write through in plan mode"
+        );
+        assert!(!ctx.root().join("new.txt").exists(), "plan mode wrote a file");
     }
 
     #[test]

@@ -109,6 +109,14 @@ impl Tool for Grep {
 
         operations::search_files(ctx.root(), &pattern, &opts, &mut |m| {
             let shown = ctx.display(std::path::Path::new(&m.path));
+            // The floor checks the path a tool was *given*, and this one is
+            // given a regex: every file the walk opens arrives here instead.
+            // A hit is a matched line, so a `credentials.json` that is neither
+            // hidden nor ignored would otherwise be quoted back a line at a
+            // time by anybody who guessed the right pattern.
+            if crate::agent::permissions::built_in_denial(&shown).is_some() {
+                return true;
+            }
             if let Some(glob) = &glob {
                 if !glob_matches(glob, &shown) {
                     return true;

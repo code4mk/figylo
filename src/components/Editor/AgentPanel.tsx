@@ -786,6 +786,7 @@ export function AgentPanel({ root, look, mention, onOpenFile, onClose }: AgentPa
           <PermissionsDialog
             root={root}
             grants={grants}
+            surface={SURFACE}
             onRevoke={revokeGrant}
             onClose={() => setSheet(null)}
           />

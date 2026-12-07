@@ -60,6 +60,7 @@ pub mod code;
 pub mod delegate;
 pub mod ledger;
 pub mod message;
+pub mod permissions;
 pub mod picker;
 pub mod policy;
 pub mod provider;

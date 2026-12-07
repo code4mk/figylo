@@ -18983,6 +18983,105 @@ a.figy-view-page-url:hover {
   font-size: 11px;
 }
 
+/* ─── Standing rules ─────────────────────────────────────────────────────── */
+
+/*
+  The rules editor, in `/permissions` and in Settings.
+
+  Almost nothing here, on purpose. The editor is built out of the settings
+  dialog's own parts — `figy-field-row` for the controls, `figy-table` for
+  the list, `figy-button` for the action — so what is left is the two things
+  that did not already exist: a picker that has to match `figy-input`, and
+  the chip that says which of the three a rule is.
+*/
+
+/*
+  A select that matches the text box beside it.
+
+  `appearance: none` and a drawn caret rather than the platform's own:
+  a native select next to `figy-input` is a different height, a different
+  radius and a different border on all three platforms, and a row of
+  controls that do not line up is the thing that reads as unfinished.
+*/
+.figy-select {
+  height: 29px;
+  padding: 0 24px 0 9px;
+  border: 1px solid var(--ft-border);
+  border-radius: 7px;
+  background-color: var(--ft-bg);
+  background-image: linear-gradient(45deg, transparent 50%, var(--ft-text-muted) 50%),
+    linear-gradient(135deg, var(--ft-text-muted) 50%, transparent 50%);
+  background-position: calc(100% - 13px) 13px, calc(100% - 9px) 13px;
+  background-size: 4px 4px, 4px 4px;
+  background-repeat: no-repeat;
+  color: var(--ft-text);
+  font-size: 12px;
+  outline: none;
+  appearance: none;
+  transition: border-color 0.12s ease;
+}
+
+.figy-select:hover:not(:focus) {
+  border-color: var(--ft-text-muted);
+}
+
+.figy-select:focus {
+  border-color: var(--ft-accent);
+}
+
+/* Three states, three colours, and the word as well as the colour: a chip
+   that differs only by hue is one nobody reads correctly, and this one is
+   the difference between "never" and "don't ask". */
+.figy-rule-chip {
+  display: inline-block;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--ft-elevated);
+  color: var(--ft-text-muted);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
+
+.figy-rule-chip.deny {
+  background: color-mix(in srgb, #ef4444 18%, transparent);
+  color: #fca5a5;
+}
+
+.figy-rule-chip.ask {
+  background: color-mix(in srgb, #f59e0b 18%, transparent);
+  color: #fcd34d;
+}
+
+.figy-rule-chip.allow {
+  background: color-mix(in srgb, #22c55e 16%, transparent);
+  color: #86efac;
+}
+
+/* The pattern is the one thing in the row somebody reads character by
+   character, so it is the one thing set in the mono face. */
+.figy-rule-pattern {
+  display: block;
+  color: var(--ft-text);
+  font-family: var(--figy-mono);
+  font-size: 11.5px;
+}
+
+/* A table with nothing in it yet. Centred and quiet, so an empty list
+   reads as a state rather than as a row that failed to draw. */
+.figy-table-empty {
+  padding: 14px 8px;
+  color: var(--ft-text-muted);
+  font-size: 11.5px;
+  text-align: center;
+}
+
+/* The rare hint that is a failure rather than an explanation. */
+.figy-field-hint.warn {
+  color: var(--ft-warn, #f59e0b);
+}
+
 /* ─── Tables ─────────────────────────────────────────────────────────────── */
 
 .figy-empty {

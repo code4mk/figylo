@@ -33,7 +33,8 @@ import { Dialog, Hint } from "./FigyDialog";
 import { projectLabel, type FigyProject } from "../../services/figycode-projects";
 import { formatCost, formatTokens } from "../../services/figycode-blocks";
 import { grantInWords } from "../../services/figycode-risk";
-import type { Conversation, ProjectRules, Totals } from "../../services/figycode-agent";
+import type { Conversation, ProjectRules, Surface, Totals } from "../../services/figycode-agent";
+import { RulesEditor } from "./FigyPermissions";
 import {
   RESUME_EMPTY,
   RESUME_NOTE,
@@ -1069,61 +1070,85 @@ export function UsageDialog({ totals, onClose }: { totals: Totals; onClose: () =
 export function PermissionsDialog({
   root,
   grants,
+  surface,
   onRevoke,
   onClose,
 }: {
   root: string | null;
   grants: string[];
+  surface: Surface;
   onRevoke: (grant: string) => void;
   onClose: () => void;
 }) {
   return (
     <Dialog title="What you have allowed" onClose={onClose}>
       <div className="figy-dialog-body">
-        <div className="figy-dialog-note">
-          {root ? (
-            <>
-              Granted in <code>{collapseHome(root)}</code>, for this session. Another folder
-              asks again, and so does this one once FigyCode is closed.
-            </>
+        {/*
+          Rules first, grants second, which is the order they apply in.
+
+          A grant is this session saying yes to one command; a rule is
+          written down and outlives the window. Putting the durable list
+          above the ephemeral one is the only arrangement where reading
+          the screen top to bottom tells you what will happen.
+        */}
+        <RulesEditor
+          heading="Rules for this project"
+          scope={{ global: false, surface }}
+          where={
+            root
+              ? `Applied in ${collapseHome(root)}, and kept after the window closes.`
+              : "No folder is open, so there is no project to write a rule for yet."
+          }
+        />
+
+        <div className="figy-dialog-section">
+          <div className="figy-dialog-section-head">Allowed this session</div>
+          <div className="figy-dialog-note">
+            {root ? (
+              <>
+                Granted in <code>{collapseHome(root)}</code>, for this session. Another
+                folder asks again, and so does this one once the window is closed.
+              </>
+            ) : (
+              <>Grants belong to a project, and no folder is open.</>
+            )}
+          </div>
+
+          {grants.length === 0 ? (
+            <div className="figy-empty">
+              Nothing yet. Every call is being asked about — which is what the{" "}
+              <em>don&rsquo;t ask again</em> option on a card changes, one command at a
+              time.
+            </div>
           ) : (
-            <>Grants belong to a project, and no folder is open.</>
+            <ul className="figy-grants">
+              {grants.map((grant) => {
+                /* Shown in words, because `bash:npm run tauri` is the
+                   shape the lookup needs rather than an answer to "what
+                   did I agree to" — and a row nobody can read is a row
+                   nobody revokes. */
+                const { what, covers } = grantInWords(grant);
+                return (
+                  <li className="figy-grant" key={grant}>
+                    <div className="figy-grant-what">
+                      <span className="figy-grant-name">{what}</span>
+                      <span className="figy-grant-covers">{covers}</span>
+                    </div>
+                    <button
+                      type="button"
+                      className="figy-iconbtn"
+                      onClick={() => onRevoke(grant)}
+                      title={`Ask me about ${what} again`}
+                      aria-label={`Revoke: ${covers}`}
+                    >
+                      <X size={12} />
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
           )}
         </div>
-
-        {grants.length === 0 ? (
-          <div className="figy-empty">
-            Nothing yet. Every call is being asked about — which is what the{" "}
-            <em>don&rsquo;t ask again</em> option on a card changes, one command at a time.
-          </div>
-        ) : (
-          <ul className="figy-grants">
-            {grants.map((grant) => {
-              /* Shown in words, because `bash:npm run tauri` is the
-                 shape the lookup needs rather than an answer to "what
-                 did I agree to" — and a row nobody can read is a row
-                 nobody revokes. */
-              const { what, covers } = grantInWords(grant);
-              return (
-                <li className="figy-grant" key={grant}>
-                  <div className="figy-grant-what">
-                    <span className="figy-grant-name">{what}</span>
-                    <span className="figy-grant-covers">{covers}</span>
-                  </div>
-                  <button
-                    type="button"
-                    className="figy-iconbtn"
-                    onClick={() => onRevoke(grant)}
-                    title={`Ask me about ${what} again`}
-                    aria-label={`Revoke: ${covers}`}
-                  >
-                    <X size={12} />
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        )}
       </div>
     </Dialog>
   );
