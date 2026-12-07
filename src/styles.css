@@ -15783,18 +15783,27 @@ a.figy-view-page-url:hover {
   padding: 18px 20px;
 }
 
+/*
+  The mark at the top of the welcome card.
+
+  No tile and no background: the mark brings its own squircle and its own
+  dark field, and a second rounded box behind it is two corner radii that
+  can only ever disagree. What is left is the box the image sits in and a
+  shadow, which is there because the card is dark too and without it the
+  mark's own edge is the only thing separating them.
+*/
 .figy-welcome-mark {
-  display: grid;
-  place-items: center;
-  width: 34px;
-  height: 34px;
+  width: 36px;
+  height: 36px;
   margin-bottom: 10px;
-  border-radius: 10px;
-  background: linear-gradient(160deg, var(--ft-accent-hover), var(--ft-accent));
-  color: #fff;
-  font-size: 19px;
-  font-style: italic;
-  font-weight: 700;
+}
+
+.figy-welcome-mark img {
+  display: block;
+  width: 36px;
+  height: 36px;
+  user-select: none;
+  filter: drop-shadow(0 2px 7px rgb(0 0 0 / 0.5));
 }
 
 .figy-welcome-name {
@@ -20067,10 +20076,19 @@ a.figy-view-page-url:hover {
   line-height: 1.55;
 }
 
+/*
+  The mark, the name and which surface this is.
+
+  Wrapping, because this is a column somebody can drag to 300px and the
+  name grew: `Figy` was one word and `Figy Harness` is two. The row-gap
+  is tighter than the column one so that when `in the editor` does drop
+  to a second line it reads as a subtitle rather than as another row.
+*/
 .figy-panel-welcome-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 7px;
+  gap: 2px 7px;
   color: var(--ft-accent-hover);
 }
 
@@ -20079,6 +20097,7 @@ a.figy-view-page-url:hover {
   font-weight: 650;
   font-size: 13px;
   letter-spacing: -0.01em;
+  white-space: nowrap;
 }
 
 .figy-panel-welcome-where {

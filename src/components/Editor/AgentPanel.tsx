@@ -54,6 +54,8 @@ import {
 } from "../../services/figycode-panel";
 import { EMPTY_TOTALS, screenFor, type Screen } from "../../services/figycode-views";
 import { projectLabel } from "../../services/figycode-projects";
+import { AGENT_NAME } from "../../services/figycode-prompt";
+import { HarnessMark } from "../Shared/HarnessMark";
 import { ModelBar, PlanBar, Transcript, useModelChange } from "../FigyCode/FigyBlocks";
 import { openTarget } from "../../services/figycode-open";
 import { PromptCard, PromptDetails } from "../FigyCode/FigyPrompt";
@@ -1043,7 +1045,7 @@ function PanelWelcome({
   if (!root) {
     return (
       <div className="figy-panel-welcome">
-        <Bot size={18} className="opacity-40" />
+        <HarnessMark size={20} />
         <p>Open a folder and this will answer questions about the files in it.</p>
       </div>
     );
@@ -1051,9 +1053,23 @@ function PanelWelcome({
 
   return (
     <div className="figy-panel-welcome">
+      {/*
+        The service's mark and the service's name.
+
+        This said `Figy` beside a generic robot, which is a third name for
+        something the menu, the window's `aria-label`, Settings and the
+        window's own welcome card all call **Figy Harness** — the same bug
+        the window's card had, in the one surface that was missed. The name
+        comes from the catalogue now, like everywhere else, and the robot is
+        the mark the rest of the app draws for it.
+
+        `in the editor` stays. It is not part of the name: it says which of
+        the two surfaces this is, which is the one thing this column has to
+        tell somebody who also has the window open.
+      */}
       <div className="figy-panel-welcome-head">
-        <Bot size={15} />
-        <span className="figy-panel-welcome-name">Figy</span>
+        <HarnessMark size={16} />
+        <span className="figy-panel-welcome-name">{AGENT_NAME}</span>
         <span className="figy-panel-welcome-where">in the editor</span>
       </div>
 

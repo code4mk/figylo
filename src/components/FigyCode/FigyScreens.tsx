@@ -28,6 +28,7 @@ import {
 } from "lucide-react";
 import { collapseHome } from "../../services/recent-dirs";
 import { AGENT_NAME } from "../../services/figycode-prompt";
+import { HarnessMark } from "../Shared/HarnessMark";
 import { Dialog, Hint } from "./FigyDialog";
 import { projectLabel, type FigyProject } from "../../services/figycode-projects";
 import { formatCost, formatTokens } from "../../services/figycode-blocks";
@@ -105,7 +106,18 @@ export function Welcome({
     <div className={`figy-welcome ${inDialog ? "in-dialog" : ""}`}>
       <div className="figy-card figy-welcome-card">
         <div className="figy-welcome-left">
-          <div className="figy-welcome-mark">ƒ</div>
+          {/*
+            The service's own mark, not a letter in a tinted box.
+
+            This was an italic `ƒ` on an accent gradient, which is the
+            placeholder you draw before there is a logo — and there is one
+            now. It is the same mark the header, the dock and the welcome
+            grid draw, from the same file, so the window opens with the
+            thing the rest of the app has been calling it by.
+          */}
+          <div className="figy-welcome-mark">
+            <HarnessMark size={36} />
+          </div>
           {/*
             The name comes from the catalogue, not from here.
 
