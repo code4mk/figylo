@@ -13617,44 +13617,6 @@ body > .cm-api-completions .cm-completionDetail {
   opacity: 0.75;
 }
 
-/*
-  The same transcript, tighter.
-
-  About a third off the vertical rhythm and nothing else: the type
-  stays the size it was, the rows keep their own padding, every colour
-  is unchanged. What goes is the air between blocks — which is the
-  thing that puts an answer off the bottom of a 300px panel, and the
-  thing a 27" display wants back.
-
-  One class on the transcript rather than a second set of components,
-  so there is no chance of the two drifting apart. The preference it
-  comes from lives in `figycode-density.ts`.
-*/
-.figy-transcript.compact {
-  gap: 7px;
-}
-
-.figy-transcript.compact .figy-turn {
-  gap: 7px;
-}
-
-.figy-transcript.compact > * + .figy-turn {
-  margin-top: 12px;
-}
-
-.figy-transcript.compact .figy-turn-head {
-  padding: 2px;
-}
-
-.figy-transcript.compact .figy-assistant {
-  padding-top: 0;
-  padding-bottom: 0;
-}
-
-.figy-transcript.compact .figy-tool + .figy-assistant {
-  margin-top: 4px;
-}
-
 /* Small, and side by side. A screenshot at full width would be the
    loudest thing in the transcript and it is a question's footnote,
    not the question. Clicking is not wired up: the file is on disk

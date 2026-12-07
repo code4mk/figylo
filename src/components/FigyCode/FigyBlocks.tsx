@@ -37,13 +37,6 @@ import { splitReasoning, gist } from "../../services/figycode-reasoning";
 import { ToolViewBody, viewAsText, type OpenAt } from "./FigyToolViews";
 import { groupRuns, type Rendered } from "../../services/figycode-session";
 import {
-  loadDensity,
-  otherDensity,
-  saveDensity,
-  subscribeDensity,
-  type Density,
-} from "../../services/figycode-density";
-import {
   formatCost,
   formatElapsed,
   groupTurns,
@@ -1186,23 +1179,6 @@ function subjects(rows: ToolRow[]): string {
     .filter(Boolean);
   const shown = names.slice(0, 3).join(", ");
   return names.length > 3 ? `${shown} and ${names.length - 3} more` : shown;
-}
-
-/* ─── How much air ────────────────────────────────────────────────── */
-
-/**
- * The transcript's spacing, and the one call that changes it.
- *
- * Here rather than in `useAgentSurface`, which is about what happens
- * rather than about how anything looks, and here rather than in each
- * surface, because both of them want the same two lines and the
- * subscription is the fiddly half.
- */
-export function useDensity(): [Density, () => void] {
-  const [density, setDensity] = useState<Density>(loadDensity);
-  useEffect(() => subscribeDensity(setDensity), []);
-  const toggle = useCallback(() => saveDensity(otherDensity(loadDensity())), []);
-  return [density, toggle];
 }
 
 /* ─── A turn ─────────────────────────────────────────────────────── */

@@ -54,7 +54,7 @@ import {
 } from "../../services/figycode-panel";
 import { EMPTY_TOTALS, screenFor, type Screen } from "../../services/figycode-views";
 import { projectLabel } from "../../services/figycode-projects";
-import { ModelBar, PlanBar, Transcript, useDensity, useModelChange } from "../FigyCode/FigyBlocks";
+import { ModelBar, PlanBar, Transcript, useModelChange } from "../FigyCode/FigyBlocks";
 import { openTarget } from "../../services/figycode-open";
 import { PromptCard, PromptDetails } from "../FigyCode/FigyPrompt";
 import { hasDetails } from "../../services/figycode-proposal";
@@ -366,16 +366,6 @@ export function AgentPanel({ root, look, mention, onOpenFile, onClose }: AgentPa
     if (!session.live) setDetails(false);
   }, [session.live]);
 
-
-  /*
-    Set in the window, read here.
-
-    The panel has no room for a control of its own — it is a column
-    somebody has dragged down to 300px — and this is the surface the
-    tighter setting is mostly *for*. So the window's toggle sets it
-    and this follows, in the same page, immediately.
-  */
-  const [density] = useDensity();
 
   /*
     Relative in, absolute out. See `openTarget`.
@@ -717,11 +707,7 @@ export function AgentPanel({ root, look, mention, onOpenFile, onClose }: AgentPa
             onResume={() => show("resume")}
           />
         ) : (
-          <div
-            className={`figy-transcript figy-panel-transcript ${
-              density === "compact" ? "compact" : ""
-            }`}
-          >
+          <div className="figy-transcript figy-panel-transcript">
             {/* A notice's chip is a sentence the user is sending, so
                 it goes through `ask` like any other. */}
             <Transcript

@@ -25,7 +25,6 @@ import {
   PLAN_GO_AHEAD_NO_ASKING,
   PLAN_NOT_YET,
 } from "./figycode-blocks";
-import { otherDensity, parseDensity } from "./figycode-density";
 import {
   answerOf,
   applyEvent,
@@ -2544,17 +2543,6 @@ test("a folded turn says how much it is hiding", () => {
   // While it runs, the counts are still moving and only the steps are
   // worth printing.
   assert.equal(turnSummary(turn, true), "2 steps");
-});
-
-/* ─── How much air ────────────────────────────────────────────────── */
-
-test("anything that is not the tighter setting is the roomy one", () => {
-  assert.equal(parseDensity("compact"), "compact");
-  assert.equal(parseDensity("cosy"), "cosy");
-  assert.equal(parseDensity(null), "cosy", "nothing stored");
-  assert.equal(parseDensity("Compact"), "cosy", "a value this never wrote");
-  assert.equal(parseDensity("{}"), "cosy", "and one from some other version");
-  assert.equal(otherDensity(otherDensity("cosy")), "cosy", "a toggle goes back");
 });
 
 process.exit(failures ? 1 : 0);
