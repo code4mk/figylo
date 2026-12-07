@@ -31,6 +31,7 @@ export const COMMANDS: Command[] = [
     summary: "this project's rules, what you have allowed, and taking either back",
   },
   { name: "/context", summary: "what is filling the context window" },
+  { name: "/compact", summary: "summarise the middle of this conversation and get the window back" },
   { name: "/usage", summary: "tokens, cache hit rate and spend this session" },
   { name: "/resume", summary: "pick up a conversation from this folder" },
   { name: "/clear", summary: "start a new conversation in this folder" },

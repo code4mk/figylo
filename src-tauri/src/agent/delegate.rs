@@ -197,6 +197,21 @@ impl<P: Provider> Delegate for SubAgent<P> {
                 // always says no.
                 mode: Mode::Plan,
                 context_window: self.context_window,
+                /*
+                  Off, and the step cap is why.
+
+                  A sub-agent is twelve round trips with nobody
+                  watching, which is a different shape of problem from
+                  a conversation somebody is having: it cannot outlive
+                  its own ceiling, so the window it would compact to
+                  save is one it will never reach. What compaction
+                  would add is a second model call, unasked for and
+                  unseen, inside a task that is already bounded.
+
+                  A sub-agent that genuinely runs out of window should
+                  come back and say so, where the parent can read it.
+                */
+                auto_compact: None,
                 budget_usd: self.budget_usd,
                 max_steps: Some(MAX_STEPS),
             },

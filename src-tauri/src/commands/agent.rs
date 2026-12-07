@@ -36,7 +36,7 @@ use crate::secrets::{self, Credential, ATLAS_ACCOUNT};
 use crate::agent::code::{Ask, Bridge, Lsp};
 use crate::agent::delegate::{Delegate, SubAgent};
 use crate::agent::ledger::{Ledger, Price, Surface, Totals};
-use crate::agent::message::{Image, ToolCall};
+use crate::agent::message::{Image, ToolCall, Usage};
 use crate::agent::permissions;
 use crate::agent::policy::{Mode, ModeCell};
 use crate::agent::picker::Jev;
@@ -45,7 +45,9 @@ use crate::agent::rules;
 use crate::agent::shell::{Shell, SystemShell};
 use crate::agent::web::{Exa, Web};
 use crate::agent::session::{
-    Approver, Breakdown, OfferEverything, Picker, Session, SessionConfig, Turn, TurnEvent,
+    Approver, Breakdown, Compacted, CompactionPlan, OfferEverything, Picker, Session,
+    SessionConfig, Turn, TurnEvent, COMPACT_CEILING, COMPACT_FLOOR, DEFAULT_COMPACT_PERCENT,
+    SUMMARY_TOKENS,
 };
 use crate::agent::store::{Conversation, Store};
 use crate::agent::tools::{self, ToolContext};
@@ -156,6 +158,39 @@ impl ProviderModel {
     }
 }
 
+/// When a conversation gets summarised without being asked.
+///
+/// A share of the model's window rather than a number of tokens, and
+/// the window can be changed from a dropdown: a threshold of 400,000
+/// set against a million-token model goes on existing after a switch to
+/// a 200,000 one, where it can never be reached. The feature would
+/// then be off, having said nothing, which is the failure this shape
+/// rules out — 85% is 170k on one and 850k on the other, and the
+/// settings row shows the arithmetic for whichever is chosen.
+///
+/// Carried as its own type for the sake of one behaviour: **a settings
+/// file written before this existed must read back as the default, and
+/// a `null` in one must read back as off.** A bare `Option<u8>` under
+/// `#[serde(default)]` makes those the same thing, and the upgrade
+/// would silently stop compacting for everybody.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(transparent)]
+pub struct AutoCompact(pub Option<u8>);
+
+impl Default for AutoCompact {
+    fn default() -> Self {
+        Self(Some(DEFAULT_COMPACT_PERCENT))
+    }
+}
+
+impl AutoCompact {
+    /// The threshold a session runs under: held to the band where
+    /// compacting pays, or `None` for off.
+    pub fn percent(self) -> Option<u8> {
+        self.0.map(|p| p.clamp(COMPACT_FLOOR, COMPACT_CEILING))
+    }
+}
+
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AgentSettings {
@@ -169,6 +204,8 @@ pub struct AgentSettings {
     /// rather than per model — it is a limit on the work, not on the
     /// thing doing it.
     pub budget_usd: Option<f64>,
+    /// When a conversation is summarised on its own.
+    pub compact: AutoCompact,
     /// Exa, for `search_web` and `fetch_url`. Absent means the agent has
     /// no web tools — which is a configuration, not a failure.
     pub exa_key: Option<String>,
@@ -610,6 +647,10 @@ pub struct AgentStatus {
     /// Every model, with the keys replaced by whether there is one.
     pub models: Vec<PublicModel>,
     pub budget_usd: Option<f64>,
+    /// The auto-compaction threshold as a session will actually run it:
+    /// held to its band, or `None` for off. What stuck, rather than
+    /// what was typed.
+    pub compact_at_percent: Option<u8>,
     /// Where they are written, which the window states when it saves.
     pub path: String,
 }
@@ -681,6 +722,7 @@ fn status_of(app: &AppHandle, settings: &AgentSettings) -> AgentStatus {
             })
             .collect(),
         budget_usd: settings.budget_usd,
+        compact_at_percent: settings.compact.percent(),
         path: settings_path(app)
             .map(|p| p.to_string_lossy().to_string())
             .unwrap_or_default(),
@@ -1761,17 +1803,7 @@ pub async fn agent_send(
       rule will eventually forget it. The window queues instead, so this
       is a backstop and not the usual path.
     */
-    if state
-        .running
-        .lock()
-        .map_err(|e| e.to_string())?
-        .contains_key(&session_key)
-    {
-        return Err(
-            "That conversation is still working. Wait for it, or press Escape to stop it."
-                .into(),
-        );
-    }
+    not_while_running(&state, &session_key)?;
 
     /*
       Everything that can stop a turn before it starts, reported the same
@@ -1788,20 +1820,7 @@ pub async fn agent_send(
             .root(&session_key)
             .ok_or_else(|| "No folder is open in Figy Harness.".to_string())?;
         let settings = current(&app, &state)?.unwrap_or_default();
-        if settings.models.is_empty() {
-            return Err("No model is set up yet — add one in /model.".into());
-        }
-        let chosen = settings
-            .chosen()
-            .cloned()
-            .ok_or_else(|| "The chosen model has no address or no name — see /model.".to_string())?;
-        let key = chosen
-            .api_key
-            .clone()
-            .filter(|k| !k.trim().is_empty())
-            .ok_or_else(|| {
-                format!("No API key is stored for {} — add one in /model.", chosen.name())
-            })?;
+        let (chosen, key) = ready_model(&settings)?;
         /*
           Refused here rather than by the provider.
 
@@ -1833,29 +1852,13 @@ pub async fn agent_send(
         }
     };
 
-    let price = Price {
-        input: chosen.input_price.unwrap_or(0.0),
-        cached_input: chosen.cached_price.unwrap_or(0.0),
-        output: chosen.output_price.unwrap_or(0.0),
-    };
+    let price = price_of(&chosen);
 
     // Built twice rather than shared: the sub-agent in `task` talks to
     // the same endpoint with the same key, and a client is a config and
     // a connection pool rather than anything worth passing around.
-    let settings_for_provider = ProviderConfig {
-        base_url: chosen.base_url.clone(),
-        api_key: key,
-        model: chosen.model.clone(),
-        temperature: chosen.temperature,
-        timeout: Duration::from_secs(300),
-    };
-    let provider = OpenAiProvider::new(ProviderConfig {
-        base_url: settings_for_provider.base_url.clone(),
-        api_key: settings_for_provider.api_key.clone(),
-        model: settings_for_provider.model.clone(),
-        temperature: settings_for_provider.temperature,
-        timeout: settings_for_provider.timeout,
-    });
+    let settings_for_provider = endpoint(&chosen, key);
+    let provider = OpenAiProvider::new(settings_for_provider.clone());
 
     // The session is taken out of the map for the turn and put back after,
     // so the lock is never held across an await — a turn is minutes long,
@@ -1976,6 +1979,7 @@ pub async fn agent_send(
                     price,
                     mode,
                     context_window: chosen.context_window,
+                    auto_compact: settings.compact.percent(),
                     budget_usd: settings.budget_usd,
                     max_steps: None,
                 },
@@ -2002,6 +2006,7 @@ pub async fn agent_send(
     // to another model went on being costed at the old model's prices.
     session.set_mode(mode);
     session.use_model(chosen.model.clone(), price, chosen.context_window);
+    session.set_auto_compact(settings.compact.percent());
 
     let (cancel_tx, cancel_rx) = oneshot::channel();
     state
@@ -2585,6 +2590,72 @@ pub async fn agent_test_router(
     }
 }
 
+/// The model a request would go to, with its key, or the sentence to
+/// show instead of sending.
+///
+/// Shared by everything that talks to the provider — a turn and a
+/// compaction so far — because these three sentences are what somebody
+/// reads when nothing happens, and two copies of them drift into two
+/// different accounts of the same misconfiguration.
+fn ready_model(settings: &AgentSettings) -> Result<(ProviderModel, String), String> {
+    if settings.models.is_empty() {
+        return Err("No model is set up yet — add one in /model.".into());
+    }
+    let chosen = settings
+        .chosen()
+        .cloned()
+        .ok_or_else(|| "The chosen model has no address or no name — see /model.".to_string())?;
+    let key = chosen
+        .api_key
+        .clone()
+        .filter(|k| !k.trim().is_empty())
+        .ok_or_else(|| format!("No API key is stored for {} — add one in /model.", chosen.name()))?;
+    Ok((chosen, key))
+}
+
+/// Refuses anything that would run beside a turn on the same
+/// conversation.
+///
+/// One turn at a time, per conversation, and the sentence is shared
+/// because the rule is: a running turn owns its session — it is out of
+/// the map for the duration — so anything that goes looking for one
+/// while a turn is in flight finds nothing, builds a fresh empty
+/// conversation, and inserts it over the real one when it finishes.
+fn not_while_running(state: &AgentState, session_key: &str) -> Result<(), String> {
+    if state
+        .running
+        .lock()
+        .map_err(|e| e.to_string())?
+        .contains_key(session_key)
+    {
+        return Err(
+            "That conversation is still working. Wait for it, or press Escape to stop it.".into(),
+        );
+    }
+    Ok(())
+}
+
+/// Where a request goes, built from a model and its key.
+fn endpoint(model: &ProviderModel, key: String) -> ProviderConfig {
+    ProviderConfig {
+        base_url: model.base_url.clone(),
+        api_key: key,
+        model: model.model.clone(),
+        temperature: model.temperature,
+        timeout: Duration::from_secs(300),
+    }
+}
+
+/// What a model costs, as the ledger and the compaction preview both
+/// need it.
+fn price_of(model: &ProviderModel) -> Price {
+    Price {
+        input: model.input_price.unwrap_or(0.0),
+        cached_input: model.cached_price.unwrap_or(0.0),
+        output: model.output_price.unwrap_or(0.0),
+    }
+}
+
 /* ─── Where the window is going ──────────────────────────────────────────── */
 
 /// What is in this conversation's context, and what it is made of.
@@ -2607,6 +2678,230 @@ pub fn agent_context(
         .map_err(|e| e.to_string())?
         .get(&key(window.label(), surface))
         .map(|session| session.breakdown(tool_tokens)))
+}
+
+/* ─── Compaction ─────────────────────────────────────────────────────────── */
+
+/// What compacting this conversation would do, and what the trade is.
+///
+/// Every token figure comes from [`CompactionPlan`] and is an estimate
+/// at four characters a token, which is what the context screen shows
+/// and labels the same way. The money is arithmetic over those
+/// estimates and the prices somebody typed into `/model`, so it is an
+/// estimate twice over — and it is still the only honest way to answer
+/// "is this worth pressing".
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompactPreview {
+    pub plan: CompactionPlan,
+    pub model: String,
+    /// The model's window, when one is configured. Without it there is
+    /// no share-of-the-window to show and no automatic compaction
+    /// either — see the settings row.
+    pub window: Option<u32>,
+    /// One request, carrying everything being summarised. Priced as
+    /// fresh input: it is a request the provider has not seen the shape
+    /// of before, so assuming a cache behind it would understate it.
+    pub summary_cost_usd: f64,
+    /// The half everybody forgets. Compaction changes every byte after
+    /// the system prompt, so the next request writes the whole prefix
+    /// again instead of reading most of it from cache. This is the
+    /// difference between those two prices, not the whole prefix.
+    pub rewrite_cost_usd: f64,
+    /// What the reclaimed tokens would have cost on each later turn.
+    /// Valued as **cached reads**, which is the conservative floor: if
+    /// the cache was cold they were worth more and the payback is
+    /// faster. A dialog asking for a yes should understate its case.
+    pub saving_per_turn_usd: f64,
+    /// Turns before the saving covers the cost. `None` when nothing is
+    /// saved — no prices configured, or nothing to reclaim.
+    pub break_even_turns: Option<u32>,
+    /// Whether this model has prices at all. Without them every figure
+    /// above is zero, and a row of zeroes reads as "free" rather than
+    /// as "unknown".
+    pub priced: bool,
+}
+
+/// Tokens as a usage block, for [`Price::cost`].
+///
+/// The costing rule — fresh and cached are charged at their own rates
+/// and never both for the same token — lives in `ledger.rs` and is
+/// applied here by reusing it rather than by restating it. `ledger.rs`
+/// documents what restating it gets you: about 10× overstatement on
+/// the well-cached session the cache was supposed to make cheap.
+fn usage(input: usize, cached: usize, output: usize) -> Usage {
+    Usage {
+        input: input as u32,
+        cached: cached as u32,
+        output: output as u32,
+    }
+}
+
+/// The trade, worked out from a plan and a price.
+///
+/// Pure, and apart from the command, because this is the arithmetic a
+/// person is being asked to agree to and a rule that can only be
+/// exercised through a `tauri::command` is a rule with no tests.
+fn preview(plan: CompactionPlan, model: &ProviderModel) -> CompactPreview {
+    let price = price_of(model);
+    let priced = model.input_price.is_some() || model.output_price.is_some();
+
+    let summary_cost_usd = price.cost(&usage(plan.before, 0, SUMMARY_TOKENS));
+    // What the next request pays for having lost its cache: the same
+    // tokens, fresh instead of read.
+    let rewrite_cost_usd = price.cost(&usage(plan.after, 0, 0))
+        - price.cost(&usage(plan.after, plan.after, 0));
+    let saving_per_turn_usd = price.cost(&usage(plan.reclaim, plan.reclaim, 0));
+
+    let spend = summary_cost_usd + rewrite_cost_usd;
+    let break_even_turns = (saving_per_turn_usd > 0.0 && spend > 0.0)
+        .then(|| (spend / saving_per_turn_usd).ceil() as u32);
+
+    CompactPreview {
+        plan,
+        model: model.name().to_string(),
+        window: model.context_window,
+        summary_cost_usd,
+        rewrite_cost_usd,
+        saving_per_turn_usd,
+        break_even_turns,
+        priced,
+    }
+}
+
+/// What `/compact` shows before it asks.
+///
+/// **No model call**, so the modal opens the moment it is asked for.
+/// `None` where there is no conversation in this surface yet: there is
+/// a screen for that, and it is not an error.
+#[tauri::command]
+pub fn agent_compact_preview(
+    app: AppHandle,
+    window: Window,
+    state: State<AgentState>,
+    surface: Surface,
+) -> Result<Option<CompactPreview>, String> {
+    let session_key = key(window.label(), surface);
+    not_while_running(&state, &session_key)?;
+
+    let settings = current(&app, &state)?.unwrap_or_default();
+    let chosen = settings.chosen().cloned().unwrap_or_default();
+
+    Ok(state
+        .sessions
+        .lock()
+        .map_err(|e| e.to_string())?
+        .get(&session_key)
+        .map(|session| preview(session.plan(), &chosen)))
+}
+
+/// Summarises the conversation because somebody asked for it.
+///
+/// The manual half of compaction, and the differences from the
+/// automatic one are both about who is there. This runs when somebody
+/// typed `/compact` and pressed the button, so it is allowed to happen
+/// at any point between turns rather than only at a task boundary, and
+/// it carries `focus` — the one thing they asked to be kept in full.
+///
+/// Refused while a turn is running, with the same sentence
+/// `agent_send` uses. The reason is the same too: the session is out
+/// of the map for the length of a turn, so a compaction that found no
+/// session would build a new empty one and then insert it over the
+/// conversation the turn is still working on.
+#[tauri::command]
+pub async fn agent_compact(
+    app: AppHandle,
+    window: Window,
+    state: State<'_, AgentState>,
+    workspace: State<'_, Workspace>,
+    surface: Surface,
+    focus: Option<String>,
+) -> Result<Compacted, String> {
+    let session_key = key(window.label(), surface);
+    not_while_running(&state, &session_key)?;
+
+    let settings = current(&app, &state)?.unwrap_or_default();
+    let (chosen, api_key) = ready_model(&settings)?;
+    let provider = OpenAiProvider::new(endpoint(&chosen, api_key));
+
+    /*
+      Out of the map for the call and back at the end, exactly as a turn
+      does it, and for the same reason: the lock must not be held across
+      an await. The `running` entry is what stops a message being sent
+      into the gap — `agent_send` checks it before it builds anything.
+    */
+    let (cancel_tx, _cancel_rx) = oneshot::channel();
+    state
+        .running
+        .lock()
+        .map_err(|e| e.to_string())?
+        .insert(session_key.clone(), cancel_tx);
+
+    let taken = state
+        .sessions
+        .lock()
+        .map_err(|e| e.to_string())?
+        .remove(&session_key);
+
+    let outcome = match taken {
+        Some(mut session) => {
+            let channel = agent_event(surface);
+            let _ = window.emit(&channel, &TurnEvent::Compacting);
+
+            let done = session.compact(&provider, focus.as_deref()).await;
+
+            /*
+              Written down before the answer is reported, because the
+              conversation on disk and the conversation in memory have
+              to be the same one. A compaction that succeeded and was
+              not saved would be undone by the next resume, silently.
+            */
+            if let Some(root) = workspace.root(&session_key) {
+                if let Some(store) = store(&app, &state) {
+                    let _ = store.save(&session.snapshot(root.to_string_lossy().to_string()));
+                }
+            }
+            state
+                .sessions
+                .lock()
+                .map_err(|e| e.to_string())?
+                .insert(session_key.clone(), session);
+
+            match done {
+                Ok(Some(done)) => {
+                    let _ = window.emit(
+                        &channel,
+                        &TurnEvent::Compacted {
+                            messages: done.messages,
+                            reclaimed: done.reclaimed,
+                        },
+                    );
+                    Ok(done)
+                }
+                /*
+                  Nothing happened, and which nothing it was matters.
+                  The plan refused, or the model came back with an empty
+                  summary — in both cases the conversation is exactly as
+                  it was, and the window needs a sentence rather than a
+                  silent success.
+                */
+                Ok(None) => Err("There is nothing here worth summarising yet.".to_string()),
+                Err(error) => {
+                    let _ = window.emit(&channel, &TurnEvent::Failed { error: error.clone() });
+                    Err(error)
+                }
+            }
+        }
+        None => Err("There is nothing to compact yet in this conversation.".to_string()),
+    };
+
+    state
+        .running
+        .lock()
+        .map_err(|e| e.to_string())?
+        .remove(&session_key);
+
+    outcome
 }
 
 /* ─── Conversations, between runs ────────────────────────────────────────── */
@@ -2741,15 +3036,12 @@ pub fn agent_resume(
             session_id: snapshot.session_id.clone(),
             surface,
             model: chosen.model.clone(),
-            price: Price {
-                input: chosen.input_price.unwrap_or(0.0),
-                cached_input: chosen.cached_price.unwrap_or(0.0),
-                output: chosen.output_price.unwrap_or(0.0),
-            },
+            price: price_of(&chosen),
             // The window sends the mode with every message now, so this
             // is only what applies if nothing is ever sent.
             mode: Mode::Ask,
             context_window: chosen.context_window,
+            auto_compact: settings.compact.percent(),
             budget_usd: settings.budget_usd,
             max_steps: None,
         },
@@ -2992,6 +3284,7 @@ fn now_ms() -> u128 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agent::session::Blocked;
 
     fn model(id: &str, host: &str, name: &str) -> ProviderModel {
         ProviderModel {
@@ -3395,6 +3688,202 @@ mod tests {
         assert_eq!(next.models[1].api_key.as_deref(), Some("stored-2"));
         assert_eq!(next.exa_key.as_deref(), Some("typed-exa"));
         assert_eq!(next.router_key.as_deref(), Some("stored-router"));
+    }
+
+    #[test]
+    fn a_settings_file_from_before_the_threshold_existed_still_compacts() {
+        /*
+          The upgrade this guards. Every stored settings file has no
+          `compact` key, and `AgentSettings` is `#[serde(default)]` — so
+          a bare `Option<u8>` would have read back as `None`, which is
+          off, and auto-compaction would have stopped for everybody who
+          upgraded. Silently: no error, no changed field on screen, just
+          conversations that grow until the provider refuses them.
+        */
+        let stored: AgentSettings =
+            serde_json::from_str(r#"{"models":[],"budgetUsd":5.0}"#).unwrap();
+        assert_eq!(stored.compact.percent(), Some(DEFAULT_COMPACT_PERCENT));
+
+        // And off, which somebody chose, survives being read back.
+        let off: AgentSettings = serde_json::from_str(r#"{"compact":null}"#).unwrap();
+        assert_eq!(off.compact.percent(), None);
+
+        let moved: AgentSettings = serde_json::from_str(r#"{"compact":70}"#).unwrap();
+        assert_eq!(moved.compact.percent(), Some(70));
+    }
+
+    #[test]
+    fn a_threshold_survives_the_trip_to_disk_and_back() {
+        for chosen in [AutoCompact(None), AutoCompact(Some(60)), AutoCompact::default()] {
+            let settings = AgentSettings { compact: chosen, ..Default::default() };
+            let written = serde_json::to_string(&settings).unwrap();
+            let read: AgentSettings = serde_json::from_str(&written).unwrap();
+            assert_eq!(read.compact, chosen, "{written}");
+        }
+    }
+
+    #[test]
+    fn a_threshold_edited_by_hand_is_held_to_the_band_where_compacting_pays() {
+        // The file can be edited by hand, and neither end of the range
+        // is a setting anybody wants: 5% is a summary every few turns,
+        // each one rewriting the prefix; 100% leaves no room to
+        // summarise in.
+        let low: AgentSettings = serde_json::from_str(r#"{"compact":5}"#).unwrap();
+        assert_eq!(low.compact.percent(), Some(COMPACT_FLOOR));
+
+        let high: AgentSettings = serde_json::from_str(r#"{"compact":100}"#).unwrap();
+        assert_eq!(high.compact.percent(), Some(COMPACT_CEILING));
+    }
+
+    /* ─── What the modal is asking somebody to agree to ─────────────────── */
+
+    /// A model priced the way a frontier one is, per million tokens.
+    fn priced_model() -> ProviderModel {
+        ProviderModel {
+            input_price: Some(3.0),
+            cached_price: Some(0.3),
+            output_price: Some(15.0),
+            context_window: Some(200_000),
+            ..model("m1", "https://api.openai.com/v1", "a-model")
+        }
+    }
+
+    fn a_plan(before: usize, reclaim: usize) -> CompactionPlan {
+        CompactionPlan {
+            split: 10,
+            summarised: 9,
+            kept: 5,
+            before,
+            after: before - reclaim,
+            reclaim,
+            worth_it_above: before / 5,
+            blocked: None,
+        }
+    }
+
+    #[test]
+    fn nothing_runs_beside_a_turn_on_the_same_conversation() {
+        /*
+          The guard `agent_send`, `agent_compact` and the preview all
+          go through. A running turn owns its session — it is out of
+          the map for the duration — so a compaction that started
+          beside one would find nothing, build a fresh empty
+          conversation and insert it over the real one.
+
+          Per conversation, not per window: the editor's panel is a
+          second conversation in the same window, and a turn running
+          there is no reason to refuse one here.
+        */
+        let state = AgentState::default();
+        let (cancel, _rx) = oneshot::channel();
+        state.running.lock().unwrap().insert("w1:window".into(), cancel);
+
+        assert!(not_while_running(&state, "w1:window").is_err());
+        assert!(not_while_running(&state, "w1:panel").is_ok());
+        assert!(not_while_running(&state, "w2:window").is_ok());
+    }
+
+    #[test]
+    fn a_cached_token_is_not_also_charged_as_a_fresh_one() {
+        /*
+          `ledger.rs` documents what restating the costing rule gets
+          you: cached tokens billed at their own rate *and* at the full
+          one overstates a well-cached session by about 10× at
+          Anthropic's 0.1× read rate — which is precisely the session
+          the cache was supposed to make cheap. So the preview reuses
+          `Price::cost` rather than multiplying by hand, and this is
+          the test that says so.
+        */
+        let view = preview(a_plan(100_000, 60_000), &priced_model());
+        let near = |got: f64, want: f64| assert!((got - want).abs() < 1e-9, "{got} ≠ {want}");
+
+        // Written as the arithmetic rather than as the answer: a bare
+        // `0.018` in here is a number that cannot be checked by
+        // reading it, which is the opposite of what a test of a
+        // costing rule is for.
+        let million = 1_000_000.0;
+
+        // 60,000 tokens that would have been cached reads, at $0.30/M.
+        near(view.saving_per_turn_usd, 60_000.0 * 0.3 / million);
+
+        // The rewrite is what the lost cache costs: 40,000 tokens
+        // fresh at $3.00/M instead of read at $0.30/M.
+        near(view.rewrite_cost_usd, 40_000.0 * (3.0 - 0.3) / million);
+
+        // And the summary call: 100,000 in at $3.00/M, plus the
+        // assumed summary out at $15.00/M.
+        near(
+            view.summary_cost_usd,
+            (100_000.0 * 3.0 + SUMMARY_TOKENS as f64 * 15.0) / million,
+        );
+    }
+
+    #[test]
+    fn the_preview_says_how_many_turns_it_takes_to_pay_for_itself() {
+        let view = preview(a_plan(100_000, 60_000), &priced_model());
+        let spend = view.summary_cost_usd + view.rewrite_cost_usd;
+        assert_eq!(
+            view.break_even_turns,
+            Some((spend / view.saving_per_turn_usd).ceil() as u32)
+        );
+    }
+
+    #[test]
+    fn a_compaction_that_is_a_bad_trade_says_so_rather_than_hiding_it() {
+        /*
+          The number that makes the decision, in the case where the
+          honest answer is don't. A conversation whose middle is thin
+          costs most of a window to summarise and gets a sliver back:
+          the preview reports the long payback instead of rounding it
+          into a recommendation.
+        */
+        let thin = preview(a_plan(180_000, 8_000), &priced_model());
+        let fat = preview(a_plan(180_000, 140_000), &priced_model());
+
+        assert!(thin.break_even_turns.unwrap() > fat.break_even_turns.unwrap() * 10);
+
+        /*
+          And the ordinary case is not free either: reclaiming 140,000
+          of a 180,000-token conversation pays for itself in sixteen
+          turns, not in two. The summary request carries the whole
+          conversation once at the fresh rate, and the saving is
+          counted at the cached rate — the floor, because tokens that
+          would have been re-sent are usually cache reads. A cold cache
+          makes the real payback several times faster.
+
+          Sixteen is worth having on screen rather than rounded away:
+          it is why compaction is late and once, and it is why the
+          window leads with what it gives back rather than with what it
+          saves. A conversation is compacted to keep working, not to
+          economise.
+        */
+        assert_eq!(fat.break_even_turns, Some(16));
+    }
+
+    #[test]
+    fn a_model_with_no_prices_reads_as_unknown_rather_than_free() {
+        // A row of zeroes under a dollar sign says "this is free",
+        // which is a different claim from "nobody has said what this
+        // model costs".
+        let view = preview(a_plan(100_000, 60_000), &model("m1", "host", "a-model"));
+
+        assert!(!view.priced);
+        assert_eq!(view.break_even_turns, None);
+        assert_eq!(view.summary_cost_usd, 0.0);
+    }
+
+    #[test]
+    fn a_blocked_plan_is_still_previewed_so_the_window_can_explain_it() {
+        // The modal has to draw something for a conversation that is
+        // not worth compacting, and "nothing happened" is not it.
+        let blocked = CompactionPlan {
+            blocked: Some(Blocked::NotWorthIt),
+            ..a_plan(180_000, 2_000)
+        };
+        let view = preview(blocked, &priced_model());
+
+        assert_eq!(view.plan.blocked, Some(Blocked::NotWorthIt));
+        assert!(view.summary_cost_usd > 0.0, "and what it would have cost");
     }
 
     #[test]

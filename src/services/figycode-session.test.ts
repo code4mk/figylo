@@ -287,11 +287,31 @@ test("compacting says what the pause is, and leaves a mark", () => {
   let state = play({ kind: "compacting" });
   assert.match(state.status, /Summarising/);
 
-  state = applyEvent(state, { kind: "compacted", messages: 6 });
+  state = applyEvent(state, { kind: "compacted", messages: 6, reclaimed: 142_000 });
   const notice = state.blocks[0];
   if (notice.kind !== "notice") throw new Error("expected a notice");
   assert.match(notice.notice.title, /summarised/i);
   assert.equal(notice.notice.tone, "info");
+  /*
+    What it got back, not only what it did. "6 messages remain" says
+    something happened and leaves the only question anybody has —
+    whether that was worth doing — unanswered.
+  */
+  assert.match(String(notice.notice.body), /142k tokens/);
+  assert.match(String(notice.notice.body), /6 messages remain/);
+});
+
+test("a compaction that freed almost nothing says so rather than rounding it up", () => {
+  // The honest version of a disappointing result. Rounding 300 tokens
+  // to "0k" would read as a bug; `formatTokens` says the small number.
+  const state = applyEvent(play({ kind: "compacting" }), {
+    kind: "compacted",
+    messages: 4,
+    reclaimed: 300,
+  });
+  const notice = state.blocks[0];
+  if (notice.kind !== "notice") throw new Error("expected a notice");
+  assert.match(String(notice.notice.body), /300 tokens/);
 });
 
 test("how full the window is rides along with the cost", () => {

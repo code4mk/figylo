@@ -59,7 +59,8 @@ use crate::agent::tools::{self, output::approx_tokens, ToolContext};
 
 /* ─── Compaction ─────────────────────────────────────────────────────────── */
 
-/// How full the window gets before the conversation is summarised.
+/// How full the window gets before the conversation is summarised, when
+/// nothing has been configured.
 ///
 /// Late, and once. `CODE-AGENT.md` is blunt about why: **pruning and
 /// compaction both destroy the cache.** Everything after the edited
@@ -67,11 +68,209 @@ use crate::agent::tools::{self, output::approx_tokens, ToolContext};
 /// negative — dropping 20K tokens to save 2K a turn while forfeiting a
 /// cache that was saving 25K. Letting it grow with cache behind it and
 /// then compacting hard, once, beats trimming continuously.
-const COMPACT_AT_PERCENT: u8 = 85;
+///
+/// A default rather than the rule: `SessionConfig::auto_compact` is what
+/// decides, and a person can move it or switch it off.
+pub const DEFAULT_COMPACT_PERCENT: u8 = 85;
+
+/// The band a configured threshold is held to.
+///
+/// Below the floor, a conversation spends its life being summarised:
+/// each compaction rewrites the prefix, and one every few turns costs
+/// more than the window it is freeing. Above the ceiling there is not
+/// enough room left to summarise *in* — the request that does it
+/// carries most of the conversation.
+///
+/// Applied to the stored value rather than only to the form, because
+/// the settings file can be edited by hand and a 5% threshold there
+/// would be a bill nobody typed.
+pub const COMPACT_FLOOR: u8 = 50;
+pub const COMPACT_CEILING: u8 = 95;
 
 /// User turns kept verbatim at the end. Everything before them, except
 /// the first request, becomes a summary.
 const KEEP_RECENT_TURNS: usize = 2;
+
+/// Roughly what a summary comes back as.
+///
+/// A figure that has to be assumed, because the plan is drawn before
+/// the model has written anything and the window shows the plan. The
+/// prompt asks for notes rather than a retelling, and the ones it
+/// produces land near this; the screen calls everything around it an
+/// estimate for the same reason.
+pub const SUMMARY_TOKENS: usize = 1_200;
+
+/// The least a compaction may reclaim to be worth making, as a fraction
+/// of what the conversation weighs.
+///
+/// **Proportional, because both sides of the trade move.** The request
+/// that writes the summary carries the part being summarised, so a
+/// conversation twice the size costs twice as much to compact — a
+/// fixed bar in tokens would wave through the exact trade this exists
+/// to refuse: spending a 180,000-token request to get 20,000 back.
+///
+/// This is also what stops compaction running every turn for the rest
+/// of a session. A conversation whose weight sits in the two turns
+/// kept verbatim is over the threshold *after* compacting, so the next
+/// task boundary asks again; what is left in the middle by then is one
+/// summary line, the reclaim is a rounding error, and without a bar
+/// proportional to the cost it would pay for a model call every turn
+/// to move it.
+const RECLAIM_SHARE: usize = 5;
+
+/// And a floor under that, so a small conversation is left alone.
+const MIN_RECLAIM: usize = 4_000;
+
+/// Lines of a tool result the summarising request carries.
+///
+/// The request is made at the one moment the conversation is nearly as
+/// large as the window, so the margin it needs cannot be left unstated.
+/// Head and tail, because that is the shape of a useful cut: a build
+/// log says what it was doing at the top and what went wrong at the
+/// bottom, and the summary needs "the build failed on a type error in
+/// `session.rs`" rather than two thousand lines of it.
+///
+/// **In the request only.** The history is append-only and is not
+/// touched by this; what the model is asked to summarise is a smaller
+/// copy of what stays on disk until the moment it is replaced.
+const SUMMARY_RESULT_HEAD: usize = 20;
+const SUMMARY_RESULT_TAIL: usize = 20;
+
+/// What the model is asked for, and the one request in the app that is
+/// not the user's task.
+///
+/// Headings, rather than the single sentence this used to be. A summary
+/// is read back by a model that has lost everything else, and the
+/// difference between prose and notes under headings is the difference
+/// between an agent that knows it already rejected an approach and one
+/// that proposes it again on the next turn.
+const SUMMARISE: &str = "Summarise everything above for your own use, as notes to pick \
+    the work back up from. Use these headings, and leave out any that have nothing \
+    under them:\n\
+    \n\
+    - Asked — what the person wants, in their words where the words matter.\n\
+    - Learned — what you found out about this codebase: paths, symbols, how the \
+    pieces fit. Keep every file path and symbol name exactly as it is.\n\
+    - Changed — what you have already edited, created or run, and what came of it.\n\
+    - Decided — choices made and why, including what was rejected, so it is not \
+    reopened.\n\
+    - Outstanding — what is left, and what you were about to do next.\n\
+    \n\
+    Leave out anything you would not need in order to carry on. Do not pad a heading \
+    to fill it, and do not describe the conversation — write what you know.";
+
+/// Why a conversation cannot usefully be summarised right now.
+///
+/// Reported rather than returned as a plain `false`, because the two
+/// reasons want different words on screen and one of them is advice:
+/// a conversation whose weight is all in the last two turns is not
+/// going to be helped by compacting, and saying so is more use than a
+/// button that quietly does nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Blocked {
+    /// The first request plus the kept tail is the whole of it.
+    TooShort,
+    /// What would be reclaimed is not worth what reclaiming it costs.
+    NotWorthIt,
+}
+
+/// What compacting would do, worked out without asking the model.
+///
+/// Every figure is `approx_tokens` — characters over four — which is
+/// what the context screen shows and labels the same way. It is drawn
+/// before anything is sent so that the window can show the trade and
+/// the turn loop can decline it, from one piece of arithmetic that
+/// cannot disagree with itself.
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompactionPlan {
+    /// Where the kept tail starts.
+    pub split: usize,
+    /// Messages the summary would stand for.
+    pub summarised: usize,
+    /// Messages left untouched: the first request, plus the tail.
+    pub kept: usize,
+    /// What the next request carries now.
+    pub before: usize,
+    /// What it would carry afterwards.
+    pub after: usize,
+    /// The difference, which is the whole benefit.
+    pub reclaim: usize,
+    /// What `reclaim` has to beat for this to be worth doing.
+    pub worth_it_above: usize,
+    /// Set when this should not run, and why.
+    pub blocked: Option<Blocked>,
+}
+
+impl CompactionPlan {
+    /// Whether there is anything to do.
+    pub fn runnable(&self) -> bool {
+        self.blocked.is_none()
+    }
+}
+
+/// What a compaction did.
+#[derive(Debug, Clone, Copy, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Compacted {
+    /// Messages the summary now stands for.
+    pub summarised: u32,
+    /// Messages in the conversation afterwards.
+    pub messages: u32,
+    /// Tokens the window got back, estimated.
+    pub reclaimed: u32,
+}
+
+/// What one message weighs, estimated.
+///
+/// `breakdown` splits this same arithmetic into parts because it
+/// answers a different question — *where* the window is going, for a
+/// screen — and this one answers what a slice of history weighs, for a
+/// decision. Both are characters over four, and a picture is the flat
+/// figure `IMAGE_TOKENS` explains.
+fn weigh(message: &Message) -> usize {
+    approx_tokens(&message.content)
+        + message
+            .tool_calls
+            .iter()
+            .map(|call| approx_tokens(&call.arguments) + approx_tokens(&call.name))
+            .sum::<usize>()
+        + message.images.len() * IMAGE_TOKENS
+}
+
+fn weight_of(messages: &[Message]) -> usize {
+    messages.iter().map(weigh).sum()
+}
+
+/// A copy of a message as the summarising request carries it.
+///
+/// Tool results only. A person's own words are left whole: they are a
+/// small share of any conversation that is near its window — the
+/// heaviest list on the context screen is tool results, every time —
+/// and clipping the sentence that said what the task was, in the one
+/// request whose job is to remember what the task was, trades the
+/// wrong thing for the space.
+fn clip_for_summary(message: &Message) -> Message {
+    if message.role != Role::Tool {
+        return message.clone();
+    }
+    let lines: Vec<String> = message.content.lines().map(str::to_string).collect();
+    let (mut kept, dropped) =
+        tools::bash::head_and_tail(&lines, SUMMARY_RESULT_HEAD, SUMMARY_RESULT_TAIL);
+    if dropped == 0 {
+        return message.clone();
+    }
+    // Between the two halves, where the cut is, rather than at the end
+    // where it would read as part of the tail.
+    kept.insert(
+        SUMMARY_RESULT_HEAD,
+        tools::output::truncation_note(dropped, "line", "summarise what it showed"),
+    );
+    let mut clipped = message.clone();
+    clipped.content = kept.join("\n");
+    clipped
+}
 
 /// What a tool call gets as its result when the turn was stopped.
 ///
@@ -558,6 +757,11 @@ pub enum TurnEvent {
     Compacting,
     Compacted {
         messages: u32,
+        /// Tokens the window got back, estimated. The whole benefit,
+        /// and the only part of it a person can check afterwards:
+        /// "18 messages were replaced" says what happened, and this
+        /// says whether it was worth happening.
+        reclaimed: u32,
     },
     /// The turn is ending and the plan still has steps in it.
     ///
@@ -717,6 +921,18 @@ pub struct SessionConfig {
     /// sub-agent, so the step limit is the only ceiling on how long one
     /// can hold the turn it is running inside.
     pub max_steps: Option<usize>,
+    /// How full the window gets before the conversation is summarised
+    /// on its own, as a percentage of `context_window`.
+    ///
+    /// `None` is off, and off is a thing somebody chose: a conversation
+    /// then grows until the provider refuses it, which is their call to
+    /// make and `/compact` is how they make it by hand.
+    ///
+    /// Not derived from the model, because it is a judgement about the
+    /// work rather than about the endpoint — the same model doing
+    /// something long and exploratory and something short and precise
+    /// wants the line in different places.
+    pub auto_compact: Option<u8>,
     /// Dollars this session may spend before it stops and says so.
     ///
     /// `CODE-AGENT.md`: "an agent looping on a broken test spends real
@@ -879,11 +1095,59 @@ impl Session {
         }
     }
 
+    /// What the **next** request will weigh, in tokens.
+    ///
+    /// The larger of two figures that answer different questions, and
+    /// the larger is the only safe one to act on:
+    ///
+    /// - `context_used` is the provider's own count for the last
+    ///   request. Exact, and **a turn out of date** — a turn that read
+    ///   four files and ran a build appends all of it *after* that
+    ///   measurement, so a conversation can sit over the line for a
+    ///   whole turn before the number that decides notices. The turn
+    ///   that notices is then the expensive one.
+    /// - The estimate is what is in the history right now, at four
+    ///   characters a token. Current, and approximate.
+    ///
+    /// Taking the maximum means the estimate can only ever bring the
+    /// decision *forward*, never push a measured figure down.
+    pub fn fill(&self) -> u32 {
+        self.context_used.max(self.estimated() as u32)
+    }
+
+    /// The conversation's weight, estimated — the same sum `/context`
+    /// draws, by construction.
+    ///
+    /// It is `breakdown`'s parts added together, so the figure that
+    /// decides when to compact and the figure on the screen that
+    /// explains it cannot drift apart. Two separate walks of the
+    /// history would have been two answers to one question.
+    ///
+    /// The tool schemas are this session's own rather than the
+    /// surface's whole set, which is the one place it reads lower than
+    /// the screen: before the first turn nothing has been offered yet.
+    /// A few thousand tokens at the one moment the answer cannot
+    /// matter.
+    pub fn estimated(&self) -> usize {
+        let tools = self
+            .tools
+            .as_ref()
+            .map(|schema| approx_tokens(&schema.to_string()))
+            .unwrap_or(0);
+        let parts = self.breakdown(tools);
+        parts.system
+            + parts.tools
+            + parts.user
+            + parts.assistant
+            + parts.tool_results
+            + parts.image_tokens
+    }
+
     /// How full the context window is, 0–100, or `None` when the window
     /// size was never configured.
     pub fn context_percent(&self) -> Option<u8> {
         let window = self.config.context_window.filter(|w| *w > 0)?;
-        Some(((self.context_used as f64 / window as f64) * 100.0).round().min(100.0) as u8)
+        Some(((self.fill() as f64 / window as f64) * 100.0).round().min(100.0) as u8)
     }
 
     pub fn spent(&self) -> f64 {
@@ -937,6 +1201,16 @@ impl Session {
         self.config.model = model;
         self.config.price = price;
         self.config.context_window = context_window;
+    }
+
+    /// Where the line is for summarising on its own, as it stands now.
+    ///
+    /// Set per message, like the mode and the model, and for the same
+    /// reason: it is a setting, the dialog that changes it is open over
+    /// a live conversation, and a threshold frozen at session start
+    /// would mean moving it did nothing until the next conversation.
+    pub fn set_auto_compact(&mut self, percent: Option<u8>) {
+        self.config.auto_compact = percent;
     }
 
     /// Whether the session has spent what it was allowed.
@@ -1043,9 +1317,61 @@ impl Session {
 
     /// Whether the conversation is close enough to the window's edge to
     /// be worth the cost of summarising it.
+    ///
+    /// Three ways this is false, and they are not the same thing. The
+    /// threshold is off, which somebody chose. The conversation has
+    /// room. Or **no window is configured for this model**, which is
+    /// neither: it is a model that can never compact at any setting,
+    /// and the one place that difference can be said out loud is the
+    /// settings row, because nothing on the wire reports a window.
     pub fn should_compact(&self) -> bool {
+        let Some(threshold) = self.config.auto_compact else {
+            return false;
+        };
         self.context_percent()
-            .is_some_and(|percent| percent >= COMPACT_AT_PERCENT)
+            .is_some_and(|percent| percent >= threshold)
+    }
+
+    /// What compacting would do, before anything is sent.
+    ///
+    /// The one piece of arithmetic behind both the modal that asks and
+    /// the loop that decides, so a conversation the window says is
+    /// worth compacting is one the loop will compact, and a plan the
+    /// loop declines is one the window can explain.
+    pub fn plan(&self) -> CompactionPlan {
+        let before = self.estimated();
+        let worth_it_above = (before / RECLAIM_SHARE).max(MIN_RECLAIM);
+
+        let Some(split) = compaction_split(&self.history, KEEP_RECENT_TURNS) else {
+            return CompactionPlan {
+                before,
+                after: before,
+                worth_it_above,
+                kept: self.history.len(),
+                blocked: Some(Blocked::TooShort),
+                ..CompactionPlan::default()
+            };
+        };
+
+        /*
+          From one, not from zero: the first request is kept verbatim in
+          front of the summary, so it is not part of what is reclaimed.
+          Counting it here would overstate the benefit of every
+          compaction by the length of the thing that was asked.
+        */
+        let replaced = &self.history[1..split];
+        let reclaim = weight_of(replaced).saturating_sub(SUMMARY_TOKENS);
+
+        CompactionPlan {
+            split,
+            summarised: replaced.len(),
+            kept: self.history.len() - replaced.len(),
+            before,
+            after: before.saturating_sub(reclaim),
+            reclaim,
+            worth_it_above,
+            blocked: (reclaim < worth_it_above).then_some(Blocked::NotWorthIt),
+        }
     }
 
     /// Replaces the middle of the conversation with a summary of it.
@@ -1058,19 +1384,40 @@ impl Session {
     /// Called **at a task boundary**, never mid-edit: the loop does it
     /// after a turn that asked for no tools, which is the only moment
     /// the model is not holding something half-finished.
-    pub async fn compact(&mut self, provider: &impl Provider) -> Result<bool, String> {
-        let Some(split) = compaction_split(&self.history, KEEP_RECENT_TURNS) else {
-            return Ok(false);
-        };
+    ///
+    /// `focus` is what a person typed into the modal and wants kept in
+    /// full. Nothing, where nothing was typed: an empty box must leave
+    /// the prompt the bytes it already was.
+    pub async fn compact(
+        &mut self,
+        provider: &impl Provider,
+        focus: Option<&str>,
+    ) -> Result<Option<Compacted>, String> {
+        let plan = self.plan();
+        if !plan.runnable() {
+            return Ok(None);
+        }
+        let split = plan.split;
 
-        let transcript: Vec<Message> = self.history[..split].to_vec();
         let (events, _rx) = tokio::sync::mpsc::unbounded_channel();
         let (_cancel, cancel_rx) = oneshot::channel();
 
-        let mut ask = transcript.clone();
-        ask.push(Message::user(
-            "Summarise everything above for your own use: what was asked, what you              found out about this codebase, what you changed and what is still              outstanding. Keep file paths and symbol names exactly. Leave out              anything you would not need to carry on.",
-        ));
+        /*
+          A smaller copy of the history to summarise from.
+
+          The request is made at the one moment the conversation is
+          nearly as big as the window it has to fit inside, and a
+          summarise request that will not fit fails the turn it was
+          supposed to rescue. The history itself is untouched — see
+          `clip_for_summary`.
+        */
+        let mut ask: Vec<Message> = self.history[..split].iter().map(clip_for_summary).collect();
+        ask.push(Message::user(match focus.map(str::trim).filter(|f| !f.is_empty()) {
+            Some(focus) => format!(
+                "{SUMMARISE}\n\nKeep this in full detail, whatever else you leave out: {focus}"
+            ),
+            None => SUMMARISE.to_string(),
+        }));
 
         let summary = provider
             .complete(
@@ -1086,7 +1433,7 @@ impl Session {
             .await?;
 
         if summary.content.trim().is_empty() {
-            return Ok(false);
+            return Ok(None);
         }
 
         /*
@@ -1097,22 +1444,84 @@ impl Session {
           what this costs: every byte after the system prompt has
           changed, so the next request writes the whole prefix again.
           That is the price, it is paid once, and it is why the
-          threshold is 85% rather than 50%.
+          threshold is late rather than halfway.
         */
         let first = self.history[0].clone();
         let tail = self.history[split..].to_vec();
-        let mut rebuilt = Vec::with_capacity(tail.len() + 2);
+        let carried = self.carry_plan(split);
+        let mut rebuilt = Vec::with_capacity(tail.len() + 4);
         rebuilt.push(first);
         rebuilt.push(Message::assistant(format!(
             "[Earlier turns, summarised]\n{}",
             summary.content.trim()
         )));
+        if let Some((call, result)) = carried {
+            rebuilt.push(call);
+            rebuilt.push(result);
+        }
         rebuilt.extend(tail);
         self.history = rebuilt;
 
-        // The old figure described a conversation that no longer exists.
-        self.context_used = 0;
-        Ok(true)
+        /*
+          Re-estimated, not zeroed.
+
+          The old figure describes a conversation that no longer
+          exists — but so does zero, and zero is the one that is
+          believed. Until the next turn was measured, the status bar
+          read empty, `/context` read empty, and `should_compact` was
+          deciding from a placeholder: a second compaction could not be
+          reasoned about because the number it reasons from was made
+          up. The rebuilt history is right here to be weighed.
+        */
+        self.context_used = self.estimated() as u32;
+        Ok(Some(Compacted {
+            summarised: plan.summarised as u32,
+            messages: self.history.len() as u32,
+            reclaimed: plan.before.saturating_sub(self.context_used as usize) as u32,
+        }))
+    }
+
+    /// The to-do list, carried across a compaction.
+    ///
+    /// `plan_open` reads the last `todo_write` result out of the
+    /// history, so summarising the turn that wrote the list loses it —
+    /// and loses it silently, which is the part that matters: the model
+    /// stops being reminded of steps it never did, and nothing on
+    /// screen says the list went away.
+    ///
+    /// Carried as state rather than trusted to the prose. The summary
+    /// is asked for what is outstanding and usually says, but "usually"
+    /// is not what a checklist is for.
+    ///
+    /// A fresh pair rather than the original messages: the assistant
+    /// message that wrote the list may have asked for three other tools
+    /// in the same breath, and cloning it whole would carry calls whose
+    /// results are being summarised away — an orphaned call, which
+    /// every provider rejects outright.
+    fn carry_plan(&self, split: usize) -> Option<(Message, Message)> {
+        // Already in the part that stays: nothing to carry.
+        if self.history[split..]
+            .iter()
+            .any(|m| m.tool_calls.iter().any(|c| c.name == "todo_write"))
+        {
+            return None;
+        }
+
+        let replaced = &self.history[..split];
+        let written: Vec<&ToolCall> = replaced
+            .iter()
+            .flat_map(|m| m.tool_calls.iter())
+            .filter(|call| call.name == "todo_write")
+            .collect();
+        let last = written.last()?;
+        let result = replaced
+            .iter()
+            .find(|m| m.tool_call_id.as_deref() == Some(last.id.as_str()))?;
+
+        Some((
+            Message::assistant_calling("", vec![(*last).clone()]),
+            Message::tool_result(last.id.clone(), result.content.clone()),
+        ))
     }
 
     /// What this conversation is called, as it stands.
@@ -1498,14 +1907,26 @@ impl Session {
                   the reason compaction lives here rather than in a
                   timer.
                 */
-                if self.should_compact() {
+                /*
+                  The plan is drawn before the spinner, not after it.
+
+                  A conversation whose weight is in the two turns kept
+                  verbatim stays over the threshold after compacting,
+                  so `should_compact` is true again at the next
+                  boundary, and the one after that. Announcing first
+                  and finding out second would put "Summarising the
+                  conversation so far…" on screen every turn for the
+                  rest of the session, each time followed by nothing.
+                */
+                if self.should_compact() && self.plan().runnable() {
                     let _ = events.send(TurnEvent::Compacting);
                     // A summary that could not be made is not a failed
                     // turn: the answer above it is still the answer, and
                     // the next turn is merely expensive.
-                    if let Ok(true) = self.compact(provider).await {
+                    if let Ok(Some(done)) = self.compact(provider, None).await {
                         let _ = events.send(TurnEvent::Compacted {
-                            messages: self.history.len() as u32,
+                            messages: done.messages,
+                            reclaimed: done.reclaimed,
                         });
                     }
                 }
@@ -2250,6 +2671,7 @@ mod tests {
             price: Price { input: 3.0, cached_input: 0.3, output: 15.0 },
             mode,
             context_window: Some(200_000),
+            auto_compact: Some(DEFAULT_COMPACT_PERCENT),
             budget_usd: None,
             max_steps: None,
         }
@@ -2822,11 +3244,23 @@ mod tests {
         let cheap = answers(vec![text_turn("one")]);
         run(&mut session, &cheap, &Yes, &ctx, Some(&ledger)).await.0.unwrap();
         let after_cheap = session.spent();
+        let against_the_old = session.context_percent().unwrap();
 
         session.use_model(
             "expensive".into(),
             Price { input: 300.0, cached_input: 30.0, output: 1500.0 },
             Some(400_000),
+        );
+        // The same conversation, against a window twice the size, reads
+        // as half as full. Asserted as a comparison rather than as a
+        // figure: what this test is about is that the window moved with
+        // the model, and pinning a percentage here would pin the fake
+        // provider's invented usage instead.
+        let against_the_new = session.context_percent().unwrap();
+        assert!(
+            against_the_new < against_the_old,
+            "the window it is measured against is the new model's \
+             ({against_the_old}% of 200k, {against_the_new}% of 400k)"
         );
         let dear = answers(vec![text_turn("two")]);
         run(&mut session, &dear, &Yes, &ctx, Some(&ledger)).await.0.unwrap();
@@ -2836,8 +3270,6 @@ mod tests {
             second > after_cheap * 50.0,
             "the second turn is costed at the new model's prices, not the old ones"
         );
-        // And the window it is measured against is the new model's.
-        assert_eq!(session.context_percent(), Some(0));
     }
 
     /*
@@ -2936,6 +3368,7 @@ mod tests {
                 price: Price { input: 1.0, cached_input: 0.1, output: 5.0 },
                 mode: Mode::Ask,
                 context_window: Some(200_000),
+                auto_compact: Some(DEFAULT_COMPACT_PERCENT),
                 budget_usd: Some(10.0),
                 max_steps: None,
             },
@@ -3106,6 +3539,7 @@ mod tests {
                 price: Price { input: 3.0, cached_input: 0.3, output: 15.0 },
                 mode: Mode::Ask,
                 context_window: Some(200_000),
+                auto_compact: Some(DEFAULT_COMPACT_PERCENT),
                 budget_usd: None,
                 max_steps: Some(12),
             },
@@ -3287,6 +3721,7 @@ mod tests {
                 price: Price { input: 1000.0, cached_input: 1000.0, output: 1000.0 },
                 mode: Mode::Ask,
                 context_window: Some(200_000),
+                auto_compact: Some(DEFAULT_COMPACT_PERCENT),
                 budget_usd: Some(0.001),
                 max_steps: None,
             },
@@ -3314,16 +3749,24 @@ mod tests {
     #[tokio::test]
     async fn how_full_the_window_is_rides_on_every_turn() {
         let ctx = scratch("context");
-        // 1200 input + 40 output of a 200,000 window is 1%.
         let provider = answers(vec![text_turn("done")]);
         let mut session = session(Mode::Ask);
         let (_, events) = run(&mut session, &provider, &Yes, &ctx, None).await;
 
-        assert!(events.iter().any(|e| matches!(
-            e,
-            TurnEvent::Turn { context_percent: Some(p), .. } if *p == 1
-        )));
-        assert_eq!(session.context_percent(), Some(1));
+        let reported = events.iter().find_map(|event| match event {
+            TurnEvent::Turn { context_percent, .. } => *context_percent,
+            _ => None,
+        });
+        /*
+          The figure on the turn is the figure the session acts on.
+
+          Not a number pinned here: the fake provider reports a usage it
+          invented, and the real one reports the tool schemas and the
+          cached prefix as well. What matters is that the status line
+          and `should_compact` cannot be reading two different things.
+        */
+        assert_eq!(reported, session.context_percent());
+        assert!(reported.unwrap() > 0, "a turn has happened, so the window has something in it");
     }
 
     #[test]
@@ -3335,6 +3778,7 @@ mod tests {
             price: Price { input: 0.0, cached_input: 0.0, output: 0.0 },
             mode: Mode::Ask,
             context_window: None,
+            auto_compact: Some(DEFAULT_COMPACT_PERCENT),
             budget_usd: None,
             max_steps: None,
         };
@@ -3348,6 +3792,7 @@ mod tests {
             mode: Mode::Ask,
             // Zero is "not configured" rather than "divide by zero".
             context_window: Some(0),
+            auto_compact: Some(DEFAULT_COMPACT_PERCENT),
             budget_usd: None,
             max_steps: None,
         };
@@ -3681,6 +4126,14 @@ mod tests {
         assert_eq!(panel.names.len(), tools::specs().len());
     }
 
+    /// A conversation of `turns` exchanges, weighing what one weighs.
+    ///
+    /// The size of the tool results is load-bearing, not decoration.
+    /// Compaction declines a conversation whose middle is a few hundred
+    /// characters — the reclaim would not pay for the request that
+    /// makes it — so a fixture with nine-character results would be
+    /// testing the refusal while claiming to test the mechanics.
+    /// Eight thousand characters is an ordinary `read`.
     fn conversation(turns: usize) -> Vec<Message> {
         let mut history = Vec::new();
         for i in 0..turns {
@@ -3693,7 +4146,10 @@ mod tests {
                     arguments: "{}".into(),
                 }],
             ));
-            history.push(Message::tool_result(format!("c{i}"), "a result"));
+            history.push(Message::tool_result(
+                format!("c{i}"),
+                format!("a result\n{}", "line of a file\n".repeat(530)),
+            ));
             history.push(Message::assistant(format!("answer {i}")));
         }
         history
@@ -3744,7 +4200,7 @@ mod tests {
         session.history = conversation(6);
         let before = session.history.len();
 
-        assert!(session.compact(&provider).await.unwrap());
+        assert!(session.compact(&provider, None).await.unwrap().is_some());
         let after = session.history();
 
         assert!(after.len() < before);
@@ -3765,8 +4221,232 @@ mod tests {
         session.history = conversation(6);
         let before = session.history.clone();
 
-        assert!(!session.compact(&provider).await.unwrap());
+        assert!(session.compact(&provider, None).await.unwrap().is_none());
         assert_eq!(session.history(), before.as_slice());
+    }
+
+    #[test]
+    fn the_plan_splits_where_the_split_does() {
+        // Two callers, one rule. A plan that cut somewhere else would
+        // show the window one trade and make another.
+        for turns in [1, 3, 4, 6, 12] {
+            let mut session = session(Mode::Ask);
+            session.history = conversation(turns);
+            let plan = session.plan();
+            match compaction_split(&session.history, KEEP_RECENT_TURNS) {
+                Some(split) => {
+                    assert_eq!(plan.split, split, "{turns} turns");
+                    assert_eq!(session.history[plan.split].role, Role::User);
+                }
+                None => assert_eq!(plan.blocked, Some(Blocked::TooShort), "{turns} turns"),
+            }
+        }
+    }
+
+    #[test]
+    fn the_first_request_is_not_counted_as_reclaimed() {
+        // It is kept verbatim in front of the summary. Counting it
+        // would overstate the benefit of every compaction by the
+        // length of the thing that was asked.
+        let mut session = session(Mode::Ask);
+        session.history = conversation(6);
+        let plan = session.plan();
+
+        assert_eq!(plan.summarised, plan.split - 1);
+        assert_eq!(plan.kept, session.history.len() - plan.summarised);
+    }
+
+    #[tokio::test]
+    async fn a_conversation_whose_weight_is_in_the_kept_turns_is_left_alone() {
+        /*
+          The loop this closes, and it is a real bill rather than a
+          tidiness point.
+
+          Everything before the last two turns is small; the last two
+          hold a hundred thousand tokens of tool results. The window is
+          full, so `should_compact` is true — and summarising the
+          middle would reclaim almost nothing, leave the conversation
+          just as full, and be true again at the next task boundary.
+          Without a bar proportional to the cost, that is one model
+          call per turn for the rest of the session, each one carrying
+          the whole conversation.
+        */
+        let mut session = session(Mode::Ask);
+        session.history = vec![
+            Message::user("the first request"),
+            Message::assistant("a short answer"),
+            Message::user("ask two"),
+            Message::assistant("another short answer"),
+            Message::user("ask three"),
+            Message::tool_result("c1", "x".repeat(400_000)),
+            Message::user("ask four"),
+            Message::tool_result("c2", "x".repeat(400_000)),
+        ];
+
+        assert!(session.should_compact(), "the window is full");
+        let plan = session.plan();
+        assert_eq!(plan.blocked, Some(Blocked::NotWorthIt));
+        assert!(
+            plan.reclaim < plan.worth_it_above,
+            "reclaiming {} is not worth a request carrying {}",
+            plan.reclaim,
+            plan.before
+        );
+
+        // And the point of all of it: nothing is sent.
+        let provider = answers(Vec::new());
+        assert!(session.compact(&provider, None).await.unwrap().is_none());
+        assert!(
+            provider.seen.lock().unwrap().is_empty(),
+            "the model was asked for a summary that was not worth paying for"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_second_compaction_does_not_pay_for_a_summary_of_a_summary() {
+        // The same guard, from the other side: straight after a
+        // compaction the middle *is* the summary, and summarising that
+        // again reclaims nothing.
+        let provider = answers(vec![Completion {
+            content: "Earlier: read some files.".into(),
+            ..Completion::default()
+        }]);
+        let mut session = session(Mode::Ask);
+        session.history = conversation(6);
+
+        assert!(session.compact(&provider, None).await.unwrap().is_some());
+        assert!(!session.plan().runnable(), "there is nothing left to reclaim");
+    }
+
+    #[tokio::test]
+    async fn what_the_window_is_told_afterwards_is_the_conversation_that_exists() {
+        // Zeroing it read as an empty window until the next turn was
+        // measured — on the status bar, in `/context`, and in the
+        // figure `should_compact` decides from.
+        let provider = answers(vec![Completion {
+            content: "Earlier: read some files.".into(),
+            ..Completion::default()
+        }]);
+        let mut session = session(Mode::Ask);
+        session.history = conversation(6);
+        session.context_used = 180_000;
+
+        let done = session.compact(&provider, None).await.unwrap().unwrap();
+
+        assert_eq!(session.context_used, session.estimated() as u32);
+        assert!(session.context_used > 0, "the conversation did not vanish");
+        assert!(done.reclaimed > 0, "and the window got something back");
+        assert!(session.context_used < 180_000);
+    }
+
+    #[tokio::test]
+    async fn the_request_that_summarises_is_smaller_than_what_it_summarises() {
+        /*
+          Made at the one moment the conversation is nearly as large as
+          the window it has to fit inside, so the margin cannot be left
+          to luck. Tool results are clipped head and tail **in the
+          request**; the history is not touched until the moment it is
+          replaced.
+        */
+        let provider = answers(vec![Completion {
+            content: "a summary".into(),
+            ..Completion::default()
+        }]);
+        let mut session = session(Mode::Ask);
+        session.history = conversation(6);
+        let untouched = session.history.clone();
+        let split = session.plan().split;
+
+        session.compact(&provider, None).await.unwrap();
+
+        let asked = provider.seen.lock().unwrap();
+        let sent: usize = asked[0].iter().map(weigh).sum();
+        let whole = weight_of(&untouched[..split]);
+        assert!(sent < whole / 2, "the request carried {sent} of {whole}");
+        assert!(
+            asked[0].iter().any(|m| m.content.contains("more lines")),
+            "and it says where it cut"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_empty_focus_leaves_the_prompt_the_bytes_it_already_was() {
+        async fn prompt(focus: Option<&str>) -> String {
+            let provider = answers(vec![Completion {
+                content: "a summary".into(),
+                ..Completion::default()
+            }]);
+            let mut session = session(Mode::Ask);
+            session.history = conversation(6);
+            session.compact(&provider, focus).await.unwrap();
+            let asked = provider.seen.lock().unwrap();
+            asked[0].last().unwrap().content.clone()
+        }
+
+        let plain = prompt(None).await;
+        assert_eq!(prompt(Some("   ")).await, plain);
+        assert_eq!(prompt(Some("")).await, plain);
+
+        let focused = prompt(Some("the Milvus schema decisions")).await;
+        assert!(focused.starts_with(&plain), "the default prompt is still in front");
+        assert!(focused.contains("the Milvus schema decisions"));
+    }
+
+    #[tokio::test]
+    async fn an_open_to_do_list_survives_being_summarised_away() {
+        /*
+          The list is state, not prose. The summary is asked what is
+          outstanding and usually says — but a checklist that is
+          *usually* carried is not a checklist, and losing it is
+          silent: the model simply stops being reminded of steps it
+          never did.
+        */
+        let plan_call = ToolCall {
+            id: "t1".into(),
+            name: "todo_write".into(),
+            arguments: r#"{"steps":[]}"#.into(),
+            };
+        let steps = "1. [ ] wire the preview\n2. [x] read the settings\n3. [ ] write the tests";
+
+        let provider = answers(vec![Completion {
+            content: "Earlier: started the work.".into(),
+            ..Completion::default()
+        }]);
+        let mut session = session(Mode::Ask);
+        let mut history = conversation(6);
+        // Written early, where compaction will summarise it away, and
+        // beside another call whose result is not carried.
+        history.insert(
+            2,
+            Message::assistant_calling(
+                "",
+                vec![
+                    plan_call.clone(),
+                    ToolCall { id: "t2".into(), name: "read".into(), arguments: "{}".into() },
+                ],
+            ),
+        );
+        history.insert(3, Message::tool_result("t1", steps));
+        history.insert(4, Message::tool_result("t2", "a file"));
+        session.history = history;
+
+        assert!(session.compact(&provider, None).await.unwrap().is_some());
+
+        let after = session.history();
+        assert!(
+            after.iter().any(|m| m.content == steps),
+            "the list came through the compaction"
+        );
+        // And the call it answers came with it, with the orphaned one
+        // left behind: a result with no call is as malformed as a call
+        // with no result.
+        let calls: Vec<&str> = after
+            .iter()
+            .flat_map(|m| m.tool_calls.iter())
+            .map(|c| c.id.as_str())
+            .collect();
+        assert!(calls.contains(&"t1"));
+        assert!(!calls.contains(&"t2"));
     }
 
     #[tokio::test]
@@ -3779,7 +4459,7 @@ mod tests {
         }]);
         let mut session = session(Mode::Ask);
         session.history = conversation(6);
-        session.compact(&provider).await.unwrap();
+        session.compact(&provider, None).await.unwrap();
 
         let asked = provider.seen.lock().unwrap();
         assert_eq!(asked.len(), 1);
@@ -3792,6 +4472,75 @@ mod tests {
         session.context_used = 100_000; // half of 200,000
         assert!(!session.should_compact());
         session.context_used = 180_000;
+        assert!(session.should_compact());
+    }
+
+    #[test]
+    fn a_threshold_switched_off_never_compacts() {
+        // Off is a decision, and a conversation that then runs into the
+        // provider's limit ran into it because somebody chose that.
+        let mut session = session(Mode::Ask);
+        session.set_auto_compact(None);
+        session.context_used = 199_999;
+        assert!(!session.should_compact());
+    }
+
+    #[test]
+    fn a_threshold_moved_down_compacts_sooner() {
+        let mut session = session(Mode::Ask);
+        session.context_used = 120_000; // 60% of 200,000
+        assert!(!session.should_compact(), "85% is not reached");
+        session.set_auto_compact(Some(60));
+        assert!(session.should_compact());
+    }
+
+    #[test]
+    fn a_model_with_no_window_configured_cannot_compact_at_any_threshold() {
+        /*
+          Not the same thing as off, and the difference is the whole
+          reason the settings row says so out loud: nothing on the wire
+          reports a context window, so a model set up without one grows
+          until the provider refuses it — at 50%, at 85%, at any
+          setting, with nothing on screen to say why.
+        */
+        let mut config = config(Mode::Ask);
+        config.context_window = None;
+        let mut session = Session::new(config, "s");
+        session.set_auto_compact(Some(COMPACT_FLOOR));
+        session.context_used = 10_000_000;
+        assert!(!session.should_compact());
+    }
+
+    #[test]
+    fn how_full_the_window_is_counts_what_is_there_now_not_what_was_measured() {
+        /*
+          The lag this closes, as it happens: a turn reads four files and
+          runs a build, all of which lands in the history *after* the
+          provider counted the request that asked for it. On the measured
+          figure alone the conversation is 0% full and the next turn —
+          the one that carries all of it — is the one that finds out.
+        */
+        let mut session = session(Mode::Ask);
+        session.history = vec![
+            Message::user("ask"),
+            // 700,000 characters is ~175,000 tokens: 87% of the window.
+            Message::tool_result("c0", "x".repeat(700_000)),
+        ];
+        assert_eq!(session.context_used, 0, "nothing has been measured yet");
+
+        assert!(session.context_percent().unwrap() >= 85);
+        assert!(session.should_compact());
+    }
+
+    #[test]
+    fn the_measurement_still_wins_when_it_is_the_larger_of_the_two() {
+        // The estimate can bring the decision forward. It must not be
+        // able to push a figure the provider measured back down —
+        // characters over four is an estimate, and the cached prefix,
+        // the images and the tool schemas are all things it reads low.
+        let mut session = session(Mode::Ask);
+        session.context_used = 180_000;
+        session.history = vec![Message::user("one short question")];
         assert!(session.should_compact());
     }
 

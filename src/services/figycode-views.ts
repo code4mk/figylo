@@ -27,7 +27,14 @@
  * is tested in `figycode-views.test.ts` without a DOM.
  */
 
-import type { ContextBreakdown, Conversation, ToolInfo, Totals } from "./figycode-agent";
+import type {
+  Blocked,
+  CompactPreview,
+  ContextBreakdown,
+  Conversation,
+  ToolInfo,
+  Totals,
+} from "./figycode-agent";
 import { formatCost, formatTokens } from "./figycode-blocks";
 
 /* ─── Which command opens what ────────────────────────────────────────────── */
@@ -47,7 +54,8 @@ export type Screen =
   | "tools"
   | "resume"
   | "project"
-  | "permissions";
+  | "permissions"
+  | "compact";
 
 /**
  * Every command the composer offers, and what it does.
@@ -62,6 +70,7 @@ export type Screen =
  * reads from this and a test checks it against `COMMANDS`.
  */
 export const COMMAND_SCREEN: Record<string, Screen | "clear"> = {
+  "/compact": "compact",
   // `/settings` is unlisted and accepted, because it is what the
   // dialog is now and half of everybody will try it.
   "/model": "settings",
@@ -254,6 +263,158 @@ export function contextView(context: ContextBreakdown): ContextView {
       context.measured > 0
         ? "The breakdown above is an estimate at four characters a token. Only the last request's figure is the provider's own count, so the two will not add up."
         : "An estimate at four characters a token, until the first turn is measured.",
+  };
+}
+
+/* ─── /compact ────────────────────────────────────────────────────────────── */
+
+export const COMPACT_TITLE = "Compact this conversation";
+
+/**
+ * One line a reader can act on, from a plan that will not run.
+ *
+ * A disabled button with nothing beside it is the worst version of
+ * this screen: somebody typed `/compact` because the window was full,
+ * and "no" without a reason sends them looking for a setting that does
+ * not exist. Both of these are the same advice in different words —
+ * the weight is somewhere compaction does not reach.
+ */
+const BLOCKED_BECAUSE: Record<Blocked, string> = {
+  tooShort:
+    "There is nothing in the middle to summarise yet — the first thing you asked and the " +
+    "last couple of turns are the whole conversation.",
+  notWorthIt:
+    "Almost all of the weight is in the last two turns, which stay as they are. Summarising " +
+    "what is left would cost more than it frees. A new conversation is the way to get the " +
+    "window back from here.",
+};
+
+export interface CompactLine {
+  key: string;
+  label: string;
+  value: string;
+  /** The second line, where one is worth having. */
+  note?: string;
+}
+
+export interface CompactView {
+  title: string;
+  /** What this does, before any figure. */
+  lead: string;
+  /** The window, which is the reason to do it. */
+  reclaim: {
+    tokens: string;
+    /** Of the model's window, when its size is known. */
+    share: number | null;
+    before: string;
+    after: string;
+  };
+  /** What happens to the conversation, in messages. */
+  shape: CompactLine[];
+  /** What it costs, and when it pays back. */
+  price: CompactLine[];
+  /** Why the button is off, or null. */
+  blocked: string | null;
+  /** Whether there is anything to press. */
+  runnable: boolean;
+  /** The one thing on this screen that has to be said in words. */
+  caveat: string;
+  /** The label on the field nobody has to fill in. */
+  focusLabel: string;
+  focusHint: string;
+}
+
+/**
+ * What the consent modal says, for both surfaces.
+ *
+ * **The window leads, not the money.** A conversation is compacted to
+ * keep working: at the point somebody reaches for this, the next
+ * message is about to not fit. The spend is real and is shown, but a
+ * screen headed by "pays for itself in 16 turns" invites somebody to
+ * decline a compaction they need — and 16 is the honest figure, from
+ * `commands/agent.rs`, because the summary request carries the whole
+ * conversation once at the fresh rate while the saving is counted at
+ * the cached one.
+ */
+export function compactView(preview: CompactPreview): CompactView {
+  const { plan } = preview;
+  const share = preview.window ? plan.reclaim / preview.window : null;
+
+  const price: CompactLine[] = preview.priced
+    ? [
+        {
+          key: "summary",
+          label: "Writing the summary",
+          value: formatCost(preview.summaryCostUsd),
+          note: "One request, carrying everything being summarised",
+        },
+        {
+          key: "rewrite",
+          label: "Losing the cache",
+          value: formatCost(preview.rewriteCostUsd),
+          note: "The next message writes the whole prefix again instead of reading it",
+        },
+        {
+          key: "saving",
+          label: "Saved per later message",
+          value: formatCost(preview.savingPerTurnUsd),
+          note:
+            preview.breakEvenTurns === null
+              ? undefined
+              : `Pays for itself after about ${preview.breakEvenTurns} more ${
+                  preview.breakEvenTurns === 1 ? "message" : "messages"
+                }`,
+        },
+      ]
+    : [
+        /* One row saying nothing is known, rather than three saying
+           zero. Zeroes under a dollar sign read as "free", which is a
+           different claim from "nobody has said what this costs". */
+        {
+          key: "unpriced",
+          label: "Cost",
+          value: "not known",
+          note: `No prices are set for ${preview.model} — add them in /model and this screen can say`,
+        },
+      ];
+
+  return {
+    title: COMPACT_TITLE,
+    lead:
+      "The middle of this conversation is replaced by a summary of it. What you asked first " +
+      "stays, the last two exchanges stay word for word, and everything between them becomes " +
+      "a few hundred words of notes.",
+    reclaim: {
+      tokens: formatTokens(plan.reclaim),
+      share,
+      before: formatTokens(plan.before),
+      after: formatTokens(plan.after),
+    },
+    shape: [
+      {
+        key: "summarised",
+        label: "Replaced by a summary",
+        value: `${plan.summarised} ${plan.summarised === 1 ? "message" : "messages"}`,
+        note: "Tool results, files read, commands run — the bulk of the window",
+      },
+      {
+        key: "kept",
+        label: "Kept word for word",
+        value: `${plan.kept} ${plan.kept === 1 ? "message" : "messages"}`,
+        note: "What you asked first, and the last two exchanges",
+      },
+    ],
+    price,
+    blocked: plan.blocked ? BLOCKED_BECAUSE[plan.blocked] : null,
+    runnable: plan.blocked === null,
+    caveat:
+      "Every figure here is an estimate at four characters a token, the same arithmetic the " +
+      "context screen uses. The summary itself is written by the model, so its length is a " +
+      "guess until it arrives.",
+    focusLabel: "Anything to keep in detail?",
+    focusHint:
+      "Optional. A note here is added to what the model is asked for — a decision, a file, a " +
+      "constraint you do not want summarised away.",
   };
 }
 

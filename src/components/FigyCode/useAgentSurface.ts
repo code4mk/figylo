@@ -60,6 +60,8 @@ import {
   agentCallTool,
   agentBackgroundRunning,
   agentCancel,
+  agentCompact,
+  agentCompactPreview,
   agentGrants,
   agentRevoke,
   agentClear,
@@ -77,6 +79,7 @@ import {
   onAgentEvent,
   type AgentSettings,
   type AgentStatus,
+  type CompactPreview,
   type ContextBreakdown,
   type Conversation,
   type ProjectRules,
@@ -222,6 +225,15 @@ export function useAgentSurface(options: AgentSurfaceOptions) {
   const [totals, setTotals] = useState<Totals | null>(null);
   /** What `/context` last read. Fetched when it opens, not kept live. */
   const [context, setContext] = useState<ContextBreakdown | null>(null);
+  /**
+   * What `/compact` last worked out. Read when the modal opens.
+   *
+   * Not kept live, and not refreshed while the modal is up: it is a
+   * plan for a conversation that cannot change underneath it, because
+   * nothing else can run on this conversation while somebody is
+   * looking at this.
+   */
+  const [compaction, setCompaction] = useState<CompactPreview | null>(null);
   /** The conversations this folder has had, for `/resume`. */
   const [past, setPast] = useState<Conversation[]>([]);
   /** What this project tells the agent, from its own `FIGY.md`. */
@@ -538,6 +550,57 @@ export function useAgentSurface(options: AgentSurfaceOptions) {
   const loadUsage = useCallback(
     () => agentUsage(surface).then((found) => (setTotals(found), found)),
     [surface]
+  );
+
+  /**
+   * What compacting would do, read when the modal opens.
+   *
+   * Refused while a turn is running, which is the backend's rule
+   * rather than this one's — so the failure is said out loud rather
+   * than drawn as an empty screen.
+   */
+  const loadCompaction = useCallback(
+    () =>
+      agentCompactPreview(surface)
+        .then((found) => (setCompaction(found), true))
+        .catch((error: unknown) => {
+          /*
+            Answers "is there a screen to open", not "is there a plan".
+            A conversation with nothing in it yet gets `null` and a
+            dialog saying so, which is a true thing to say. A refusal —
+            a turn still running — is a different answer entirely, and
+            showing it as "nothing has been asked in this folder yet"
+            would be the window inventing a reason it was not given.
+          */
+          setCompaction(null);
+          notice({ tone: "warn", title: "Nothing to compact just now", body: String(error) });
+          return false;
+        }),
+    [notice, surface]
+  );
+
+  /**
+   * Summarises the conversation because somebody said yes.
+   *
+   * The transcript narrates it: `compacting` puts the pause on the
+   * spinner and `compacted` leaves the line saying what was freed, so
+   * there is nothing for this to report on the way through. Only the
+   * refusals come back here — and they are worth a notice, because the
+   * alternative is a button that was pressed and did nothing.
+   */
+  const compact = useCallback(
+    (focus?: string) =>
+      agentCompact(surface, focus)
+        .then(() => true)
+        .catch((error: unknown) => {
+          notice({
+            tone: "warn",
+            title: "The conversation was not summarised",
+            body: String(error),
+          });
+          return false;
+        }),
+    [notice, surface]
   );
 
   const loadPast = useCallback(
@@ -1372,6 +1435,9 @@ export function useAgentSurface(options: AgentSurfaceOptions) {
     loadUsage,
     loadPast,
     loadTools,
+    compaction,
+    loadCompaction,
+    compact,
     saveSettings,
     /* The composer */
     inputRef,

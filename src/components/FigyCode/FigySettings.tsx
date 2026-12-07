@@ -166,6 +166,14 @@ const INDEX: Entry[] = [
     words: "budget cap limit dollars spend money ceiling cost per conversation runaway loop",
   },
   {
+    tab: "models",
+    label: "When to summarise",
+    anchor: "models.budget",
+    words:
+      "compact compaction summarise summarize auto automatic threshold percent window full context " +
+      "limit shrink trim history older turns forget memory long conversation",
+  },
+  {
     tab: "picker",
     label: "Jev tool picker",
     anchor: "picker.router",
@@ -343,6 +351,47 @@ function Field({
       </span>
     </label>
   );
+}
+
+/**
+ * The thresholds offered, inside the band the backend holds them to.
+ *
+ * A short list rather than a free number: this is a judgement about
+ * when a conversation is nearly full, not a dial, and `agent/session.rs`
+ * clamps anything outside 50–95 anyway. 85 is the default and the
+ * middle of the useful range — late enough that the cache has paid for
+ * itself, early enough that there is room to summarise in.
+ */
+const COMPACT_CHOICES = [60, 70, 80, 85, 90] as const;
+
+/**
+ * The threshold in tokens, for the model that is actually chosen.
+ *
+ * A percentage is the right thing to store and the wrong thing to
+ * read: nobody holds 85% of 400,000 in their head, and the number that
+ * decides is the one in tokens.
+ *
+ * It also says the thing nothing else can. A model with no context
+ * window configured **cannot compact at any setting** — nothing on the
+ * wire reports a window, so there is no percentage to be 85% of — and
+ * that is not the same as having chosen never. Without this line the
+ * feature is simply off, with a threshold on screen claiming
+ * otherwise.
+ */
+function compactionNote(percent: number | null, model?: ProviderModel): string {
+  if (percent === null) {
+    return "The conversation grows until the provider refuses it. /compact summarises it by hand.";
+  }
+  if (!model) return "Choose a model above to see where this falls.";
+  if (!model.contextWindow) {
+    return `No context window is set for ${
+      model.label.trim() || model.model || "this model"
+    }, so nothing can tell how full it is — fill that in above, or this never happens.`;
+  }
+  const at = Math.round((model.contextWindow * percent) / 100);
+  return `${model.label.trim() || model.model} · ${formatTokens(
+    model.contextWindow
+  )} window → summarises at about ${formatTokens(at)} tokens.`;
 }
 
 /**
@@ -945,6 +994,17 @@ export function SettingsDialog({
   const [models, setModels] = useState<ProviderModel[]>(status.models);
   const [active, setActive] = useState<string | null>(status.active);
   const [budget, setBudget] = useState<number | undefined>(status.budgetUsd);
+  /**
+   * Where the line is for summarising on its own, or `null` for off.
+   *
+   * `null` is a value here rather than the absence of one: the stored
+   * settings are read with a default of 85, so leaving the field out
+   * of a save is read as "the default" and would switch somebody's
+   * choice of off back on.
+   */
+  const [compact, setCompact] = useState<number | null>(
+    status.compactAtPercent ?? null
+  );
   const [exa, setExa] = useState("");
   const [router, setRouter] = useState(status.router);
   const [routerKey, setRouterKey] = useState("");
@@ -988,7 +1048,8 @@ export function SettingsDialog({
     if (
       !sameModels(models, status.models) ||
       !same(active, status.active) ||
-      !same(budget, status.budgetUsd)
+      !same(budget, status.budgetUsd) ||
+      !same(compact, status.compactAtPercent ?? null)
     ) {
       pages.add("models");
     }
@@ -1005,6 +1066,7 @@ export function SettingsDialog({
   }, [
     active,
     budget,
+    compact,
     exa,
     models,
     router,
@@ -1013,6 +1075,7 @@ export function SettingsDialog({
     routerPrice,
     status.active,
     status.budgetUsd,
+    status.compactAtPercent,
     status.models,
     status.router,
     status.routerModel,
@@ -1028,13 +1091,15 @@ export function SettingsDialog({
       models,
       active,
       budgetUsd: budget,
+      /* Always sent, never left out. See the state above. */
+      compact,
       exaKey: exa.trim() || undefined,
       router,
       routerKey: routerKey.trim() || undefined,
       routerModel: routerModel.trim() || undefined,
       routerPrice,
     }),
-    [active, budget, exa, models, router, routerKey, routerModel, routerPrice]
+    [active, budget, compact, exa, models, router, routerKey, routerModel, routerPrice]
   );
 
   const write = useCallback(async () => {
@@ -1061,6 +1126,7 @@ export function SettingsDialog({
     setModels(status.models);
     setActive(status.active);
     setBudget(status.budgetUsd);
+    setCompact(status.compactAtPercent ?? null);
     setExa("");
     setRouter(status.router);
     setRouterKey("");
@@ -1507,6 +1573,46 @@ export function SettingsDialog({
             <span className="figy-field-main">
               <span className="figy-field-group">
                 {number("dollars", budget, setBudget, "none")}
+              </span>
+            </span>
+          </div>
+
+          <div className="figy-field-row">
+            <span className="figy-field-label">
+              <span className="truncate">Summarise at</span>
+              <Hint>
+                Late and once, rather than trimming as it goes: every compaction rewrites
+                the whole prefix, so one at 85% beats three at 50%. A share of the window
+                rather than a number of tokens, because the model can be changed from the
+                list above and 400k against a 200k model is a line that is never reached.
+              </Hint>
+            </span>
+            <span className="figy-field-main">
+              <span className="figy-field-group">
+                <select
+                  className="figy-select"
+                  value={compact === null ? "off" : String(compact)}
+                  onChange={(e) =>
+                    setCompact(e.target.value === "off" ? null : Number(e.target.value))
+                  }
+                  aria-label="When to summarise the conversation"
+                >
+                  <option value="off">never — let it fill up</option>
+                  {COMPACT_CHOICES.map((percent) => (
+                    <option key={percent} value={percent}>
+                      {percent}% of the window
+                    </option>
+                  ))}
+                </select>
+              </span>
+              {/*
+                The arithmetic for the model that is actually chosen.
+                A percentage is the right thing to store and the wrong
+                thing to read: nobody holds 85% of 400,000 in their
+                head, and the figure that matters is the one in tokens.
+              */}
+              <span className="figy-field-hint">
+                {compactionNote(compact, models.find((one) => one.id === active))}
               </span>
             </span>
           </div>

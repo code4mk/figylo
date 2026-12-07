@@ -16,10 +16,18 @@
  */
 
 import assert from "node:assert/strict";
-import type { ContextBreakdown, Conversation, ToolInfo, Totals } from "./figycode-agent";
+import type {
+  CompactPreview,
+  ContextBreakdown,
+  Conversation,
+  ToolInfo,
+  Totals,
+} from "./figycode-agent";
 import { COMMANDS } from "./figycode-blocks";
 import {
   COMMAND_SCREEN,
+  COMPACT_TITLE,
+  compactView,
   CONTEXT_PARTS,
   CONTEXT_TITLE,
   cacheWord,
@@ -542,6 +550,95 @@ test("how long ago reads in the units somebody would say", () => {
   assert.equal(when(now - 24 * 3600_000), "yesterday");
   // A clock that is ahead is not a negative duration.
   assert.equal(when(now + 60_000), "just now");
+});
+
+/* ─── /compact ────────────────────────────────────────────────────────────── */
+
+function preview(over: Partial<CompactPreview> = {}): CompactPreview {
+  return {
+    plan: {
+      split: 20,
+      summarised: 18,
+      kept: 6,
+      before: 170_000,
+      after: 40_000,
+      reclaim: 130_000,
+      worthItAbove: 34_000,
+      blocked: null,
+      ...over.plan,
+    },
+    model: "gpt-5.6",
+    window: 200_000,
+    summaryCostUsd: 0.528,
+    rewriteCostUsd: 0.108,
+    savingPerTurnUsd: 0.039,
+    breakEvenTurns: 17,
+    priced: true,
+    ...over,
+  };
+}
+
+test("the modal leads with the window rather than with the money", () => {
+  /*
+    At the moment somebody reaches for /compact the next message is
+    about to not fit. A screen headed by a payback period invites them
+    to decline a compaction they need in order to carry on.
+  */
+  const view = compactView(preview());
+  assert.equal(view.title, COMPACT_TITLE);
+  assert.equal(view.reclaim.tokens, "130k");
+  assert.equal(view.reclaim.share, 0.65);
+  assert.equal(view.reclaim.before, "170k");
+  assert.equal(view.reclaim.after, "40k");
+});
+
+test("a plan that will not run says why, in a sentence, and offers nothing to press", () => {
+  // A disabled button with no reason beside it sends somebody hunting
+  // for a setting that does not exist.
+  const view = compactView(preview({ plan: { blocked: "notWorthIt" } as never }));
+  assert.equal(view.runnable, false);
+  assert.match(String(view.blocked), /last two turns/);
+
+  const short = compactView(preview({ plan: { blocked: "tooShort" } as never }));
+  assert.equal(short.runnable, false);
+  assert.notEqual(short.blocked, view.blocked, "the two refusals are not the same advice");
+});
+
+test("a runnable plan has no refusal to explain", () => {
+  const view = compactView(preview());
+  assert.equal(view.blocked, null);
+  assert.equal(view.runnable, true);
+});
+
+test("an unpriced model reads as unknown rather than as free", () => {
+  /*
+    Three rows of $0 under a dollar sign is a claim that compacting is
+    free, which is a different statement from nobody having said what
+    this model costs.
+  */
+  const view = compactView(
+    preview({ priced: false, breakEvenTurns: null, model: "a local model" })
+  );
+  assert.equal(view.price.length, 1);
+  assert.equal(view.price[0]?.value, "not known");
+  assert.match(String(view.price[0]?.note), /a local model/);
+});
+
+test("the payback is said in messages, where there is one", () => {
+  const view = compactView(preview());
+  assert.match(String(view.price.at(-1)?.note), /17 more messages/);
+  assert.match(
+    String(compactView(preview({ breakEvenTurns: 1 })).price.at(-1)?.note),
+    /1 more message\b/
+  );
+});
+
+test("a window nobody configured leaves out the share rather than inventing one", () => {
+  const view = compactView(preview({ window: null }));
+  assert.equal(view.reclaim.share, null);
+  // And the tokens are still worth saying: they are what is freed
+  // whether or not anything knows how big the window is.
+  assert.equal(view.reclaim.tokens, "130k");
 });
 
 process.exit(failures ? 1 : 0);

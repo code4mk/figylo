@@ -161,7 +161,18 @@ export type TurnEvent =
       contextPercent: number | null;
     }
   | { kind: "compacting" }
-  | { kind: "compacted"; messages: number }
+  | {
+      kind: "compacted";
+      messages: number;
+      /**
+       * Tokens the window got back, estimated.
+       *
+       * The whole benefit, and the only part of it anybody can check
+       * afterwards: "18 messages were replaced" says what happened,
+       * this says whether it was worth happening.
+       */
+      reclaimed: number;
+    }
   | {
       kind: "retrying";
       attempt: number;
@@ -250,6 +261,19 @@ export interface AgentSettings {
   /** What one conversation may spend before it stops and says so. */
   budgetUsd?: number;
   /**
+   * How full the window gets before the conversation is summarised, as
+   * a percentage of the model's own window. `null` is off.
+   *
+   * **Always send it.** Leaving the field out is not "no opinion": the
+   * stored settings are read with `#[serde(default)]`, so an absent
+   * `compact` is read as the default of 85 and would turn
+   * auto-compaction back on for somebody who had switched it off. A
+   * percentage rather than a token count because the model can be
+   * changed from a dropdown, and 400,000 against a 200,000-token model
+   * is a threshold that can never be reached.
+   */
+  compact?: number | null;
+  /**
    * Exa, for `search_web` and `fetch_url`. Without it the agent has no web
    * tools at all — which is a configuration rather than a failure, and the
    * tools say so if the model reaches for them.
@@ -300,6 +324,12 @@ export interface AgentStatus {
   /** Every model, with the keys replaced by whether there is one. */
   models: ProviderModel[];
   budgetUsd?: number;
+  /**
+   * The auto-compaction threshold as a session will actually run it —
+   * held to the band where compacting pays, or `null` for off. What
+   * stuck, rather than what was typed.
+   */
+  compactAtPercent?: number | null;
   /** Where they are written — stated when saving, because it is plaintext. */
   path: string;
 }
@@ -585,6 +615,89 @@ export function agentTestRouter(surface: Surface): Promise<RouterCheck> {
 /** `null` when this folder has no conversation yet. */
 export function agentContext(surface: Surface): Promise<ContextBreakdown | null> {
   return invoke<ContextBreakdown | null>("agent_context", { surface });
+}
+
+/* ─── Compaction ──────────────────────────────────────────────────────────── */
+
+/** Why a conversation cannot usefully be summarised right now. */
+export type Blocked = "tooShort" | "notWorthIt";
+
+/**
+ * What compacting would do, worked out without asking the model.
+ *
+ * Every figure is an estimate at four characters a token — the same
+ * arithmetic the context screen draws and labels the same way.
+ */
+export interface CompactionPlan {
+  /** Where the kept tail starts, as an index into the history. */
+  split: number;
+  /** Messages the summary would stand for. */
+  summarised: number;
+  /** Messages left untouched: the first request, plus the tail. */
+  kept: number;
+  /** What the next request carries now. */
+  before: number;
+  /** What it would carry afterwards. */
+  after: number;
+  /** The difference, which is the whole benefit. */
+  reclaim: number;
+  /** What `reclaim` has to beat for this to be worth doing. */
+  worthItAbove: number;
+  blocked: Blocked | null;
+}
+
+/**
+ * The trade `/compact` shows before it asks.
+ *
+ * The money is arithmetic over estimates and over prices somebody
+ * typed into `/model`, so it is an estimate twice over — and still the
+ * only honest answer to "is this worth pressing".
+ */
+export interface CompactPreview {
+  plan: CompactionPlan;
+  model: string;
+  /** The model's window, when one is configured. */
+  window: number | null;
+  /** One request, carrying everything being summarised. */
+  summaryCostUsd: number;
+  /**
+   * What the next request pays for having lost its cache. Compaction
+   * changes every byte after the system prompt, so the prefix is
+   * written again instead of read.
+   */
+  rewriteCostUsd: number;
+  /**
+   * What the reclaimed tokens would have cost on each later turn,
+   * valued as cached reads — the conservative floor. A cold cache
+   * makes the real payback several times faster.
+   */
+  savingPerTurnUsd: number;
+  /** Turns before the saving covers the cost, when there is one. */
+  breakEvenTurns: number | null;
+  /** Whether this model has prices at all. */
+  priced: boolean;
+}
+
+/** `null` when this folder has no conversation yet. */
+export function agentCompactPreview(surface: Surface): Promise<CompactPreview | null> {
+  return invoke<CompactPreview | null>("agent_compact_preview", { surface });
+}
+
+/** What a compaction did. */
+export interface Compacted {
+  summarised: number;
+  messages: number;
+  reclaimed: number;
+}
+
+/**
+ * Summarises the conversation because somebody asked for it.
+ *
+ * `focus` is the one thing they want kept in full, and empty means the
+ * prompt is left exactly as it was.
+ */
+export function agentCompact(surface: Surface, focus?: string): Promise<Compacted> {
+  return invoke<Compacted>("agent_compact", { surface, focus: focus?.trim() || null });
 }
 
 /* ─── Figy Atlas ──────────────────────────────────────────────────────────── */

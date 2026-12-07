@@ -82,6 +82,7 @@ import { useAgentSurface } from "../FigyCode/useAgentSurface";
 import { FloatingDialogs } from "../FigyCode/FigyDialog";
 import { SettingsDialog } from "../FigyCode/FigySettings";
 import { ContextDialog } from "../FigyCode/FigyContext";
+import { CompactDialog } from "../FigyCode/FigyCompact";
 import { ToolsDialog } from "../FigyCode/FigyTools";
 import {
   PermissionsDialog,
@@ -178,6 +179,9 @@ export function AgentPanel({ root, look, mention, onOpenFile, onClose }: AgentPa
     loadUsage,
     loadPast,
     loadTools,
+    compaction,
+    loadCompaction,
+    compact,
     grants,
     loadGrants,
     revokeGrant,
@@ -221,7 +225,7 @@ export function AgentPanel({ root, look, mention, onOpenFile, onClose }: AgentPa
     shell: true,
     onCommand: useCallback((name: string) => commandRef.current(name), []),
     commandHint:
-      "Try /model, /project, /permissions, /context, /usage, /tools, /resume or /clear.",
+      "Try /model, /project, /permissions, /context, /compact, /usage, /tools, /resume or /clear.",
     noFolder: {
       short: "No folder open",
       long: "Open a folder in the editor first — every tool resolves against one.",
@@ -263,14 +267,26 @@ export function AgentPanel({ root, look, mention, onOpenFile, onClose }: AgentPa
                 ? loadPast()
                 : screen === "permissions"
                   ? Promise.resolve(loadGrants())
-                  : Promise.resolve(null);
+                  : screen === "compact"
+                    ? loadCompaction()
+                    : Promise.resolve(null);
       // Shown either way: a view that fails to load says so in its own
       // empty state, which is better than a command that does nothing.
       void Promise.resolve(ready)
         .catch(() => null)
-        .then(() => setSheet(screen));
+        /*
+          `/compact` is the one screen that can be refused rather than
+          merely empty: the backend declines a preview while a turn is
+          running, and `loadCompaction` has already said so in the
+          transcript. Opening a dialog on top of that would make the
+          window invent a second, wrong explanation.
+        */
+        .then((ok) => {
+          if (screen === "compact" && ok === false) return;
+          setSheet(screen);
+        });
     },
-    [loadContext, loadGrants, loadPast, loadTools, loadUsage]
+    [loadCompaction, loadContext, loadGrants, loadPast, loadTools, loadUsage]
   );
 
   /*
@@ -762,6 +778,24 @@ export function AgentPanel({ root, look, mention, onOpenFile, onClose }: AgentPa
 
         {sheet === "context" && (
           <ContextDialog context={context} onClose={() => setSheet(null)} />
+        )}
+
+        {/*
+          The same dialog the window opens, not a narrow copy of it.
+          `compactView` holds every word and figure, and this column
+          is 320px of the same thing — a second component here is how
+          the two surfaces came to disagree about `/context`.
+        */}
+        {sheet === "compact" && (
+          <CompactDialog
+            preview={compaction}
+            busy={session.running}
+            onCompact={(focus) => {
+              setSheet(null);
+              void compact(focus);
+            }}
+            onClose={() => setSheet(null)}
+          />
         )}
 
         {sheet === "usage" && (

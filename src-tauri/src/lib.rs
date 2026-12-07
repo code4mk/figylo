@@ -165,6 +165,8 @@ pub fn run() {
             commands::agent::agent_background_kill,
             commands::agent::agent_background_output,
             commands::agent::agent_context,
+            commands::agent::agent_compact_preview,
+            commands::agent::agent_compact,
             commands::agent::agent_test_router,
             commands::agent::atlas_settings,
             commands::agent::atlas_save,

@@ -23,7 +23,13 @@ import type {
   ToolRow,
   ToolView,
 } from "./figycode-blocks";
-import { changedFile, formatElapsed, partialString, todosFromText } from "./figycode-blocks";
+import {
+  changedFile,
+  formatElapsed,
+  formatTokens,
+  partialString,
+  todosFromText,
+} from "./figycode-blocks";
 import { addedLines, lineDiff, unifiedDiff } from "./figycode-diff";
 import { approvalKey, commandOf, riskOf } from "./figycode-risk";
 /*
@@ -1024,7 +1030,18 @@ export function applyEvent(
             notice: {
               tone: "info",
               title: "Earlier turns summarised",
-              body: `The conversation was near the model's limit, so what came before was replaced with a summary. ${event.messages} messages remain.`,
+              /*
+                What it got back, not only what it did.
+
+                "18 messages remain" says something happened and
+                leaves the only question anybody has — was that worth
+                doing — unanswered. The reclaimed figure is the whole
+                benefit, and it is the one number that makes the next
+                `/compact` a decision rather than a guess.
+              */
+              body: `What came before was replaced with a summary, freeing about ${formatTokens(
+                event.reclaimed
+              )} tokens. ${event.messages} messages remain.`,
             },
           },
         ],

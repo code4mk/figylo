@@ -92,6 +92,7 @@ import { SettingsDialog } from "./FigySettings";
 import { ModelPicker } from "./FigyModelPicker";
 import { AGENT_NAME, SYSTEM_PROMPT } from "../../services/figycode-prompt";
 import { ContextDialog } from "./FigyContext";
+import { CompactDialog } from "./FigyCompact";
 import { ToolsDialog } from "./FigyTools";
 import { useAgentSurface } from "./useAgentSurface";
 import { EMPTY_TOTALS, screenFor, type Screen } from "../../services/figycode-views";
@@ -128,6 +129,7 @@ type Dialog =
   | "project"
   | "tools"
   | "permissions"
+  | "compact"
   /**
    * The whole of a proposal the card only had room to summarise.
    *
@@ -224,7 +226,7 @@ export function FigyCodeModal({
     shell: true,
     onCommand: useCallback((name: string) => commandRef.current(name), []),
     commandHint:
-      "Try /model, /project, /permissions, /context, /usage, /tools, /resume or /clear.",
+      "Try /model, /project, /permissions, /context, /compact, /usage, /tools, /resume or /clear.",
     noFolder: {
       short: "No folder open — choose one from the title bar",
       long: "Choose one from the title bar first — every tool resolves against it.",
@@ -248,6 +250,9 @@ export function FigyCodeModal({
     loadUsage,
     loadPast,
     loadTools,
+    compaction,
+    loadCompaction,
+    compact,
     grants,
     loadGrants,
     revokeGrant,
@@ -414,14 +419,26 @@ export function FigyCodeModal({
                 ? loadPast()
                 : screen === "permissions"
                   ? Promise.resolve(loadGrants())
-                  : Promise.resolve(null);
+                  : screen === "compact"
+                    ? loadCompaction()
+                    : Promise.resolve(null);
       // Shown either way: a screen that fails to load says so in its
       // own empty state, which beats a command that does nothing.
       void Promise.resolve(ready)
         .catch(() => null)
-        .then(() => setDialog(screen));
+        /*
+          `/compact` is the one screen that can be refused rather than
+          merely empty: the backend declines a preview while a turn is
+          running, and `loadCompaction` has already said so in the
+          transcript. Opening a dialog on top of that would make the
+          window invent a second, wrong explanation.
+        */
+        .then((ok) => {
+          if (screen === "compact" && ok === false) return;
+          setDialog(screen);
+        });
     },
-    [loadContext, loadPast, loadTools, loadUsage]
+    [loadCompaction, loadContext, loadPast, loadTools, loadUsage]
   );
 
   /*
@@ -1478,6 +1495,25 @@ export function FigyCodeModal({
 
       {dialog === "context" && (
         <ContextDialog context={context} onClose={() => setDialog(null)} />
+      )}
+
+      {dialog === "compact" && (
+        <CompactDialog
+          preview={compaction}
+          busy={session.running}
+          onCompact={(focus) => {
+            /*
+              Closed on the way out, not when the summary comes back.
+              The transcript is where this happens — a spinner saying
+              what the pause is, then a line saying what was freed —
+              and a modal sitting over it would hide the one thing
+              worth watching.
+            */
+            setDialog(null);
+            void compact(focus);
+          }}
+          onClose={() => setDialog(null)}
+        />
       )}
 
       {dialog === "tools" && (
