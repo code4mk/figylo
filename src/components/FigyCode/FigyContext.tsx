@@ -123,6 +123,15 @@ export function ContextDialog({
         </div>
 
         {/*
+          Said above the bar, because it changes how the bar reads.
+
+          A window whose first two slices are most of it is not a
+          window compaction can help with, and the number on its own
+          leads somebody to summarise again and get the same screen.
+        */}
+        {view.floor && <p className="figy-dialog-note">{view.floor}</p>}
+
+        {/*
           One bar, in wire order. Not a pie: these are parts of a
           sequence — tools, then the prompt, then the conversation —
           and the order is the thing that decides what a cache keeps.

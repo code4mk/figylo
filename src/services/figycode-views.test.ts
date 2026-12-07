@@ -181,6 +181,33 @@ test("the percentage is of the window, and absent without one", () => {
   assert.equal(contextView(breakdown({ window: null })).percent, null);
 });
 
+test("a window the preamble alone overfills says so, and says why compacting will not help", () => {
+  // The screen that prompted this read "8.6k of 5.0k · 100% full" on a
+  // conversation that had just been compacted down to 1.4k. Everything
+  // else on it was right; the part nobody could work out from it was
+  // that 7.2k of the 8.6k was tools plus system prompt, which no
+  // amount of summarising reaches.
+  const view = contextView(breakdown({ window: 2_500, tools: 2_000, system: 1_000 }));
+  assert.ok(view.floor?.includes("3.0k"), "the floor is named");
+  assert.ok(view.floor?.includes("2.5k"), "and so is the window it does not fit in");
+  assert.ok(view.floor?.includes("compacting cannot reach"), view.floor ?? "no line at all");
+});
+
+test("a preamble worth half the window is worth a line; a small one is not", () => {
+  const half = contextView(breakdown({ window: 6_000, tools: 2_000, system: 1_000 }));
+  assert.ok(half.floor?.includes("stays whatever you do"), "said, but not as a dead end");
+  assert.equal(
+    contextView(breakdown({ window: 128_000 })).floor,
+    null,
+    "3k of a 128k window is background, and a line about it is noise on every screen"
+  );
+  assert.equal(
+    contextView(breakdown({ window: null })).floor,
+    null,
+    "with no window there is no share to be half of"
+  );
+});
+
 test("the free slice is on the same scale as the parts", () => {
   // Both surfaces used to compute this at the call site, slightly
   // differently, and agreed only because `free` is zero whenever the

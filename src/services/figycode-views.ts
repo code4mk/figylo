@@ -194,7 +194,27 @@ export interface ContextView {
   caveat: string;
   /** Why the heaviest list is worth reading. */
   heaviestNote: string;
+  /**
+   * The part of the window nothing can reach, when it is big enough to
+   * be the reason the screen reads full.
+   *
+   * Tool definitions and the system prompt go in front of the history
+   * on every request, and compacting summarises the middle of the
+   * conversation — so a floor this size is a window that reads 100%
+   * after every compaction, for good. Without this line the screen
+   * reports the number and leaves the reader to compact again.
+   */
+  floor: string | null;
 }
+
+/**
+ * Half the window, which is where the floor stops being background.
+ *
+ * Below it the line would be noise on every screen; at it, the
+ * conversation has less room than the preamble, and what to do about
+ * it is a different thing from what the rest of the screen suggests.
+ */
+const FLOOR_SHARE = 0.5;
 
 export function contextView(context: ContextBreakdown): ContextView {
   const raw = CONTEXT_PARTS.map((part) => ({ ...part, tokens: context[part.key] }));
@@ -209,6 +229,20 @@ export function contextView(context: ContextBreakdown): ContextView {
   const percent = window > 0 ? Math.min(100, Math.round((estimated / window) * 100)) : null;
   const top = Math.max(1, context.heaviest[0]?.tokens ?? 1);
 
+  const preamble = context.tools + context.system;
+  const floor =
+    window > 0 && preamble >= window * FLOOR_SHARE
+      ? preamble >= window
+        ? `Tool definitions and the system prompt come to ${formatTokens(preamble)} on their own — ` +
+          `more than this model's whole ${formatTokens(window)} window. Both are re-sent in front of ` +
+          `the conversation on every turn and compacting cannot reach either, so this will read full ` +
+          `however much you summarise. Offer fewer tools, shorten FIGY.md, or set this model's real ` +
+          `context window in settings.`
+        : `Tool definitions and the system prompt take ${formatTokens(preamble)} of the ` +
+          `${formatTokens(window)} window before anything is said. Compacting only summarises the ` +
+          `conversation, so that part stays whatever you do.`
+      : null;
+
   return {
     estimated,
     measured: context.measured,
@@ -221,6 +255,7 @@ export function contextView(context: ContextBreakdown): ContextView {
     heaviestNote:
       "Each of these is re-sent with every later message. A 3k result on turn three of a " +
       "thirty-turn session is about 80k input tokens.",
+    floor,
     facts: [
       {
         label: "Messages",
