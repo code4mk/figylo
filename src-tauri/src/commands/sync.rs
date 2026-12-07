@@ -185,9 +185,10 @@ pub fn api_sync_has_key(app: AppHandle, state: State<'_, StoreState>) -> StoreRe
         if where_.is_empty() {
             return Ok(false);
         }
-        Ok(secrets::read(Credential::Key, &where_)
-            .unwrap_or(None)
-            .is_some())
+        // `exists`, not `read`: this is a boolean for a form, and reading
+        // the key to answer it is what puts a macOS password panel in
+        // front of somebody who opened a settings tab. See `secrets`.
+        Ok(secrets::exists(Credential::Key, &where_).unwrap_or(false))
     })
 }
 

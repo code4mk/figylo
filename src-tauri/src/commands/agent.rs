@@ -278,14 +278,11 @@ pub struct AgentState {
     /// booleans the window is told so a form can draw "Saved — replace?"
     /// instead of an empty box.
     ///
-    /// Cached because reading the keychain is not free on macOS and is
-    /// not silent. A binary that has been rebuilt is a *different
-    /// application* as far as the Keychain is concerned, so each access
-    /// can raise the system's "allow access" dialog — and under
-    /// `tauri dev`, where the binary is rebuilt all day, "Always Allow"
-    /// is undone by the next build. The settings panel polls every two
-    /// seconds, which turned one dialog into a dialog that would not go
-    /// away.
+    /// Cached here as well as in `secrets`, which is not a duplicate: this
+    /// one spares the lock and the two string builds that the settings
+    /// panel's two-second poll would otherwise do forever. The dialog is
+    /// what `secrets` handles, and it handles it for every caller rather
+    /// than only for the ones that remembered to come through here.
     ///
     /// Cleared by `atlas_save`, which is the only thing that can change
     /// the answer.
@@ -819,9 +816,15 @@ fn forget_stored_keys(state: &AgentState) {
     }
 }
 
+/// Whether, and never what.
+///
+/// `exists` rather than `read`, which is the difference between a question the
+/// keychain answers from an item's attributes and one it answers by decrypting
+/// the item — and on macOS the second of those is a password panel in front of
+/// somebody who only opened a settings tab. See `secrets/mod.rs`.
 fn stored_keys() -> (bool, bool, Option<String>) {
-    let milvus = secrets::read(Credential::MilvusToken, ATLAS_ACCOUNT);
-    let embedding = secrets::read(Credential::EmbeddingKey, ATLAS_ACCOUNT);
+    let milvus = secrets::exists(Credential::MilvusToken, ATLAS_ACCOUNT);
+    let embedding = secrets::exists(Credential::EmbeddingKey, ATLAS_ACCOUNT);
     let error = milvus
         .as_ref()
         .err()
@@ -829,8 +832,8 @@ fn stored_keys() -> (bool, bool, Option<String>) {
         .cloned();
 
     (
-        milvus.unwrap_or_default().is_some(),
-        embedding.unwrap_or_default().is_some(),
+        milvus.unwrap_or_default(),
+        embedding.unwrap_or_default(),
         error,
     )
 }
@@ -868,7 +871,9 @@ pub async fn atlas_save(
     *state.settings.lock().map_err(|e| e.to_string())? = Some(all.clone());
 
     // It may have just stored or forgotten one, so the cached answer is
-    // the stale one. This is the only call that has to ask the keychain.
+    // the stale one. Re-asking costs nothing now: `secrets` knows what it
+    // just wrote, so the re-read below is answered without touching the OS
+    // — which is what keeps Save from raising a password panel.
     forget_stored_keys(&state);
     let (milvus, embedding, error) = stored_keys_cached(&state);
     Ok(AtlasView {
@@ -938,8 +943,9 @@ pub async fn atlas_offered(
     state: State<'_, AgentState>,
 ) -> Result<String, String> {
     let all = current(&app, &state)?.unwrap_or_default();
-    // Cached: the Atlas panel asks this every two seconds while it is
-    // open, and an uncached read is a keychain dialog every two seconds.
+    // Whether, not what — and from memory. The Atlas panel asks this every
+    // two seconds while it is open, which is the poll that used to raise a
+    // keychain dialog every two seconds.
     let (_, has_key, _) = stored_keys_cached(&state);
 
     if let Some(why) = all.atlas.why_not_offered(has_key) {
@@ -1768,6 +1774,13 @@ pub async fn agent_send(
 
       The key is read rather than assumed. `usable()` covers the form;
       it cannot know whether the keychain still has the key in it.
+
+      Read, and not `exists`: the `Searcher` below needs the value, so
+      asking the cheap question first would only mean asking twice. It
+      costs one keychain access per launch rather than one per turn —
+      `secrets` keeps what it is given — which is the difference between
+      a password panel the first time the atlas is used and one on every
+      message.
     */
     let embedding_key = settings
         .atlas
@@ -3329,4 +3342,39 @@ mod tests {
         );
     }
 
+    #[test]
+    fn asking_whether_a_key_exists_never_asks_what_it_is() {
+        /*
+          Also a source check, and for the same reason as the one above:
+          the bug is invisible in the values.
+
+          `stored_keys` wants two booleans, and `secrets::read` answers
+          them — correctly, every time. What the correct answer costs on
+          macOS is the system's "wants to use your confidential
+          information" panel, because returning the data of a keychain
+          item is what makes the OS walk the item's access list, and a
+          binary that was rebuilt is not on it. The settings panel polls
+          this every two seconds.
+
+          So the property is about which question is asked, not about the
+          answer, and nothing in the returned tuple can tell them apart.
+        */
+        let source = include_str!("agent.rs");
+        let body = source
+            .split_once("fn stored_keys()")
+            .expect("stored_keys is still what the window's form asks")
+            .1;
+        let body = &body[..body.find("\n}").map(|end| end + 2).unwrap_or(body.len())];
+
+        assert!(
+            body.contains("secrets::exists"),
+            "stored_keys has stopped using the quiet question"
+        );
+        assert!(
+            !body.contains("secrets::read"),
+            "stored_keys reads the keys to find out whether they are there. \
+             On macOS that is a password panel every time the Atlas settings \
+             tab polls, which is every two seconds."
+        );
+    }
 }

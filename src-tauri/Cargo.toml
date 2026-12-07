@@ -143,6 +143,18 @@ tauri-plugin-updater = "2"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", features = ["NSAppearance"] }
 
+# Asking the Keychain whether an item exists *without* decrypting it.
+#
+# macOS raises its "wants to use your confidential information" panel when the
+# password data of an item is returned, not when the item is found — so the
+# boolean a settings form needs is free and the key it does not need costs an
+# interruption. `keyring` has no call for that on macOS: every read in its
+# backend goes through `find_generic_password`, which always returns the
+# password. See `secrets/mod.rs`.
+#
+# Not a new crate in the tree: `keyring` already builds this exact version.
+security-framework = "3"
+
 # For positioning the browser's child webviews, which Tauri can't do on GTK.
 # Versions and features match what tauri pulls in, so cargo unifies these onto
 # the same crates instead of building a second, incompatible set of bindings.
