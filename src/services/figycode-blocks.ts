@@ -1065,11 +1065,30 @@ export function rowScale(tool: {
   return scale;
 }
 
-/** `940`, `2.1k`, `31k`. One decimal only where it says something. */
+/**
+ * Where a token count stops being counted and starts being scaled.
+ *
+ * Smallest first, because the rule is "the first one that still fits in
+ * three digits". `k` is lower case and the other two are not: that is the
+ * convention wherever else these numbers are written, and a lone `m` reads
+ * as milli.
+ */
+const TOKEN_TIERS: readonly (readonly [number, string])[] = [
+  [1e3, "k"],
+  [1e6, "M"],
+  [1e9, "B"],
+];
+
+/** `940`, `2.1k`, `31k`, `2.4M`, `4.0B`. One decimal only where it says something. */
 export function formatTokens(n: number): string {
   if (n < 1000) return String(Math.round(n));
-  const k = n / 1000;
-  return k < 10 ? `${k.toFixed(1)}k` : `${Math.round(k)}k`;
+  // Chosen on what the tier would print rather than on `n >= at`: a
+  // hundred-million-token window used to come out as `100000k`, which is a
+  // number nobody takes in at a glance. 999,999 is `1.0M` for the same
+  // reason — the thousands have run out of room.
+  const [at, suffix] = TOKEN_TIERS.find(([at]) => Math.round(n / at) < 1000) ?? [1e9, "B"];
+  const scaled = n / at;
+  return scaled < 10 ? `${scaled.toFixed(1)}${suffix}` : `${Math.round(scaled)}${suffix}`;
 }
 
 /**

@@ -152,6 +152,23 @@ test("tokens read as tokens", () => {
   assert.equal(formatTokens(31000), "31k");
 });
 
+test("a window too big for thousands is not written in thousands", () => {
+  // A context window of 100,000,000 used to read `100000k`, which is a
+  // number nobody can take in at a glance — and the figure it labels is
+  // one somebody is comparing two models by.
+  assert.equal(formatTokens(1_000_000), "1.0M");
+  assert.equal(formatTokens(2_400_000), "2.4M");
+  assert.equal(formatTokens(100_000_000), "100M");
+  assert.equal(formatTokens(4_000_000_000), "4.0B");
+
+  // The boundary rounds up a tier rather than spilling over the one below.
+  assert.equal(formatTokens(999_999), "1.0M");
+  assert.equal(formatTokens(999_499), "999k");
+
+  // And nothing below a million moved.
+  assert.equal(formatTokens(200_000), "200k");
+});
+
 /* ─── Mentions ─────────────────────────────────────────────────────────────── */
 
 test("an @ only opens a mention at the start of a word", () => {
