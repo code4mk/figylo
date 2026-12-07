@@ -15,7 +15,7 @@
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 /*
-  Six icons, where there were twenty-eight.
+  Seven icons, where there were twenty-eight.
 
   Twenty-two of them were the per-tool table on the tool row, which is
   a dot now — the transcript draws pictures only where there are no
@@ -26,6 +26,7 @@ import {
   AlertTriangle,
   ChevronRight,
   Info,
+  Scissors,
   Sparkles,
   Square,
   type LucideIcon,
@@ -39,6 +40,7 @@ import { groupRuns, type Rendered } from "../../services/figycode-session";
 import {
   formatCost,
   formatElapsed,
+  formatTokens,
   groupTurns,
   PLAN_CARRY_ON,
   rowScale,
@@ -1024,6 +1026,69 @@ function Thought({ text, open: streaming }: { text: string; open: boolean }) {
   );
 }
 
+/**
+ * What a compaction left behind, shut.
+ *
+ * The headline is the part worth seeing every time — what the window
+ * got back, and how much conversation is left — and it is the figure
+ * that makes the *next* `/compact` a decision rather than a guess.
+ * The summary under it is what somebody opens when they want to know
+ * whether the thing they settled an hour ago came through.
+ *
+ * Opened, it is read rather than scanned, so it gets the markdown it
+ * was written in: the prompt asks for headings — Asked, Learned,
+ * Changed, Decided, Outstanding — and a wall of text with `-` in it
+ * is a worse version of the thing the model actually produced.
+ *
+ * Copyable, because the one time somebody wants this badly is when a
+ * summary dropped something and they are writing the next message to
+ * put it back.
+ */
+function SummaryBlock({
+  text,
+  reclaimed,
+  messages,
+}: {
+  text: string;
+  reclaimed?: number;
+  messages?: number;
+}) {
+  const [open, setOpen] = useState(false);
+
+  return (
+    <div className={`figy-summary${open ? " open" : ""}`}>
+      <button
+        type="button"
+        className="figy-summary-head"
+        onClick={() => setOpen(!open)}
+        aria-expanded={open}
+      >
+        <span className="figy-summary-icon" aria-hidden>
+          <Scissors size={12} strokeWidth={1.75} />
+        </span>
+        {/*
+          A resumed conversation kept the summary and not the figures
+          around it, so the row says what it knows. An invented number
+          on a line somebody reads to decide whether to compact again
+          is worse than a missing one.
+        */}
+        <span className="figy-summary-gist">
+          Earlier turns summarised
+          {reclaimed != null && ` · ${formatTokens(reclaimed)} tokens freed`}
+          {messages != null && ` · ${messages} ${messages === 1 ? "message" : "messages"} left`}
+        </span>
+        <span className="figy-caret">{open ? "▾" : "▸"}</span>
+      </button>
+      {open && (
+        <div className="figy-copy-host figy-summary-body">
+          <CopyButton text={text} label="Copy this summary" />
+          <Markdown source={text} variant="compact" />
+        </div>
+      )}
+    </div>
+  );
+}
+
 export const AssistantTurn = memo(function AssistantTurn({ text }: { text: string }) {
   /*
     A reasoning model writes its working into the same stream as its
@@ -1461,6 +1526,14 @@ export function BlockView({
       return <ToolCall tool={block.tool} onPermissions={onPermissions} at={at} />;
     case "notice":
       return <NoticeBlock notice={block.notice} onAction={onAction} />;
+    case "summary":
+      return (
+        <SummaryBlock
+          text={block.text}
+          reclaimed={block.reclaimed}
+          messages={block.messages}
+        />
+      );
     case "todos":
       return (
         <Todos

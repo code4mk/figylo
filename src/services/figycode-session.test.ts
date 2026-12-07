@@ -281,37 +281,40 @@ test("an interruption offers to be picked back up", () => {
   );
 });
 
-test("compacting says what the pause is, and leaves a mark", () => {
+test("compacting says what the pause is, and leaves the summary behind", () => {
   // A conversation quietly losing its middle is the sort of thing
-  // somebody should be able to see happened.
+  // somebody should be able to see happened — and read.
   let state = play({ kind: "compacting" });
   assert.match(state.status, /Summarising/);
 
-  state = applyEvent(state, { kind: "compacted", messages: 6, reclaimed: 142_000 });
-  const notice = state.blocks[0];
-  if (notice.kind !== "notice") throw new Error("expected a notice");
-  assert.match(notice.notice.title, /summarised/i);
-  assert.equal(notice.notice.tone, "info");
+  state = applyEvent(state, {
+    kind: "compacted",
+    messages: 6,
+    reclaimed: 142_000,
+    summary: "## Asked\nA fix for the resume list.\n\n## Outstanding\nThe panel's copy.",
+  });
+  const block = state.blocks[0];
+  if (block.kind !== "summary") throw new Error("expected a summary block");
+
   /*
-    What it got back, not only what it did. "6 messages remain" says
-    something happened and leaves the only question anybody has —
-    whether that was worth doing — unanswered.
+    The summary itself, not a sentence saying there was one. It is
+    what the model reads for the rest of the session, and the only
+    evidence of whether the decision made an hour ago survived.
   */
-  assert.match(String(notice.notice.body), /142k tokens/);
-  assert.match(String(notice.notice.body), /6 messages remain/);
+  assert.match(block.text, /Outstanding/);
+  assert.equal(block.reclaimed, 142_000);
+  assert.equal(block.messages, 6);
 });
 
-test("a compaction that freed almost nothing says so rather than rounding it up", () => {
-  // The honest version of a disappointing result. Rounding 300 tokens
-  // to "0k" would read as a bug; `formatTokens` says the small number.
+test("a compaction leaves one block, not a notice as well", () => {
+  // Two marks for one event is one more than happened.
   const state = applyEvent(play({ kind: "compacting" }), {
     kind: "compacted",
     messages: 4,
     reclaimed: 300,
+    summary: "notes",
   });
-  const notice = state.blocks[0];
-  if (notice.kind !== "notice") throw new Error("expected a notice");
-  assert.match(String(notice.notice.body), /300 tokens/);
+  assert.equal(state.blocks.length, 1);
 });
 
 test("how full the window is rides along with the cost", () => {
@@ -1080,6 +1083,32 @@ test("a resumed transcript keeps its block ids unique", () => {
   const ids = state.blocks.map((block) => block.id);
   assert.equal(new Set(ids).size, ids.length);
   assert.ok(state.nextId > Math.max(...ids), "the next event cannot reuse one");
+});
+
+test("a resumed conversation shows its summary as a summary, not as prose", () => {
+  // The compacted history stores the summary as an assistant message
+  // behind a marker. Drawn as an ordinary reply it reads as the agent
+  // announcing "[Earlier turns, summarised]" to nobody, and the thing
+  // standing in for an hour of work is indistinguishable from the work.
+  const state = resumeSession(
+    [
+      { role: "user", content: "one", calls: [], answers: null },
+      {
+        role: "assistant",
+        content: "[Earlier turns, summarised]\n## Where this is\nMidway.",
+        calls: [],
+        answers: null,
+      },
+    ],
+    0
+  );
+  const summary = state.blocks[1];
+  assert.equal(summary.kind, "summary");
+  assert.ok(summary.kind === "summary" && summary.text.startsWith("## Where this is"));
+  assert.ok(
+    summary.kind === "summary" && summary.reclaimed === undefined,
+    "the figures were never stored, so the row says what it knows"
+  );
 });
 
 test("a result with no row to land on is dropped rather than throwing", () => {

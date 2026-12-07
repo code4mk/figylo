@@ -165,6 +165,15 @@ export type TurnEvent =
       kind: "compacted";
       messages: number;
       /**
+       * What the model wrote, as it went into the history.
+       *
+       * The transcript shows it rather than only saying that a
+       * summary happened: it is what the model will be reading for
+       * the rest of the session, and the only evidence of whether
+       * anything that mattered was lost.
+       */
+      summary: string;
+      /**
        * Tokens the window got back, estimated.
        *
        * The whole benefit, and the only part of it anybody can check

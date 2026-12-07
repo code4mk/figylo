@@ -23,13 +23,7 @@ import type {
   ToolRow,
   ToolView,
 } from "./figycode-blocks";
-import {
-  changedFile,
-  formatElapsed,
-  formatTokens,
-  partialString,
-  todosFromText,
-} from "./figycode-blocks";
+import { changedFile, formatElapsed, partialString, todosFromText } from "./figycode-blocks";
 import { addedLines, lineDiff, unifiedDiff } from "./figycode-diff";
 import { approvalKey, commandOf, riskOf } from "./figycode-risk";
 /*
@@ -40,6 +34,17 @@ import { approvalKey, commandOf, riskOf } from "./figycode-risk";
   disagreeing with itself in front of somebody mid-decision.
 */
 import { AGENT_NAME } from "./figycode-prompt";
+
+/**
+ * What marks a summary left behind by compacting.
+ *
+ * A resumed conversation arrives as plain messages: the summary is an
+ * assistant message like any other, and without this prefix it is drawn
+ * as something the agent said. Copied from `SUMMARY_MARKER` in
+ * session.rs, which cannot be imported here; a Rust test holds the two
+ * spellings together.
+ */
+const SUMMARY_MARKER = "[Earlier turns, summarised]";
 
 /** A question the run has stopped on, waiting for the user. */
 export interface LivePrompt {
@@ -291,7 +296,13 @@ export function resumeSession(messages: PastMessage[], spentUsd: number): Sessio
     }
 
     if (message.role === "assistant") {
-      if (message.content.trim()) {
+      if (message.content.startsWith(SUMMARY_MARKER)) {
+        blocks.push({
+          id: nextId++,
+          kind: "summary",
+          text: message.content.slice(SUMMARY_MARKER.length).trim(),
+        });
+      } else if (message.content.trim()) {
         blocks.push({ id: nextId++, kind: "assistant", text: message.content });
       }
       for (const call of message.calls) {
@@ -1019,6 +1030,21 @@ export function applyEvent(
     case "compacting":
       return { ...state, status: "Summarising the conversation so far…" };
 
+    /*
+      The summary itself, not a sentence saying there was one.
+
+      This was a notice: "earlier turns were summarised, N messages
+      remain". True, and it leaves unanswered the only question
+      anybody actually has — *what does it say now?* Compaction is the
+      one thing in this window that throws something away, and what
+      replaced it is the only evidence of whether the decision made an
+      hour ago survived. A line claiming the middle is gone is not
+      something a person can check. The replacement is.
+
+      Shut, because the headline is wanted every time and the notes
+      occasionally — the same arrangement a thought and a tool run
+      already have.
+    */
     case "compacted":
       return {
         ...state,
@@ -1026,23 +1052,10 @@ export function applyEvent(
           ...state.blocks,
           {
             id: state.nextId,
-            kind: "notice",
-            notice: {
-              tone: "info",
-              title: "Earlier turns summarised",
-              /*
-                What it got back, not only what it did.
-
-                "18 messages remain" says something happened and
-                leaves the only question anybody has — was that worth
-                doing — unanswered. The reclaimed figure is the whole
-                benefit, and it is the one number that makes the next
-                `/compact` a decision rather than a guess.
-              */
-              body: `What came before was replaced with a summary, freeing about ${formatTokens(
-                event.reclaimed
-              )} tokens. ${event.messages} messages remain.`,
-            },
+            kind: "summary",
+            text: event.summary,
+            reclaimed: event.reclaimed,
+            messages: event.messages,
           },
         ],
         nextId: state.nextId + 1,

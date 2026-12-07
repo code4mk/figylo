@@ -2874,6 +2874,7 @@ pub async fn agent_compact(
                         &TurnEvent::Compacted {
                             messages: done.messages,
                             reclaimed: done.reclaimed,
+                            summary: done.summary.clone(),
                         },
                     );
                     Ok(done)

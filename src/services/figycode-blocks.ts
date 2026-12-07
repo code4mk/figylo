@@ -737,6 +737,36 @@ export type Block =
   | { id: number; kind: "tool"; callId: string; tool: ToolRow }
   | { id: number; kind: "notice"; notice: Notice }
   /**
+   * What a compaction left in place of the part it replaced.
+   *
+   * A block of its own rather than a notice, because a notice is a
+   * sentence and this is a document: the summary is what the model
+   * will be reading for the rest of the session, and it is the only
+   * evidence of whether anything was lost. "18 messages were
+   * summarised" is a claim nobody can check. The summary is the thing
+   * that can be.
+   *
+   * Shut by default, like a thought and a tool run: the headline —
+   * what was freed, what is left — is the part worth seeing every
+   * time, and the notes underneath are what somebody opens when they
+   * want to know whether the decision they made an hour ago survived.
+   */
+  | {
+      id: number;
+      kind: "summary";
+      text: string;
+      /**
+       * Tokens the window got back, and what was left — both absent
+       * for a conversation resumed from disk.
+       *
+       * The history keeps the summary and not the arithmetic around
+       * it, and an invented figure on a row somebody is reading to
+       * decide whether to compact again would be worse than no figure.
+       */
+      reclaimed?: number;
+      messages?: number;
+    }
+  /**
    * The plan, of which there is at most one.
    *
    * A new `todo_write` moves it to the end rather than adding a second:

@@ -159,6 +159,18 @@ const SUMMARISE: &str = "Summarise everything above for your own use, as notes t
     Leave out anything you would not need in order to carry on. Do not pad a heading \
     to fill it, and do not describe the conversation — write what you know.";
 
+/// What marks the summary inside the history.
+///
+/// The window looks for this when a compacted conversation is resumed:
+/// the summary is an assistant message like any other on the way back
+/// in, and without the marker it is drawn as something the agent said
+/// rather than as the thing standing in for what is gone.
+///
+/// Copied into `figycode-session.ts`, which cannot import it. Changing
+/// it here alone makes a resumed conversation show the marker as prose
+/// — pinned by `the_summary_is_marked_where_the_window_can_find_it`.
+pub const SUMMARY_MARKER: &str = "[Earlier turns, summarised]";
+
 /// Why a conversation cannot usefully be summarised right now.
 ///
 /// Reported rather than returned as a plain `false`, because the two
@@ -211,7 +223,7 @@ impl CompactionPlan {
 }
 
 /// What a compaction did.
-#[derive(Debug, Clone, Copy, Default, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Compacted {
     /// Messages the summary now stands for.
@@ -220,6 +232,15 @@ pub struct Compacted {
     pub messages: u32,
     /// Tokens the window got back, estimated.
     pub reclaimed: u32,
+    /// What the model wrote, as it went into the history.
+    ///
+    /// Carried out to the window rather than left in the transcript
+    /// the model can see and the person cannot. Compaction is the one
+    /// thing here that throws something away, and what replaced it is
+    /// the only evidence of whether anything was lost — "18 messages
+    /// were summarised" is not something anybody can check, and this
+    /// is.
+    pub summary: String,
 }
 
 /// What one message weighs, estimated.
@@ -762,6 +783,9 @@ pub enum TurnEvent {
         /// "18 messages were replaced" says what happened, and this
         /// says whether it was worth happening.
         reclaimed: u32,
+        /// The summary itself, so the transcript can show what now
+        /// stands for the part that is gone.
+        summary: String,
     },
     /// The turn is ending and the plan still has steps in it.
     ///
@@ -1452,7 +1476,7 @@ impl Session {
         let mut rebuilt = Vec::with_capacity(tail.len() + 4);
         rebuilt.push(first);
         rebuilt.push(Message::assistant(format!(
-            "[Earlier turns, summarised]\n{}",
+            "{SUMMARY_MARKER}\n{}",
             summary.content.trim()
         )));
         if let Some((call, result)) = carried {
@@ -1478,6 +1502,7 @@ impl Session {
             summarised: plan.summarised as u32,
             messages: self.history.len() as u32,
             reclaimed: plan.before.saturating_sub(self.context_used as usize) as u32,
+            summary: summary.content.trim().to_string(),
         }))
     }
 
@@ -1927,6 +1952,7 @@ impl Session {
                         let _ = events.send(TurnEvent::Compacted {
                             messages: done.messages,
                             reclaimed: done.reclaimed,
+                            summary: done.summary,
                         });
                     }
                 }
@@ -4223,6 +4249,32 @@ mod tests {
 
         assert!(session.compact(&provider, None).await.unwrap().is_none());
         assert_eq!(session.history(), before.as_slice());
+    }
+
+    #[tokio::test]
+    async fn the_summary_is_marked_where_the_window_can_find_it() {
+        /*
+          Half of a constant that lives in two languages.
+
+          `figycode-session.ts` keeps its own copy, because a resumed
+          conversation arrives as plain messages and the summary has to
+          be told apart from something the agent said. Nothing can make
+          the two agree at compile time; what this does is fail here
+          when the marker moves, which is the moment somebody is
+          reading this file anyway.
+        */
+        let provider = answers(vec![Completion {
+            content: "Earlier: read some files.".into(),
+            ..Completion::default()
+        }]);
+        let mut session = session(Mode::Ask);
+        session.history = conversation(6);
+        session.compact(&provider, None).await.unwrap().unwrap();
+
+        assert!(
+            session.history[1].content.starts_with(SUMMARY_MARKER),
+            "the window finds the summary by this prefix: {SUMMARY_MARKER}"
+        );
     }
 
     #[test]

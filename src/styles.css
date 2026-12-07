@@ -14439,6 +14439,75 @@ body > .cm-api-completions .cm-completionDetail {
   opacity: 0.85;
 }
 
+/*
+  ─── What a compaction left behind ─────────────────────────────────────────
+
+  A thought's shape, deliberately: a quiet one-line row that opens.
+  They are not the same thing, though, and the differences are the
+  reason this is not `.figy-thought` with a modifier. A thought is an
+  aside nobody has to read; this is a mark in the transcript saying
+  that part of the conversation is no longer there, and the figure on
+  the row — what the window got back — is the one somebody needs in
+  order to decide whether to do it again. So the row is not italic,
+  not quite as faint, and sits away from the prose on both sides.
+*/
+.figy-summary {
+  margin: 6px 0 6px 2px;
+}
+
+.figy-summary-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 3px 6px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ft-text-secondary);
+  font-family: var(--figy-mono);
+  font-size: 10.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.figy-summary-head:hover {
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--ft-text);
+}
+
+.figy-summary-icon {
+  display: inline-flex;
+  flex: none;
+  opacity: 0.75;
+}
+
+/* One line, cut there. A headline that wraps to three lines is not a
+   shut row — the same rule the thought's gist follows. */
+.figy-summary-gist {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/*
+  Opened, it is a document: headings, lists, paths. It gets the rule
+  down its left that says "this stands for something that is not here
+  any more", and the markdown inside it is drawn by the same component
+  the agent's own prose uses, at the same measure.
+*/
+.figy-summary-body {
+  position: relative;
+  margin: 2px 0 6px 10px;
+  padding: 4px 0 4px 10px;
+  border-left: 1px solid var(--ft-border, rgba(255, 255, 255, 0.12));
+  color: var(--ft-text-secondary);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
 /* ─── The same transcript, in a sidebar ──────────────────────────────────────
 
   The editor panel opens at 420px and drags narrower. Everything above
