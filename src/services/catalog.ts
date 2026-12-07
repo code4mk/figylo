@@ -30,6 +30,15 @@ import { EMBEDDED_BROWSER_SUPPORTED } from "./platform";
  * One entry per service. If a name has to change, it changes here.
  */
 
+/**
+ * The harness's mark, named because more than the catalogue draws it.
+ *
+ * The welcome screens show it without a name beside it, so they cannot go
+ * through `ServiceTitle` — and a path written out in three files is a path
+ * that will be right in two of them after the next move.
+ */
+export const HARNESS_MARK = "/figy-harness-mark.svg";
+
 export type ServiceId =
   | "figy-terminal"
   | "claude-code"
@@ -51,9 +60,15 @@ export interface ServiceDef {
   accent: string;
   icon: LucideIcon;
   /**
-   * Claude Code ships its own mark, and it is somebody else's program — the
-   * window says so rather than dressing it in one of our glyphs. Where this is
-   * set it wins over `icon`.
+   * A service with a mark of its own, drawn instead of `icon`.
+   *
+   * Two have one, for opposite reasons. Claude Code ships its own and is
+   * somebody else's program, so the window says so rather than dressing it in
+   * one of our glyphs. The harness is the opposite: it is the one service that
+   * is *us* rather than a tool, so it gets the Figylo mark with the prompt
+   * swapped for a spark instead of a line drawing out of the icon set.
+   *
+   * Where this is set it wins over `icon`.
    */
   image?: string;
   /** The chord that opens it as a window. The terminal has none; it is reached
@@ -107,6 +122,7 @@ export const SERVICES: ServiceDef[] = [
       "Figylo's own coding agent: a turn loop in Rust, a sandbox that already existed, and language server tools no CLI agent can offer.",
     accent: "#6366f1",
     icon: Wand2,
+    image: HARNESS_MARK,
     shortcut: "figyCode",
     badge: "Preview",
     available: true,

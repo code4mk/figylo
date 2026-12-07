@@ -1,0 +1,121 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="Figy Harness">
+  <!--
+    The Figy Harness mark — the Figylo mark with the prompt swapped for a spark.
+
+    Same squircle, same two nested swooshes that make the F, same dark field
+    with a diagonal sheen across it. Only the glyph in the lower right changes:
+    Figylo's `>_` says "a terminal", and this one is not a terminal — it is the
+    agent. So it carries the spark that the catalogue already gives the service
+    as its icon, lit in the indigo the catalogue gives it as its accent.
+
+    SVG rather than a PNG because this is drawn at 14, 16, 18 and 19 pixels in
+    four different headers and nowhere larger. The strokes are heavy and the
+    details few on purpose: at 16px everything thinner than about two units of
+    this viewBox is a smudge, so there is nothing here that thin.
+  -->
+  <defs>
+    <linearGradient id="fh-field" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#231a57" />
+      <stop offset="0.2" stop-color="#0b0e24" />
+      <stop offset="0.6" stop-color="#070a18" />
+      <stop offset="0.86" stop-color="#0a1130" />
+      <stop offset="1" stop-color="#16275e" />
+    </linearGradient>
+
+    <linearGradient id="fh-rim" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#8b5cf6" />
+      <stop offset="0.5" stop-color="#4f46e5" />
+      <stop offset="1" stop-color="#22d3ee" />
+    </linearGradient>
+
+    <!-- The upper swoosh: cyan at the elbow, violet along the bar. -->
+    <linearGradient id="fh-arm" x1="0.1" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#67e8f9" />
+      <stop offset="0.38" stop-color="#818cf8" />
+      <stop offset="1" stop-color="#e879f9" />
+    </linearGradient>
+
+    <!-- The lower swoosh and the stem: the cold end of the same range. -->
+    <linearGradient id="fh-stem" x1="0" y1="1" x2="1" y2="0.1">
+      <stop offset="0" stop-color="#22d3ee" />
+      <stop offset="0.55" stop-color="#38bdf8" />
+      <stop offset="1" stop-color="#4f46e5" />
+    </linearGradient>
+
+    <linearGradient id="fh-spark" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffffff" />
+      <stop offset="0.55" stop-color="#c7d2fe" />
+      <stop offset="1" stop-color="#6366f1" />
+    </linearGradient>
+
+    <linearGradient id="fh-sheen" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0" />
+      <stop offset="0.5" stop-color="#a5b4fc" stop-opacity="0.1" />
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0" />
+    </linearGradient>
+
+    <!--
+      The dark core the family mark has under its glyph: the field glows at
+      the edges and goes to almost nothing in the middle, which is what keeps
+      the seam around the lower ribbon from reading as a keyline drawn round
+      the whole letter.
+    -->
+    <radialGradient id="fh-core" cx="0.46" cy="0.52" r="0.62">
+      <stop offset="0" stop-color="#05070f" stop-opacity="0.96" />
+      <stop offset="0.55" stop-color="#05070f" stop-opacity="0.82" />
+      <stop offset="1" stop-color="#05070f" stop-opacity="0" />
+    </radialGradient>
+
+    <clipPath id="fh-clip">
+      <rect x="0" y="0" width="128" height="128" rx="28" ry="28" />
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#fh-clip)">
+    <rect x="0" y="0" width="128" height="128" fill="url(#fh-field)" />
+
+    <!-- The glass band the family mark has cutting across it. -->
+    <rect x="0" y="0" width="128" height="128" fill="url(#fh-core)" />
+
+    <!-- The glass band the family mark has cutting across it. -->
+    <path d="M -20 104 C 24 86 56 46 104 -16 L 148 20 C 104 78 68 110 20 134 Z"
+          fill="url(#fh-sheen)" />
+
+    <!--
+      The F, as two swooshes sharing a stem.
+
+      Drawn as strokes with round caps rather than as filled outlines: the
+      shape is a constant-width ribbon, and a stroke is the one description
+      of that which cannot drift out of true when the radius changes.
+    -->
+    <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M 36 60 Q 36 26 62 26 L 95 26" stroke="url(#fh-arm)" stroke-width="21" />
+      <!-- The dark seam that keeps the two ribbons legible where they cross. -->
+      <path d="M 44 97 L 44 75 Q 44 59 60 59 L 82 59" stroke="#080b1c" stroke-width="26" />
+      <path d="M 44 97 L 44 75 Q 44 59 60 59 L 82 59" stroke="url(#fh-stem)" stroke-width="20" />
+    </g>
+
+    <!--
+      The spark, where the prompt sits on the Figylo mark: lower right, in
+      the well the F's short lower arm leaves open. Two of them, the small
+      one only ever a highlight — at 16px it is a single bright pixel, which
+      is all it needs to be.
+    -->
+    <g fill="url(#fh-spark)">
+      <path d="M 90 76
+               C 90 88 94 92 106 92
+               C 94 92 90 96 90 108
+               C 90 96 86 92 74 92
+               C 86 92 90 88 90 76 Z" />
+      <path d="M 108 48
+               C 108 54 110 56 116 56
+               C 110 56 108 58 108 64
+               C 108 58 106 56 100 56
+               C 106 56 108 54 108 48 Z"
+            opacity="0.85" />
+    </g>
+  </g>
+
+  <rect x="1.5" y="1.5" width="125" height="125" rx="26.5" ry="26.5"
+        fill="none" stroke="url(#fh-rim)" stroke-width="2.5" opacity="0.75" />
+</svg>
