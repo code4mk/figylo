@@ -26,6 +26,7 @@ import {
   X,
 } from "lucide-react";
 import { collapseHome } from "../../services/recent-dirs";
+import { AGENT_NAME } from "../../services/figycode-prompt";
 import { Dialog } from "./FigyDialog";
 import { projectLabel, type FigyProject } from "../../services/figycode-projects";
 import { formatCost, formatTokens } from "../../services/figycode-blocks";
@@ -94,10 +95,25 @@ export function Welcome({
       <div className="figy-card figy-welcome-card">
         <div className="figy-welcome-left">
           <div className="figy-welcome-mark">ƒ</div>
-          <div className="figy-welcome-name">FigyCode</div>
+          {/*
+            The name comes from the catalogue, not from here.
+
+            This said `FigyCode` — the name of the folder these files
+            live in — while the menu that opens this window, the window's
+            own `aria-label` and Settings all said **Figy Harness**,
+            which is the name the catalogue has carried all along. One
+            service under two names, and the one a new person met first
+            was the one nothing else in the app agreed with.
+
+            `ServiceTitle` was written for exactly this and its comment
+            says so. The welcome card is not a header, so it takes the
+            name rather than the component — but from the same place, so
+            a rename stays one edit.
+          */}
+          <div className="figy-welcome-name">{AGENT_NAME}</div>
           <div className="figy-welcome-version">0.1</div>
           <p className="figy-welcome-copy">
-            Ask for a change, a fix, or an explanation. FigyCode reads the folder, edits
+            Ask for a change, a fix, or an explanation. {AGENT_NAME} reads the folder, edits
             files and runs commands — and asks before anything that changes or runs.
           </p>
         </div>

@@ -11,6 +11,7 @@
 
 import assert from "node:assert/strict";
 import { settingsFrom, type AgentStatus } from "./figycode-agent";
+import { AGENT_NAME } from "./figycode-prompt";
 import {
   MAX_SELECTION,
   PANEL_SYSTEM,
@@ -140,10 +141,34 @@ test("the preamble does not claim the panel is missing tools it has", () => {
   }
 });
 
+test("the panel is the same agent as the window, by the same name", () => {
+  /*
+    Asked "are you Figy Harness?", the panel answered *"No — I'm
+    Figylo's coding agent... I'm not Figy Harness."* Two prompts, two
+    names, one agent: the same backend, the same tool registry, the
+    same session store, two surfaces onto it. A person who opens the
+    column and the window in the same minute is talking to the same
+    thing, and it was denying itself.
+
+    Against `AGENT_NAME` rather than a literal, so a rename moves both
+    prompts or fails here. Both are hardcoded in their own file — the
+    cache is a prefix match on a frozen string — and this is what
+    holds them to the name the rest of the app uses.
+  */
+  assert.ok(
+    PANEL_SYSTEM.includes(AGENT_NAME),
+    `the panel's prompt does not call the agent "${AGENT_NAME}"`
+  );
+  assert.ok(!PANEL_SYSTEM.includes("FigyCode"), 'the panel\'s prompt still says "FigyCode"');
+  // And it says so outright, because "are you X" is asked of the
+  // surface somebody is looking at, not of the one they are not.
+  assert.match(PANEL_SYSTEM, /same agent as the Figy Harness window/);
+});
+
 test("the preamble names the tools the panel actually has", () => {
   // Said once, because a model that does not know it has a shell will
   // guess at what the test would have printed.
-  assert.match(PANEL_SYSTEM, /same tools as the main FigyCode window/);
+  assert.match(PANEL_SYSTEM, /same tools as the main Figylo window/);
   assert.match(PANEL_SYSTEM, /todo_write/);
   assert.match(PANEL_SYSTEM, /shell/);
 });

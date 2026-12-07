@@ -464,7 +464,7 @@ pub fn agent_call_tool(
     let session_key = key(window.label(), surface);
     let root = workspace
         .root(&session_key)
-        .ok_or_else(|| "No folder is open in FigyCode".to_string())?;
+        .ok_or_else(|| "No folder is open in Figy Harness".to_string())?;
     let extra = workspace.extra(&session_key);
 
     let system = {
@@ -1653,7 +1653,7 @@ pub async fn agent_send(
     let setup = (|| -> Result<(PathBuf, AgentSettings, ProviderModel, String), String> {
         let root = workspace
             .root(&session_key)
-            .ok_or_else(|| "No folder is open in FigyCode.".to_string())?;
+            .ok_or_else(|| "No folder is open in Figy Harness.".to_string())?;
         let settings = current(&app, &state)?.unwrap_or_default();
         if settings.models.is_empty() {
             return Err("No model is set up yet — add one in /model.".into());
@@ -2569,7 +2569,7 @@ pub fn agent_resume(
     */
     let root = workspace
         .root(&key(window.label(), surface))
-        .ok_or_else(|| "No folder is open in FigyCode.".to_string())?;
+        .ok_or_else(|| "No folder is open in Figy Harness.".to_string())?;
     if root.to_string_lossy() != snapshot.root {
         return Err(format!(
             "That conversation belongs to {} — open that folder to carry it on.",

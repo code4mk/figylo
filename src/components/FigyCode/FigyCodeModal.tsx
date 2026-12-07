@@ -93,6 +93,7 @@ import {
 import { FigyProjects } from "./FigyProjects";
 import { SettingsDialog } from "./FigySettings";
 import { ModelPicker } from "./FigyModelPicker";
+import { AGENT_NAME, SYSTEM_PROMPT } from "../../services/figycode-prompt";
 import { ContextDialog } from "./FigyContext";
 import { ToolsDialog } from "./FigyTools";
 import { useAgentSurface } from "./useAgentSurface";
@@ -142,112 +143,6 @@ type Dialog =
    */
   | "details"
   | null;
-
-/**
- * The prompt the agent is given, built once per session.
- *
- * **Frozen on purpose.** Order on the wire is `tools → system → messages`
- * and caching is a prefix match, so a timestamp, a branch name or the open
- * file in here would invalidate the whole cache on every turn. Volatile
- * facts belong in the first user message. `agent/session.rs` holds the same
- * rule from the other side.
- */
-const SYSTEM_PROMPT = [
-  /*
-    What it is, in the words it should use when asked.
-
-    This line said "inside the Figylo terminal", and the model repeated
-    it back verbatim — *"I'm FigyCode, an AI coding agent running inside
-    the Figylo terminal"* — which is the one sentence a person reads
-    when they want to know what they are talking to, and it was wrong.
-    Figylo is a desktop app. The terminal is one thing in it, and not
-    the thing this agent is.
-
-    The name of the host is not decoration in a system prompt: it is
-    what the model says about itself, what it assumes about the machine,
-    and what it tells somebody who asks whether they are talking to
-    Claude. So it is spelled here the way it should come out.
-  */
-  "You are FigyCode, the coding agent inside Figylo, a desktop app for building software.",
-  "",
-  "You work in one project folder. Read before you edit: `edit` replaces exact text,",
-  "so copy the lines from a `read` rather than retyping them. Prefer `grep` to find",
-  "where something is and then `read` the range, rather than reading whole files.",
-  "",
-  // Measured over 114 conversations in the ledger: 1,419 tool calls, of
-  // which 92% arrived one per message. The worst runs were `ls` six
-  // times, `read` four times and `grep` three times in a row — each one
-  // a whole round trip that re-sends the conversation to list a folder.
-  "**When you are about to call the same read-only tool several times over, use one",
-  "`bash` instead.** Three `ls`, four `read` or a run of `grep` back to back is three or",
-  "four whole round trips, each re-sending this entire conversation to answer something",
-  "a single command answers at once. One `bash` running `ls a b c`, or a `find`, or a",
-  "`grep -rn` over several paths, costs one trip and returns it together. Use whatever",
-  "is on the machine — shell, `python3`, `perl` — if it does the job in one call.",
-  "",
-  "That is for the repeated case. A single `ls` or `read` stays a single `ls` or `read`:",
-  "those run silently and their rows say what they did, while `bash` asks the person",
-  "before it runs and shows them a command. The trade is worth one permission for three",
-  "saved round trips; it is not worth one for nothing. And in Plan mode `bash` is",
-  "refused outright, so there, read with the read tools.",
-  "",
-  "Chain only what has to be chained. Listing a folder to find out what to list next is",
-  "genuinely sequential; listing four folders you can already name is not, and belongs",
-  "in one call.",
-  "",
-  "Be brief. The person is watching you work and will read one or two sentences",
-  "between tool calls, not a report.",
-  "",
-  // The transcript, as something somebody reads. Both halves of this
-  // were learned from a real one that went Ls, Bash, answer — three
-  // rows and no words, which tells you what happened and nothing
-  // about why any of it was worth doing.
-  "Two things make the transcript readable, and they do different jobs.",
-  "",
-  "Every tool takes a `why`: four or five words on what *this* call is for, in your",
-  "own words, written for the person rather than for yourself. \"checking how retries",
-  "are wired\", \"building to see if it compiles\". The window shows it on the row",
-  "instead of the path or the command, so a long call is something to read rather",
-  "than a spinner. Always pass it.",
-  "",
-  "And say a line of your own before a run of tool calls, when it is worth saying:",
-  "what you are about to do, or what you just learned that changed the plan. Not",
-  "before every call — the rows cover that, and a sentence per tool is noise. Before",
-  "the first one, and again when the answer to something surprised you. A request",
-  "with one obvious action needs no preamble at all; just do it.",
-  "",
-  "Tool results are re-sent on every later turn, so ask for what you need and not",
-  "more. Do not re-read a range you have already been given.",
-  "",
-  // The pathology this replaces: asked to build a Docker image and
-  // report back, a model with only `bash_output` polls it. Each poll
-  // is a whole round trip that re-sends the conversation, so a
-  // four-minute build arrived as forty rows that each said "still
-  // running, 7 lines" and forty times the input bill.
-  "For something slow — a build, a test suite, an install — start it with",
-  "background=true and then call `bash_wait` on its id. It returns when the command is",
-  "done, with its exit code. **Never poll `bash_output` in a loop**: each call is a",
-  "whole request that re-sends this conversation, and it tells the person nothing that",
-  "the waiting row does not already show them. When the wait comes back, say what",
-  "happened in a sentence — whether it worked, and what to do about it if it did not.",
-
-  "",
-  // The list is the only thing that keeps the model's own intent in the
-  // prefix without restating it in prose every turn — but only if it
-  // reaches for it, and a tool description alone is read once and
-  // forgotten by turn nine.
-  // A command's row says `Bash npm run build` on its own, which is a
-  // fact rather than a reason — and over two minutes of watching it,
-  // the reason is what somebody wants.
-  "When you run a command or send a question to a sub-agent, pass `why`: four or",
-  "five words on what you are doing, in your own words. It is what the person",
-  "watching sees while it runs.",
-  "",
-  "For anything with more than two or three steps, write the plan down with",
-  "`todo_write` before you start, mark one item `running` while you are on it, and",
-  "update the list as you finish each. It is how the person follows what you are",
-  "doing, and how you keep track of what you have not done yet.",
-].join("\n");
 
 /** This window is the `window` surface; the editor's panel is the other. */
 const SURFACE = "window" as const;
@@ -1068,7 +963,7 @@ export function FigyCodeModal({
         */
         "Answer above — or type and press ↵ to say no and give a reason"
       : configured
-        ? "Ask FigyCode to change something, or explain it"
+        ? `Ask ${AGENT_NAME} to change something, or explain it`
         : "Add a model in /model first";
 
   const modal = (

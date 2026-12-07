@@ -8,6 +8,7 @@ import {
   Wand2,
   type LucideIcon,
 } from "lucide-react";
+import { AGENT_NAME } from "./figycode-prompt";
 import { SHORTCUTS, type ShortcutName } from "./shortcuts";
 import { EMBEDDED_BROWSER_SUPPORTED } from "./platform";
 
@@ -97,7 +98,10 @@ export const SERVICES: ServiceDef[] = [
   },
   {
     id: "figy-harness",
-    name: "Figy Harness",
+    // The one string, from the module that has no dependencies — see
+    // `figycode-prompt.ts`. The prompt and the welcome card need this
+    // name too, and neither can import a file that pulls in icons.
+    name: AGENT_NAME,
     short: "Harness",
     tagline:
       "Figylo's own coding agent: a turn loop in Rust, a sandbox that already existed, and language server tools no CLI agent can offer.",

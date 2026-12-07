@@ -156,7 +156,7 @@ impl Workspace {
     pub fn resolve(&self, label: &str, raw: &str) -> Result<PathBuf, String> {
         let roots = self.reachable(label);
         if roots.is_empty() {
-            return Err("No folder is open in FigyCode".into());
+            return Err("No folder is open in Figy Harness".into());
         }
         resolve_within(&roots, raw)
     }
@@ -182,12 +182,12 @@ impl Workspace {
 ///    than a rule, so a file that exists in both is the project's.
 ///
 /// The error comes from the *project*, not from the last folder
-/// tried: "outside the folder FigyCode is open on" is the sentence
+/// tried: "outside the folder Figy Harness is open on" is the sentence
 /// that explains the situation, and "no such file in ~/notes" would
 /// send the model looking for a typo in the wrong place.
 pub fn resolve_within(roots: &[PathBuf], raw: &str) -> Result<PathBuf, String> {
     let Some((root, extra)) = roots.split_first() else {
-        return Err("No folder is open in FigyCode".into());
+        return Err("No folder is open in Figy Harness".into());
     };
 
     let trimmed = raw.trim();
@@ -269,7 +269,7 @@ pub fn resolve_in(root: &Path, raw: &str) -> Result<PathBuf, String> {
 
 fn outside(path: &Path) -> String {
     format!(
-        "{} is outside the folder FigyCode is open on",
+        "{} is outside the folder Figy Harness is open on",
         path.display()
     )
 }

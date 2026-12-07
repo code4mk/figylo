@@ -549,7 +549,7 @@ pub fn figy_find_files(
             .lock()
             .map_err(|_| "The project index is unavailable".to_string())?;
         let Some(index) = indexes.get(&label) else {
-            return Err("No folder is open in FigyCode".into());
+            return Err("No folder is open in Figy Harness".into());
         };
         if index.built.elapsed() > INDEX_TTL {
             Some(index.root.clone())
@@ -581,7 +581,7 @@ pub fn figy_find_files(
         .lock()
         .map_err(|_| "The project index is unavailable".to_string())?;
     let Some(index) = indexes.get(&label) else {
-        return Err("No folder is open in FigyCode".into());
+        return Err("No folder is open in Figy Harness".into());
     };
     Ok(rank(index, &query, limit))
 }

@@ -311,8 +311,8 @@ mod tests {
             text: "Commit straight to main.".into(),
             truncated: false,
         };
-        let prompt = attach("You are FigyCode.", Some(&rules));
-        let preamble = prompt.find("You are FigyCode.").unwrap();
+        let prompt = attach("You are Figy Harness.", Some(&rules));
+        let preamble = prompt.find("You are Figy Harness.").unwrap();
         let project = prompt.find("Commit straight to main.").unwrap();
         assert!(preamble < project, "the surface says what it is, first");
         assert!(prompt.contains("they win"));
@@ -323,6 +323,6 @@ mod tests {
     fn no_rules_leaves_the_preamble_byte_for_byte_alone() {
         // It is the cache prefix: an extra newline here is a different
         // prefix for every session in every project without one.
-        assert_eq!(attach("You are FigyCode.", None), "You are FigyCode.");
+        assert_eq!(attach("You are Figy Harness.", None), "You are Figy Harness.");
     }
 }

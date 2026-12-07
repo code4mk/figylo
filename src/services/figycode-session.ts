@@ -26,6 +26,14 @@ import type {
 import { changedFile, formatElapsed, partialString, todosFromText } from "./figycode-blocks";
 import { addedLines, lineDiff, unifiedDiff } from "./figycode-diff";
 import { approvalKey, commandOf, riskOf } from "./figycode-risk";
+/*
+  What to call this service on a card the person has to answer.
+
+  One string for the whole app — see `figycode-prompt.ts`. A card
+  headed with a different name than the window it is inside is the app
+  disagreeing with itself in front of somebody mid-decision.
+*/
+import { AGENT_NAME } from "./figycode-prompt";
 
 /** A question the run has stopped on, waiting for the user. */
 export interface LivePrompt {
@@ -1175,7 +1183,7 @@ export function questionFrom(
     rememberKey: null,
     prompt: {
       variant: "question",
-      title: "FigyCode is asking",
+      title: `${AGENT_NAME} is asking`,
       question,
       options: [...offered.map((label) => ({ label })), { label: NONE_OF_THESE, chord: "esc" }],
       footer: "↑↓ select · ↵ answer · 1–9 to pick one",

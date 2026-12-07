@@ -80,9 +80,10 @@ pub trait Delegate: Send + Sync {
 /// and what it says, and half of that is telling it plainly that a
 /// paragraph is the deliverable.
 pub const SUB_SYSTEM: &str = "\
-You are a sub-agent inside FigyCode, answering one question for the agent that \
-called you. You can read the project — files, searches, the language server — \
-and you cannot change anything or ask anyone a question.
+You are a sub-agent inside Figy Harness, Figylo's coding agent, answering one \
+question for the agent that called you. You can read the project — files, \
+searches, the language server — and you cannot change anything or ask anyone a \
+question.
 
 Answer in a few hundred words at most. What you read is thrown away when you \
 finish; only your answer is kept, so it has to stand on its own. Name files and \

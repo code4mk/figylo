@@ -42,6 +42,7 @@
  */
 
 import { useState } from "react";
+import { AGENT_NAME } from "../../services/figycode-prompt";
 import {
   Boxes,
   ChevronLeft,
@@ -828,7 +829,7 @@ function ModelView({
   if (usable.length === 0) {
     return (
       <Empty>
-        No models are set up. Open the FigyCode window and add one in Settings — the panel uses
+        No models are set up. Open the {AGENT_NAME} window and add one in Settings — the panel uses
         the same ones.
       </Empty>
     );
@@ -893,7 +894,7 @@ function ModelView({
       )}
 
       <p className="figy-sheet-note">
-        One model is shared with the FigyCode window, so picking here changes it there too.
+        One model is shared with the {AGENT_NAME} window, so picking here changes it there too.
         Setting one up is done in that window.
       </p>
     </>
