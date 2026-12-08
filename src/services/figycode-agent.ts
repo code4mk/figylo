@@ -652,6 +652,11 @@ export interface CompactionPlan {
   reclaim: number;
   /** What `reclaim` has to beat for this to be worth doing. */
   worthItAbove: number;
+  /**
+   * The part of `before` compacting cannot reach: tool definitions and
+   * the system prompt, rebuilt in full in front of every request.
+   */
+  fixed: number;
   blocked: Blocked | null;
 }
 

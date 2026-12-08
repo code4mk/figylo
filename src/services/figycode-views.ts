@@ -28,7 +28,7 @@
  */
 
 import type {
-  Blocked,
+  CompactionPlan,
   CompactPreview,
   ContextBreakdown,
   Conversation,
@@ -195,6 +195,18 @@ export interface ContextView {
   /** Why the heaviest list is worth reading. */
   heaviestNote: string;
   /**
+   * The window in the two groups that behave differently.
+   *
+   * `fixed` is rebuilt whole on every request and no amount of
+   * summarising touches it; `conversation` is the only part compaction
+   * can move. Without this the headline is one number that barely
+   * shifts when a compaction frees most of the history, and the screen
+   * reads as though nothing happened — which is what sent somebody
+   * looking for a bug in compaction that was not there.
+   */
+  fixed: number;
+  conversation: number;
+  /**
    * The part of the window nothing can reach, when it is big enough to
    * be the reason the screen reads full.
    *
@@ -230,6 +242,7 @@ export function contextView(context: ContextBreakdown): ContextView {
   const top = Math.max(1, context.heaviest[0]?.tokens ?? 1);
 
   const preamble = context.tools + context.system;
+  const conversation = estimated - preamble;
   const floor =
     window > 0 && preamble >= window * FLOOR_SHARE
       ? preamble >= window
@@ -255,6 +268,8 @@ export function contextView(context: ContextBreakdown): ContextView {
     heaviestNote:
       "Each of these is re-sent with every later message. A 3k result on turn three of a " +
       "thirty-turn session is about 80k input tokens.",
+    fixed: preamble,
+    conversation,
     floor,
     facts: [
       {
@@ -311,18 +326,42 @@ export const COMPACT_TITLE = "Compact this conversation";
  * A disabled button with nothing beside it is the worst version of
  * this screen: somebody typed `/compact` because the window was full,
  * and "no" without a reason sends them looking for a setting that does
- * not exist. Both of these are the same advice in different words —
- * the weight is somewhere compaction does not reach.
+ * not exist.
+ *
+ * Built from the figures rather than picked from two fixed sentences,
+ * because there are two quite different reasons a plan refuses and one
+ * fixed sentence was saying the wrong one. "Almost all of the weight
+ * is in the most recent work" describes a conversation whose last
+ * turns are enormous. It is nonsense about a two-thousand-token
+ * conversation sitting behind six thousand tokens of tool schemas —
+ * and that is the one somebody is more likely to be reading, because
+ * the window says it is full and this screen is where they came to
+ * fix it.
  */
-const BLOCKED_BECAUSE: Record<Blocked, string> = {
-  tooShort:
-    "There is nothing in the middle to summarise yet — the first thing you asked and the " +
-    "last couple of turns are the whole conversation.",
-  notWorthIt:
-    "Almost all of the weight is in the last two turns, which stay as they are. Summarising " +
-    "what is left would cost more than it frees. A new conversation is the way to get the " +
-    "window back from here.",
-};
+function blockedBecause(plan: CompactionPlan): string {
+  const conversation = plan.before - plan.fixed;
+  /* The fixed part is worth naming when it is the larger half of what
+     goes on the wire: then the full window is not the conversation's
+     doing, and nothing this screen offers will move it. */
+  const preamble =
+    plan.fixed > conversation
+      ? ` This conversation is only ${formatTokens(conversation)} of what goes on the wire — ` +
+        `the ${formatTokens(plan.fixed)} in front of it is tool definitions and the system ` +
+        `prompt, which compacting cannot reach.`
+      : " A new conversation is the way to get the window back from here.";
+
+  if (plan.blocked === "tooShort") {
+    return (
+      "There is nothing in the middle to summarise yet — the first thing you asked and the " +
+      `work since it are the whole conversation.${preamble}`
+    );
+  }
+  return (
+    `Summarising the ${plan.summarised} ${plan.summarised === 1 ? "message" : "messages"} in the ` +
+    `middle would free about ${formatTokens(plan.reclaim)} tokens, and the summary standing in ` +
+    `for them costs more than that to carry.${preamble}`
+  );
+}
 
 export interface CompactLine {
   key: string;
@@ -416,8 +455,12 @@ export function compactView(preview: CompactPreview): CompactView {
   return {
     title: COMPACT_TITLE,
     lead:
+      /* "The last two exchanges" was a promise the split rule stopped
+         keeping: a session of one request and forty tool calls is cut
+         on steps instead, and the modal would have described a shape
+         it was not going to produce. */
       "The middle of this conversation is replaced by a summary of it. What you asked first " +
-      "stays, the last two exchanges stay word for word, and everything between them becomes " +
+      "stays, the most recent work stays word for word, and everything between them becomes " +
       "a few hundred words of notes.",
     reclaim: {
       tokens: formatTokens(plan.reclaim),
@@ -436,11 +479,11 @@ export function compactView(preview: CompactPreview): CompactView {
         key: "kept",
         label: "Kept word for word",
         value: `${plan.kept} ${plan.kept === 1 ? "message" : "messages"}`,
-        note: "What you asked first, and the last two exchanges",
+        note: "What you asked first, and the most recent work",
       },
     ],
     price,
-    blocked: plan.blocked ? BLOCKED_BECAUSE[plan.blocked] : null,
+    blocked: plan.blocked ? blockedBecause(plan) : null,
     runnable: plan.blocked === null,
     caveat:
       "Every figure here is an estimate at four characters a token, the same arithmetic the " +

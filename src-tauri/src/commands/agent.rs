@@ -3758,6 +3758,7 @@ mod tests {
             after: before - reclaim,
             reclaim,
             worth_it_above: before / 5,
+            fixed: 0,
             blocked: None,
         }
     }

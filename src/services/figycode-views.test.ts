@@ -181,6 +181,17 @@ test("the percentage is of the window, and absent without one", () => {
   assert.equal(contextView(breakdown({ window: null })).percent, null);
 });
 
+test("the window is reported in the two groups that behave differently", () => {
+  // The headline could not tell a compaction that freed most of the
+  // history from one that did nothing — both leave a number a few
+  // hundred tokens apart when the fixed part is most of it, and
+  // somebody went looking for a bug in compaction that was not there.
+  const view = contextView(breakdown());
+  assert.equal(view.fixed, 1_000 + 2_000, "tools and the system prompt, which nothing moves");
+  assert.equal(view.conversation, 500 + 800 + 6_000, "and the part compacting reaches");
+  assert.equal(view.fixed + view.conversation, view.estimated, "between them, all of it");
+});
+
 test("a window the preamble alone overfills says so, and says why compacting will not help", () => {
   // The screen that prompted this read "8.6k of 5.0k · 100% full" on a
   // conversation that had just been compacted down to 1.4k. Everything
@@ -591,6 +602,7 @@ function preview(over: Partial<CompactPreview> = {}): CompactPreview {
       after: 40_000,
       reclaim: 130_000,
       worthItAbove: 34_000,
+      fixed: 12_000,
       blocked: null,
       ...over.plan,
     },
@@ -622,13 +634,38 @@ test("the modal leads with the window rather than with the money", () => {
 test("a plan that will not run says why, in a sentence, and offers nothing to press", () => {
   // A disabled button with no reason beside it sends somebody hunting
   // for a setting that does not exist.
-  const view = compactView(preview({ plan: { blocked: "notWorthIt" } as never }));
+  const view = compactView(
+    preview({ plan: { blocked: "notWorthIt", summarised: 35, reclaim: 141 } as never })
+  );
   assert.equal(view.runnable, false);
-  assert.match(String(view.blocked), /last two turns/);
+  assert.match(String(view.blocked), /35 messages/);
+  assert.match(String(view.blocked), /141 tokens/, "the figure it refused on, not an adjective");
 
   const short = compactView(preview({ plan: { blocked: "tooShort" } as never }));
   assert.equal(short.runnable, false);
   assert.notEqual(short.blocked, view.blocked, "the two refusals are not the same advice");
+});
+
+test("a refusal about a small conversation behind a large preamble says which it is", () => {
+  /*
+    The screen that prompted this: "Almost all of the weight is in the
+    most recent work" under a window reading 100% full, about a 2.1k
+    conversation sitting behind 7.2k of tool schemas. Every word of it
+    was wrong, and it was the screen somebody had come to in order to
+    fix exactly that.
+  */
+  const view = compactView(
+    preview({
+      plan: { blocked: "notWorthIt", before: 9_200, after: 9_059, reclaim: 141, fixed: 7_100 },
+    } as never)
+  );
+  assert.match(String(view.blocked), /2\.1k of what goes on the wire/);
+  assert.match(String(view.blocked), /compacting cannot reach/);
+  assert.doesNotMatch(
+    String(view.blocked),
+    /new conversation/,
+    "starting over does not shrink the tool schemas either"
+  );
 });
 
 test("a runnable plan has no refusal to explain", () => {

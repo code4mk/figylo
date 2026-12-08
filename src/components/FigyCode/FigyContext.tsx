@@ -123,6 +123,32 @@ export function ContextDialog({
         </div>
 
         {/*
+          The two groups, because they behave differently and only one
+          of them is anybody's to change.
+
+          The headline alone cannot tell a compaction that freed most
+          of the history from one that did nothing: both leave a number
+          a few hundred tokens apart when the fixed part is most of it.
+          This line is the one that moves.
+        */}
+        <div className="figy-context-groups">
+          <span>
+            <strong>{formatTokens(view.fixed)}</strong> fixed
+            <Hint>
+              Tool definitions and the system prompt, rebuilt in full in front of every
+              request. Only offering fewer tools or shortening FIGY.md changes this.
+            </Hint>
+          </span>
+          <span>
+            <strong>{formatTokens(view.conversation)}</strong> this conversation
+            <Hint>
+              What has been said and what the tools returned — the only part compacting
+              can reach, and the figure to watch after one.
+            </Hint>
+          </span>
+        </div>
+
+        {/*
           Said above the bar, because it changes how the bar reads.
 
           A window whose first two slices are most of it is not a

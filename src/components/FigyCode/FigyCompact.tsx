@@ -24,7 +24,7 @@
  *
  * ## A refusal has to be a sentence
  *
- * A conversation whose weight is in the last two exchanges cannot be
+ * A conversation whose weight is in the most recent work cannot be
  * helped by summarising the middle, and the backend declines it rather
  * than paying for a model call to find out. A disabled button with
  * nothing beside it would be the worst version of that — somebody

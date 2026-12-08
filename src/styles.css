@@ -19378,6 +19378,26 @@ a.figy-view-page-url:hover {
   margin-bottom: 12px;
 }
 
+/* The two groups the window divides into, under the headline. One is
+   fixed for the session and one is the only part compacting moves, and
+   a reader who cannot tell them apart reads a working compaction as a
+   broken one. */
+.figy-context-groups {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 14px;
+  margin: -6px 0 12px;
+  color: var(--ft-text-dim);
+  font-size: 12px;
+}
+
+.figy-context-groups strong {
+  color: var(--ft-text);
+  font-family: var(--figy-mono);
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+}
+
 .figy-usage-total {
   color: var(--ft-text);
   font-family: var(--figy-mono);

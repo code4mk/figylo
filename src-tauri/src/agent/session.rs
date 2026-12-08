@@ -91,6 +91,19 @@ pub const COMPACT_CEILING: u8 = 95;
 /// the first request, becomes a summary.
 const KEEP_RECENT_TURNS: usize = 2;
 
+/// Steps kept verbatim when there are not enough turns to split between.
+///
+/// One request and seventy steps of tool work is this agent's ordinary
+/// shape, and counted in turns such a conversation has no middle at all
+/// — the first request *is* the last request. It had none that could be
+/// compacted, however large it grew, and the modal said "nothing to
+/// summarise yet" over eleven thousand tokens of tool results.
+///
+/// Four rather than two, because a step is a much smaller thing than an
+/// exchange: the model is mid-task here, and what it did four calls ago
+/// is often why it is doing this one.
+const KEEP_RECENT_STEPS: usize = 4;
+
 /// Roughly what a summary comes back as.
 ///
 /// A figure that has to be assumed, because the plan is drawn before
@@ -175,7 +188,7 @@ pub const SUMMARY_MARKER: &str = "[Earlier turns, summarised]";
 ///
 /// Reported rather than returned as a plain `false`, because the two
 /// reasons want different words on screen and one of them is advice:
-/// a conversation whose weight is all in the last two turns is not
+/// a conversation whose weight is all in the most recent work is not
 /// going to be helped by compacting, and saying so is more use than a
 /// button that quietly does nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -211,6 +224,18 @@ pub struct CompactionPlan {
     pub reclaim: usize,
     /// What `reclaim` has to beat for this to be worth doing.
     pub worth_it_above: usize,
+    /// The part of `before` compacting cannot reach: tool definitions
+    /// and the system prompt, rebuilt in full in front of every
+    /// request.
+    ///
+    /// Here so the modal can tell two refusals apart. "Almost all of
+    /// the weight is in the most recent work" is the right thing to
+    /// say about a conversation whose last two turns are enormous, and
+    /// the wrong thing to say about a two-thousand-token conversation
+    /// sitting behind six thousand tokens of tool schemas — which is
+    /// the one somebody is more likely to be staring at, because the
+    /// window says it is full.
+    pub fixed: usize,
     /// Set when this should not run, and why.
     pub blocked: Option<Blocked>,
 }
@@ -305,15 +330,23 @@ const INTERRUPTED: &str = "Interrupted by the user.";
 ///
 /// Three rules, and each one is a thing that goes wrong without it:
 ///
-/// - **The split lands on a user message.** Cutting between an
+/// - **The split never lands on a tool result.** Cutting between an
 ///   assistant's tool calls and their results leaves an orphaned call,
 ///   which every provider rejects outright.
 /// - **The first request is never summarised** — it is what the whole
 ///   conversation is for, and a summary of it is a worse version of a
 ///   sentence that was already short.
-/// - **The last two turns stay verbatim.** They are what the model is
+/// - **The most recent work stays verbatim.** It is what the model is
 ///   working on; a summary of the thing in progress is how an agent
 ///   loses its place.
+///
+/// Turns first, steps when there are not enough of them. A whole
+/// exchange is the better thing to cut on — it is a unit of work with
+/// an outcome, and a summary of it has a shape. But a session where
+/// somebody asked once and the agent ran seventy steps has exactly one
+/// turn, no middle by that measure, and all of its weight in the
+/// results of those steps. Splitting it on `KEEP_RECENT_STEPS` is the
+/// same three-part rebuild with a smaller unit.
 pub fn compaction_split(history: &[Message], keep_turns: usize) -> Option<usize> {
     let user_turns: Vec<usize> = history
         .iter()
@@ -324,15 +357,33 @@ pub fn compaction_split(history: &[Message], keep_turns: usize) -> Option<usize>
 
     // The first, plus the kept tail, plus at least one in between worth
     // summarising.
-    if user_turns.len() < keep_turns + 2 {
+    if user_turns.len() >= keep_turns + 2 {
+        let split = user_turns[user_turns.len() - keep_turns];
+        // Never before the first request, and never the whole history.
+        if split > user_turns[0] {
+            return Some(split);
+        }
+    }
+
+    step_split(history, KEEP_RECENT_STEPS)
+}
+
+/// Where the kept tail begins when the conversation is one long turn.
+///
+/// A cut point is any message that is not a tool result: a result
+/// severed from the call above it is the orphan the turn rule exists to
+/// avoid, and *every* other message is a safe place to cut, because a
+/// message following an assistant that made calls can only be one.
+fn step_split(history: &[Message], keep_steps: usize) -> Option<usize> {
+    let cuts: Vec<usize> = (1..history.len())
+        .filter(|&i| history[i].role != Role::Tool)
+        .collect();
+
+    // The kept tail, plus at least one step in front of it to summarise.
+    if cuts.len() < keep_steps + 1 {
         return None;
     }
-    let split = user_turns[user_turns.len() - keep_turns];
-    // Never before the first request, and never the whole history.
-    if split <= user_turns[0] {
-        return None;
-    }
-    Some(split)
+    Some(cuts[cuts.len() - keep_steps])
 }
 
 /*
@@ -1147,17 +1198,21 @@ impl Session {
     /// explains it cannot drift apart. Two separate walks of the
     /// history would have been two answers to one question.
     ///
-    /// The tool schemas are this session's own rather than the
-    /// surface's whole set, which is the one place it reads lower than
-    /// the screen: before the first turn nothing has been offered yet.
-    /// A few thousand tokens at the one moment the answer cannot
-    /// matter.
+    /// This session's offered schemas where a turn has built them, and
+    /// the surface's whole set where none has.
+    ///
+    /// `self.tools` is filled by `offer`, which only runs inside a
+    /// turn, and the fallback used to be zero — on the grounds that
+    /// nothing had been offered yet so nothing could matter. A resumed
+    /// conversation breaks that: it has its whole history back and no
+    /// schema until it next sends something, so it reported itself
+    /// several thousand tokens lighter than `/context` said it was,
+    /// and `should_compact` read the same low figure.
     pub fn estimated(&self) -> usize {
-        let tools = self
-            .tools
-            .as_ref()
-            .map(|schema| approx_tokens(&schema.to_string()))
-            .unwrap_or(0);
+        let tools = match self.tools.as_ref() {
+            Some(schema) => approx_tokens(&schema.to_string()),
+            None => approx_tokens(&tools::openai_tools_for(self.config.surface).to_string()),
+        };
         let parts = self.breakdown(tools);
         parts.system
             + parts.tools
@@ -1365,12 +1420,14 @@ impl Session {
     pub fn plan(&self) -> CompactionPlan {
         let before = self.estimated();
         let worth_it_above = (before / RECLAIM_SHARE).max(MIN_RECLAIM);
+        let fixed = before - self.conversation_weight();
 
         let Some(split) = compaction_split(&self.history, KEEP_RECENT_TURNS) else {
             return CompactionPlan {
                 before,
                 after: before,
                 worth_it_above,
+                fixed,
                 kept: self.history.len(),
                 blocked: Some(Blocked::TooShort),
                 ..CompactionPlan::default()
@@ -1394,8 +1451,16 @@ impl Session {
             after: before.saturating_sub(reclaim),
             reclaim,
             worth_it_above,
+            fixed,
             blocked: (reclaim < worth_it_above).then_some(Blocked::NotWorthIt),
         }
+    }
+
+    /// What the conversation itself weighs — the only part compacting
+    /// can move.
+    fn conversation_weight(&self) -> usize {
+        let parts = self.breakdown(0);
+        parts.user + parts.assistant + parts.tool_results + parts.image_tokens
     }
 
     /// Replaces the middle of the conversation with a summary of it.
@@ -4181,19 +4246,132 @@ mod tests {
         history
     }
 
+    /// One request, `steps` tool calls, no second request.
+    ///
+    /// This agent's ordinary shape, and the one the turn rule could not
+    /// see a middle in. The results are the same size as the ones in
+    /// `conversation`, for the same reason: the reclaim guard refuses
+    /// toy histories, correctly.
+    fn one_long_turn(steps: usize) -> Vec<Message> {
+        let mut history = vec![Message::user("find why the build is slow")];
+        for i in 0..steps {
+            history.push(Message::assistant_calling(
+                "",
+                vec![ToolCall {
+                    id: format!("s{i}"),
+                    name: "read".into(),
+                    arguments: "{}".into(),
+                }],
+            ));
+            history.push(Message::tool_result(
+                format!("s{i}"),
+                format!("a result\n{}", "line of a file\n".repeat(530)),
+            ));
+        }
+        history.push(Message::assistant("the build is slow because of X"));
+        history
+    }
+
+    #[tokio::test]
+    async fn the_context_screen_sees_the_conversation_a_compaction_left() {
+        // `/context` draws `breakdown`, the modal draws `plan`, and both
+        // read the live session. A compaction that the screen somebody
+        // opens next cannot see would be indistinguishable from one that
+        // did not happen.
+        let provider = answers(vec![Completion {
+            content: "notes on the first five turns".into(),
+            ..Completion::default()
+        }]);
+        let mut session = session(Mode::Ask);
+        session.history = conversation(6);
+
+        let before = session.breakdown(0);
+        session.compact(&provider, None).await.unwrap().unwrap();
+        let after = session.breakdown(0);
+
+        assert!(after.messages < before.messages, "fewer messages");
+        assert!(
+            after.tool_results < before.tool_results,
+            "and the weight that was in them is gone: {} then {}",
+            before.tool_results,
+            after.tool_results
+        );
+    }
+
+    #[test]
+    fn a_resumed_conversation_counts_the_tool_schemas_it_is_about_to_send() {
+        /*
+          `self.tools` is built by `offer`, which only runs inside a
+          turn — so a conversation picked back up from disk has its
+          whole history and no schema, and used to report itself
+          several thousand tokens lighter than `/context` said it was.
+          The modal showed one total and the window another, about the
+          same conversation, and `should_compact` believed the low one.
+        */
+        let mut session = session(Mode::Ask);
+        session.history = conversation(6);
+        assert!(session.tools.is_none(), "nothing has been offered yet");
+
+        let schemas = approx_tokens(&tools::openai_tools_for(session.config.surface).to_string());
+        assert!(schemas > 0, "the surface has tools, or this proves nothing");
+        assert!(
+            session.estimated() >= schemas,
+            "the estimate carries what the next request will carry"
+        );
+
+        // The figure `/context` draws, by construction, from the same parts.
+        let parts = session.breakdown(schemas);
+        assert_eq!(
+            session.estimated(),
+            parts.system
+                + parts.tools
+                + parts.user
+                + parts.assistant
+                + parts.tool_results
+                + parts.image_tokens
+        );
+    }
+
     #[test]
     fn a_short_conversation_is_not_worth_summarising() {
         // Nothing in the middle: the first request plus the kept tail is
         // the whole of it.
         assert_eq!(compaction_split(&conversation(1), 2), None);
-        assert_eq!(compaction_split(&conversation(3), 2), None);
         assert_eq!(compaction_split(&[], 2), None);
     }
 
     #[test]
-    fn the_split_lands_on_a_user_message() {
-        // Cutting between an assistant's tool calls and their results
-        // leaves an orphaned call, which every provider rejects.
+    fn one_long_turn_has_a_middle_even_though_it_has_no_second_turn() {
+        /*
+          The bug this rule exists for. Counted in turns, a session
+          where somebody asked once and the agent ran thirty steps is
+          the first request and nothing else — so the modal said there
+          was nothing to summarise over eleven thousand tokens of tool
+          results, and said it however large the session grew.
+        */
+        let history = one_long_turn(30);
+        assert_eq!(history.iter().filter(|m| m.role == Role::User).count(), 1);
+
+        let split = compaction_split(&history, KEEP_RECENT_TURNS)
+            .expect("thirty steps of tool results is a middle");
+        assert!(split > 0, "the request itself is never summarised");
+        assert!(split < history.len() - 1, "and something is kept");
+    }
+
+    #[test]
+    fn the_split_never_lands_on_a_tool_result() {
+        // A result severed from the call above it is an orphan, which
+        // every provider rejects outright. The only unsafe cut there is.
+        for history in [conversation(6), conversation(3), one_long_turn(30)] {
+            let split = compaction_split(&history, 2).expect("worth compacting");
+            assert_ne!(history[split].role, Role::Tool);
+        }
+    }
+
+    #[test]
+    fn a_conversation_with_turns_is_still_cut_on_turns() {
+        // The better unit where there is one: an exchange is a piece of
+        // work with an outcome, and a summary of it has a shape.
         let history = conversation(6);
         let split = compaction_split(&history, 2).expect("six turns is worth compacting");
         assert_eq!(history[split].role, Role::User);
@@ -4288,7 +4466,7 @@ mod tests {
             match compaction_split(&session.history, KEEP_RECENT_TURNS) {
                 Some(split) => {
                     assert_eq!(plan.split, split, "{turns} turns");
-                    assert_eq!(session.history[plan.split].role, Role::User);
+                    assert_ne!(session.history[plan.split].role, Role::Tool);
                 }
                 None => assert_eq!(plan.blocked, Some(Blocked::TooShort), "{turns} turns"),
             }
