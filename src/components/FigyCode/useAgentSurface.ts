@@ -593,6 +593,16 @@ export function useAgentSurface(options: AgentSurfaceOptions) {
       agentCompact(surface, focus)
         .then(() => true)
         .catch((error: unknown) => {
+          /*
+            The line has to come down here as well as in the reducer.
+            A plan the backend declines after the modal was dismissed
+            — nothing worth summarising, no model configured — comes
+            back as a rejected call and no event at all, and the
+            spinner it already put on screen would stay there saying
+            the conversation was being summarised for the rest of the
+            session.
+          */
+          setSession((state) => ({ ...state, compacting: false, status: "" }));
           notice({
             tone: "warn",
             title: "The conversation was not summarised",

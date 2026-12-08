@@ -92,6 +92,18 @@ export interface SessionState {
    * window hiding the one fact somebody needs.
    */
   status: string;
+  /**
+   * A summary is being written right now.
+   *
+   * Apart from `running`, which belongs to a turn. A compaction asked
+   * for from the modal is not a turn: nothing streams, no tools run,
+   * and Escape does not stop it — so the pieces hung on `running`,
+   * the token meter and the interrupt hint, would all be lies. What
+   * it does need is the one thing `running` was carrying by accident:
+   * a line on screen saying what the pause is. Pressed, the button
+   * closed the modal and the window sat there looking finished.
+   */
+  compacting: boolean;
   /** The last turn's accounting, for the status bar. */
   usage: {
     input: number;
@@ -135,6 +147,7 @@ export function emptySession(): SessionState {
     live: null,
     running: false,
     status: "",
+    compacting: false,
     usage: null,
     spent: 0,
     streamed: 0,
@@ -1028,7 +1041,7 @@ export function applyEvent(
       thing somebody should be able to see happened.
     */
     case "compacting":
-      return { ...state, status: "Summarising the conversation so far…" };
+      return { ...state, compacting: true, status: "Summarising the conversation so far…" };
 
     /*
       The summary itself, not a sentence saying there was one.
@@ -1048,6 +1061,11 @@ export function applyEvent(
     case "compacted":
       return {
         ...state,
+        compacting: false,
+        /* Cleared with it: mid-turn the verb goes back to rotating,
+           and after a compaction of its own there is no line left to
+           label. */
+        status: "",
         blocks: [
           ...state.blocks,
           {
@@ -1134,6 +1152,7 @@ export function applyEvent(
       return {
         ...stopped,
         running: false,
+        compacting: false,
         live: null,
         blocks: [
           /*

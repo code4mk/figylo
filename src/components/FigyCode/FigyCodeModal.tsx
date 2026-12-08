@@ -1233,14 +1233,20 @@ export function FigyCodeModal({
           spent reading, and the one key the line offered meant
           something different from the key the card offered.
         */}
-        {session.running && !session.live && (
+        {(session.running || session.compacting) && !session.live && (
           <RunningLine
             label={session.status}
-            elapsed={formatElapsed(elapsed)}
+            /* A compaction has neither: see `RunningLine`. The two
+               together are what makes this a turn. */
+            elapsed={session.running ? formatElapsed(elapsed) : undefined}
             /* The provider's figure once it lands, the rough one until
                then — a meter that reads zero while text is pouring in is
                worse than an estimate. */
-            tokens={formatTokens(session.usage?.output ?? session.streamed / 4)}
+            tokens={
+              session.running
+                ? formatTokens(session.usage?.output ?? session.streamed / 4)
+                : undefined
+            }
           />
         )}
 

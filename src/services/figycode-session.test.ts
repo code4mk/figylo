@@ -286,6 +286,14 @@ test("compacting says what the pause is, and leaves the summary behind", () => {
   // somebody should be able to see happened — and read.
   let state = play({ kind: "compacting" });
   assert.match(state.status, /Summarising/);
+  /*
+    The flag, not `running`: a compaction asked for from the modal is
+    not a turn. Without it the button closed the modal and the window
+    sat there looking finished — the status line is drawn only for
+    something in flight, and nothing said this was.
+  */
+  assert.equal(state.compacting, true);
+  assert.equal(state.running, false, "and it is still not a turn");
 
   state = applyEvent(state, {
     kind: "compacted",
@@ -304,6 +312,8 @@ test("compacting says what the pause is, and leaves the summary behind", () => {
   assert.match(block.text, /Outstanding/);
   assert.equal(block.reclaimed, 142_000);
   assert.equal(block.messages, 6);
+  assert.equal(state.compacting, false, "and the line comes down with it");
+  assert.equal(state.status, "");
 });
 
 test("a compaction leaves one block, not a notice as well", () => {

@@ -924,11 +924,16 @@ export function AgentPanel({ root, look, mention, onOpenFile, onClose }: AgentPa
 
         {/* Not while it is waiting on you: nothing is running, and the
             seconds would be counting the time spent reading the card. */}
-        {session.running && !session.live && (
+        {(session.running || session.compacting) && !session.live && (
           <RunningLine
             label={session.status}
-            elapsed={formatElapsed(elapsed)}
-            tokens={formatTokens(session.usage?.output ?? session.streamed / 4)}
+            /* A compaction has neither: see `RunningLine`. */
+            elapsed={session.running ? formatElapsed(elapsed) : undefined}
+            tokens={
+              session.running
+                ? formatTokens(session.usage?.output ?? session.streamed / 4)
+                : undefined
+            }
           />
         )}
 

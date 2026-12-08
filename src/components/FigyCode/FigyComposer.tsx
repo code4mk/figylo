@@ -40,8 +40,16 @@ export function RunningLine({
    * and means a verb takes the line instead.
    */
   label: string;
-  elapsed: string;
-  tokens: string;
+  /**
+   * Both absent while a summary is being written.
+   *
+   * That is not a turn: nothing streams, so the meter would read
+   * zero, and Escape does not reach it, so the hint would be an offer
+   * the window cannot keep. A spinner and a sentence are the whole of
+   * what is true there.
+   */
+  elapsed?: string;
+  tokens?: string;
 }) {
   const verb = useWorkingVerb(!label);
 
@@ -63,9 +71,11 @@ export function RunningLine({
         and are what a reader needs.
       */}
       <span className="figy-running-label">{label || `${verb}…`}</span>
-      <span className="figy-running-meta">
-        {elapsed} · ↓ {tokens} tokens · esc to interrupt
-      </span>
+      {elapsed !== undefined && (
+        <span className="figy-running-meta">
+          {elapsed} · ↓ {tokens} tokens · esc to interrupt
+        </span>
+      )}
 
       <div className="figy-running-spacer" />
     </div>
