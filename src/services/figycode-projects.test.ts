@@ -18,6 +18,7 @@ import {
   pickerRows,
   projectLabel,
   rememberProject,
+  toggleFavorite,
   type FigyProject,
 } from "./figycode-projects";
 
@@ -127,15 +128,42 @@ test("granting one project a folder leaves the others alone", () => {
 test("projects come first, then folders the terminal has been in", () => {
   const rows = pickerRows([fig], ["/Users/me/downloads"], "/Users/me/work/api");
   assert.deepEqual(rows, [
-    { root: "/Users/me/code/fig", known: true },
-    { root: "/Users/me/work/api", known: false },
-    { root: "/Users/me/downloads", known: false },
+    { root: "/Users/me/code/fig", known: true, suggested: false },
+    { root: "/Users/me/work/api", known: false, suggested: true },
+    { root: "/Users/me/downloads", known: false, suggested: true },
   ]);
 });
 
 test("a folder that is already a project is not offered twice", () => {
   const rows = pickerRows([fig], ["/Users/me/code/fig"], "/Users/me/code/fig");
-  assert.deepEqual(rows, [{ root: "/Users/me/code/fig", known: true }]);
+  assert.deepEqual(rows, [{ root: "/Users/me/code/fig", known: true, suggested: false }]);
+});
+
+/* ─── Pins ─────────────────────────────────────────────────────────────────── */
+
+test("a pin outlives the project it was put on", () => {
+  const rows = pickerRows([], [], undefined, ["/Users/me/code/fig"]);
+  // Not a suggestion: nothing in the terminal's history put it there.
+  assert.deepEqual(rows, [
+    { root: "/Users/me/code/fig", known: false, suggested: false },
+  ]);
+});
+
+test("a pinned folder that is still a project is one row, not two", () => {
+  const rows = pickerRows([fig], [], undefined, ["/Users/me/code/fig"]);
+  assert.deepEqual(rows.map((r) => r.root), ["/Users/me/code/fig"]);
+  assert.equal(rows[0].known, true);
+});
+
+test("pinning is a toggle, and the path is normalised on the way in", () => {
+  const once = toggleFavorite([], "/Users/me/code/fig/");
+  assert.deepEqual(once, ["/Users/me/code/fig"]);
+  assert.deepEqual(toggleFavorite(once, "/Users/me/code/fig"), []);
+});
+
+test("pinning one folder leaves the others pinned", () => {
+  const list = toggleFavorite(["/Users/me/work/api"], "/Users/me/code/fig");
+  assert.deepEqual(list, ["/Users/me/work/api", "/Users/me/code/fig"]);
 });
 
 test("filtering matches the whole path, not just the name", () => {

@@ -51,10 +51,13 @@ import {
   addExtraDir,
   removeExtraDir,
   forgetProject,
+  loadFavorites,
   loadProjects,
   projectLabel,
   rememberProject,
+  saveFavorites,
   saveProjects,
+  toggleFavorite,
   type FigyProject,
 } from "../../services/figycode-projects";
 import {
@@ -181,6 +184,9 @@ export function FigyCodeModal({
   /* ─── The project ──────────────────────────────────────────────────────── */
 
   const [projects, setProjects] = useState<FigyProject[]>(() => loadProjects());
+  /* Pinned folders, kept apart from the projects so forgetting one does not
+     throw away the pin somebody put on it. */
+  const [favorites, setFavorites] = useState<string[]>(() => loadFavorites());
   const [activeRoot, setActiveRoot] = useState<string | null>(null);
   const recent = useMemo(() => (visible ? recentDirs() : []), [visible]);
 
@@ -496,6 +502,15 @@ export function FigyCodeModal({
       saveProjects(next);
     },
     [projects]
+  );
+
+  const togglePin = useCallback(
+    (root: string) => {
+      const next = toggleFavorite(favorites, root);
+      setFavorites(next);
+      saveFavorites(next);
+    },
+    [favorites]
   );
 
   const dropFolder = useCallback(
@@ -1561,10 +1576,12 @@ export function FigyCodeModal({
         <FigyProjects
           projects={projects}
           recent={recent}
+          favorites={favorites}
           cwd={cwd}
           activeRoot={activeRoot}
           onOpen={openProject}
           onForget={forget}
+          onToggleFavorite={togglePin}
           onClose={() => setPickerOpen(false)}
         />
       )}

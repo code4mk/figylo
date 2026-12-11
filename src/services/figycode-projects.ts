@@ -20,6 +20,7 @@
 import { normalizeDir } from "./recent-dirs";
 
 const STORAGE_KEY = "figycode-projects";
+const FAVORITES_KEY = "figycode-favorites";
 const MAX_PROJECTS = 24;
 
 export interface FigyProject {
@@ -112,9 +113,18 @@ export function removeExtraDir(
   );
 }
 
+/** One line in the picker, and where it came from. */
+export interface PickerRow {
+  root: string;
+  /** A folder pointed at here before. Only these can be forgotten. */
+  known: boolean;
+  /** Offered because the terminal has been there, not because anyone chose it. */
+  suggested: boolean;
+}
+
 /**
  * The rows the picker offers: every known project, then every recent folder
- * that is not already one of them.
+ * that is not already one of them, then any pin that is neither.
  *
  * Suggestions are kept apart from projects rather than merged into the list,
  * because "a folder you have been in" and "a folder you pointed Figy Code at"
@@ -123,19 +133,48 @@ export function removeExtraDir(
 export function pickerRows(
   projects: FigyProject[],
   recent: string[],
-  cwd?: string
-): { root: string; known: boolean }[] {
+  cwd?: string,
+  favorites: string[] = []
+): PickerRow[] {
   const seen = new Set(projects.map((p) => p.root));
-  const rows = projects.map((p) => ({ root: p.root, known: true }));
+  const rows: PickerRow[] = projects.map((p) => ({
+    root: p.root,
+    known: true,
+    suggested: false,
+  }));
 
   const suggestions = cwd ? [cwd, ...recent] : recent;
   for (const dir of suggestions) {
     const normalized = normalizeDir(dir);
     if (!normalized || seen.has(normalized)) continue;
     seen.add(normalized);
-    rows.push({ root: normalized, known: false });
+    rows.push({ root: normalized, known: false, suggested: true });
+  }
+
+  // A pin the terminal has forgotten and the project list no longer holds is
+  // still a folder somebody asked to keep to hand, so it is still a row.
+  for (const pin of favorites) {
+    const normalized = normalizeDir(pin);
+    if (!normalized || seen.has(normalized)) continue;
+    seen.add(normalized);
+    rows.push({ root: normalized, known: false, suggested: false });
   }
   return rows;
+}
+
+/**
+ * Pins and unpins a folder.
+ *
+ * Kept apart from the project list, as the editor keeps its own: a pin says
+ * "always one click away", which outlives forgetting the project — and a
+ * folder can be pinned before it has ever been opened here.
+ */
+export function toggleFavorite(favorites: string[], root: string): string[] {
+  const normalized = normalizeDir(root);
+  if (!normalized) return favorites;
+  return favorites.includes(normalized)
+    ? favorites.filter((one) => one !== normalized)
+    : [...favorites, normalized];
 }
 
 /** Case-insensitive, against the whole path — `web/api` and `src/api` differ
@@ -172,5 +211,25 @@ export function saveProjects(projects: FigyProject[]): void {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(projects.slice(0, MAX_PROJECTS)));
   } catch {
     // Private mode, a full quota: the list is a convenience, not the work.
+  }
+}
+
+export function loadFavorites(): string[] {
+  try {
+    const raw = localStorage.getItem(FAVORITES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as string[];
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((one): one is string => typeof one === "string" && one.length > 0);
+  } catch {
+    return [];
+  }
+}
+
+export function saveFavorites(favorites: string[]): void {
+  try {
+    localStorage.setItem(FAVORITES_KEY, JSON.stringify(favorites));
+  } catch {
+    // As above: losing a pin costs a click, not work.
   }
 }

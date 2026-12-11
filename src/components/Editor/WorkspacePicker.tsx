@@ -10,6 +10,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { PickerTab } from "../Shared/PickerTab";
 import { scrollIntoViewWithin } from "../../services/scroll";
 import { basename } from "../../services/editor-fs";
 import { collapseHome } from "../../services/recent-dirs";
@@ -252,13 +253,13 @@ export function WorkspacePicker({
           starts where the eye already is.
         */}
         <div className="editor-workspace-bar flex items-center gap-1.5 px-3.5 py-2.5 shrink-0">
-          <TabButton
+          <PickerTab
             active={tab === "all"}
             onClick={() => setTab("all")}
             label="All"
             count={workspaces.length}
           />
-          <TabButton
+          <PickerTab
             active={tab === "favorites"}
             onClick={() => setTab("favorites")}
             label="Favourites"
@@ -559,34 +560,6 @@ export function WorkspacePicker({
         </div>
       </div>
     </div>
-  );
-}
-
-function TabButton({
-  active,
-  onClick,
-  label,
-  count,
-  icon,
-}: {
-  active: boolean;
-  onClick: () => void;
-  label: string;
-  count: number;
-  icon?: React.ReactNode;
-}) {
-  return (
-    <button
-      className={`editor-workspace-tab flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] ${
-        active ? "active" : ""
-      }`}
-      onClick={onClick}
-      aria-pressed={active}
-    >
-      {icon}
-      {label}
-      <span className="editor-workspace-tab-count text-[10px]">{count}</span>
-    </button>
   );
 }
 

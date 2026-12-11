@@ -37,10 +37,20 @@ import { OverlayPortal } from "../Overlay/OverlayPortal";
  * seven dialog components that have nothing else in common and no
  * opinion about it. Where a dialog opens is a fact about the surface
  * that opened it, so the surface says it once.
+ *
+ * The exception is the dialog that fits nowhere. Harness Settings wants
+ * 940px in a window that is 960 at its default and 700 at its smallest,
+ * so it was a column in its own window too, not only in the editor's —
+ * `Dialog` reads its own `size` for that.
  */
 const Floating = createContext(false);
 
-/** Wrap a surface's dialogs in this and they open over the whole app. */
+/**
+ * Wrap a surface's dialogs in this and they open over the whole app.
+ *
+ * A `wide` dialog does this for itself, whatever surface it is in: see
+ * `Dialog`.
+ */
 export function FloatingDialogs({ children }: { children: ReactNode }) {
   return <Floating.Provider value>{children}</Floating.Provider>;
 }
@@ -156,8 +166,18 @@ export function Dialog({
   onClose: () => void;
   children: ReactNode;
 }) {
-  /* Set by the surface, not by the caller — see `Floating`. */
-  const float = useContext(Floating);
+  /*
+    Set by the surface — see `Floating` — or by the dialog's own size.
+
+    `wide` is 940px. The window it usually opens from is 960 at its
+    default and can be dragged down to 700, so that dialog does not fit
+    the surface at any size somebody is likely to have: inside the
+    window it is a settings screen with its rail, its labels and its
+    fields squeezed into whatever is left, which is the column shape
+    these screens were redesigned to stop being. A dialog that cannot
+    fit any surface does not need a surface to tell it so.
+  */
+  const float = useContext(Floating) || size === "wide";
 
   const dialog = (
     /*
