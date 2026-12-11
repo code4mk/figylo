@@ -4432,23 +4432,34 @@ function WorkspaceWelcome({
     .slice(0, 5);
 
   return (
-    <div className="editor-welcome h-full w-full overflow-y-auto flex flex-col items-center justify-center gap-5 px-8 py-6">
-      <div className="flex flex-col items-center gap-1.5 text-center">
-        <FolderTree size={26} className="editor-welcome-icon" />
-        <div className="editor-placeholder-title text-[13px] font-semibold">
-          Open a folder to start
-        </div>
-        <div className="editor-placeholder-text text-[11px] max-w-[380px] leading-relaxed">
-          The editor works inside one folder at a time — its tree, its search
-          and its source control are all about that folder.
+    <div className="editor-welcome h-full w-full overflow-y-auto flex flex-col items-center justify-center gap-6 px-8 py-10">
+      {/*
+        The one screen in the editor with nothing else on it, so the one place
+        the editor can say what it is. A bare icon over an instruction read as
+        an error state — something had gone missing — rather than as the front
+        door of a tool you have just opened.
+      */}
+      <div className="flex flex-col items-center gap-3 text-center">
+        <span className="editor-welcome-mark">
+          <FolderTree size={21} />
+        </span>
+        <div className="flex flex-col items-center gap-1">
+          <div className="editor-welcome-brand">Figy Code Editor</div>
+          <div className="editor-placeholder-title text-[12.5px] font-semibold">
+            Open a folder to start
+          </div>
+          <div className="editor-placeholder-text text-[11px] max-w-[400px] leading-relaxed">
+            The editor works inside one folder at a time — its tree, its search
+            and its source control are all about that folder.
+          </div>
         </div>
       </div>
 
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center justify-center gap-2">
         {/* The shell's folder, where there is one. Almost always the answer. */}
         {fromTerminal && (
           <button
-            className="editor-welcome-primary flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[11px] font-medium"
+            className="editor-welcome-primary flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-[11.5px] font-medium"
             onClick={() => onOpen(fromTerminal)}
             title={`Open ${fromTerminal}`}
           >
@@ -4459,7 +4470,7 @@ function WorkspaceWelcome({
           </button>
         )}
         <button
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[11px] font-medium ${
+          className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-[11.5px] font-medium ${
             fromTerminal ? "editor-welcome-secondary" : "editor-welcome-primary"
           }`}
           onClick={onBrowse}
@@ -4475,7 +4486,7 @@ function WorkspaceWelcome({
         */}
         {remembered > 0 && (
           <button
-            className="editor-welcome-secondary flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[11px] font-medium"
+            className="editor-welcome-secondary flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-[11.5px] font-medium"
             onClick={onBrowseWorkspaces}
             title="All the folders this editor remembers"
           >
@@ -4486,8 +4497,11 @@ function WorkspaceWelcome({
       </div>
 
       {recent.length > 0 && (
+        /* A card, not a bare column of rows: on a screen this empty a list
+           with no edge floats, and its hover was the only thing saying the
+           lines were clickable at all. */
         <div className="editor-welcome-recent w-full max-w-[420px]">
-          <div className="editor-welcome-label text-[9px] font-semibold uppercase tracking-wide px-1 pb-1">
+          <div className="editor-welcome-label text-[9px] font-semibold uppercase tracking-wide px-2 pb-1">
             Recent
           </div>
           {recent.map((workspace) => (

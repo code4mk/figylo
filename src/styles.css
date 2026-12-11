@@ -2611,10 +2611,32 @@
   background: #12151a;
 }
 
-.editor-welcome-icon {
-  color: #6366f1;
-  opacity: 0.85;
-  margin-bottom: 0.2rem;
+/*
+  The mark, in a tile of its own.
+
+  A 26px glyph on an empty canvas is the shape every editor uses for "this
+  file would not open" — the screen read as something having gone wrong,
+  where it is in fact the front door. A tinted tile and the product's name
+  under it say the opposite with the same two elements.
+*/
+.editor-welcome-mark {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border: 1px solid rgba(99, 102, 241, 0.32);
+  border-radius: 13px;
+  background: rgba(99, 102, 241, 0.13);
+  color: #a5b4fc;
+}
+
+.editor-welcome-brand {
+  color: #e6edf3;
+  font-size: 16px;
+  font-weight: 600;
+  /* Tight, because at this size the default tracking makes three short words
+     read as a sentence rather than as a name. */
+  letter-spacing: -0.015em;
 }
 
 .editor-welcome-primary {
@@ -2637,8 +2659,26 @@
   background: rgba(255, 255, 255, 0.12);
 }
 
+/* Nothing on this screen had a ring, and it is the one screen where the
+   keyboard is all somebody has until a folder is open. */
+.editor-welcome-primary:focus-visible,
+.editor-welcome-secondary:focus-visible,
+.editor-welcome-row:focus-visible {
+  outline: 2px solid #6366f1;
+  outline-offset: 2px;
+}
+
+/* The card the recent folders sit in. */
+.editor-welcome-recent {
+  padding: 7px 6px 6px;
+  border: 1px solid #262b33;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.022);
+}
+
 .editor-welcome-label {
   color: #5d636e;
+  letter-spacing: 0.08em;
 }
 
 .editor-welcome-row {
@@ -2670,6 +2710,21 @@
 
 .light .editor-welcome {
   background: #ffffff;
+}
+
+.light .editor-welcome-mark {
+  border-color: rgba(79, 70, 229, 0.25);
+  background: rgba(79, 70, 229, 0.08);
+  color: #4f46e5;
+}
+
+.light .editor-welcome-brand {
+  color: #111827;
+}
+
+.light .editor-welcome-recent {
+  border-color: #e5e7eb;
+  background: rgba(15, 23, 42, 0.018);
 }
 
 .light .editor-welcome-secondary {
@@ -4167,6 +4222,108 @@
   background: rgba(255, 255, 255, 0.022);
 }
 
+/* ─── The bar over the list ─────────────────────────────────────────────── */
+
+/*
+  The tabs and the filter on one line.
+
+  Three stacked bars and two hairlines stood between the title and the first
+  folder, in a dialog that is 70vh at its tallest. The two of them narrow the
+  same list, so they narrow it from the same row.
+*/
+.editor-workspace-bar {
+  border-bottom: 1px solid var(--ft-border-subtle);
+}
+
+/*
+  The filter, drawn as a field.
+
+  On a row of its own a magnifier and a bare input read as a search box
+  because nothing else was on the line. Beside two chips it needs an edge, or
+  it reads as a label that happens to take typing.
+*/
+.editor-workspace-find {
+  height: 26px;
+  padding: 0 6px 0 8px;
+  border: 1px solid var(--ft-border);
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--ft-text-muted);
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+
+.editor-workspace-find:focus-within {
+  border-color: color-mix(in srgb, var(--ft-accent) 55%, transparent);
+  background: color-mix(in srgb, var(--ft-accent) 7%, transparent);
+}
+
+.editor-workspace-find-input {
+  border: none;
+  background: transparent;
+  color: var(--ft-text);
+  font-size: 11.5px;
+  outline: none;
+}
+
+.editor-workspace-find-input::placeholder {
+  color: var(--ft-text-muted);
+}
+
+.editor-workspace-find-clear {
+  display: flex;
+  padding: 2px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ft-text-muted);
+  cursor: pointer;
+}
+
+.editor-workspace-find-clear:hover {
+  color: var(--ft-text);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+/* Why the top of the list is not in the order you opened things in. */
+.editor-workspace-group {
+  padding: 10px 14px 4px;
+  color: var(--ft-text-muted);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+/* The gutter's folder, beside the tick that marks the open one. */
+.editor-workspace-icon {
+  color: var(--ft-text-muted);
+}
+
+/*
+  A width for each of the two things a row might not have.
+
+  The count is missing on a folder with no tabs and Forget is missing on the
+  folder you are in, so the star landed somewhere different on every row and
+  the right edge came out ragged. A fixed slot each puts the stars in a
+  column, which is what makes the list scan.
+*/
+.editor-workspace-slot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex: none;
+}
+
+.editor-workspace-slot.tabs {
+  min-width: 18px;
+}
+
+/* Room for the icon and the word it grows by on the row in play, so that
+   nothing shifts sideways under the pointer. */
+.editor-workspace-slot.forget {
+  min-width: 62px;
+}
+
 /* ─── Rows ──────────────────────────────────────────────────────────────── */
 
 .editor-workspace-item {
@@ -4251,6 +4408,8 @@
 /* ─── Tabs ──────────────────────────────────────────────────────────────── */
 
 .editor-workspace-tab {
+  /* The filter's height, since they share a line now. */
+  height: 26px;
   color: var(--ft-text-secondary);
   background: transparent;
   border: 1px solid transparent;
@@ -4338,7 +4497,8 @@
   background: color-mix(in srgb, var(--ft-error) 14%, transparent);
 }
 
-/* The label rides along only on the row in play, to keep the list quiet. */
+/* The label rides along only on the row in play, to keep the list quiet.
+   Its slot is wide enough for it either way, so nothing moves. */
 .editor-workspace-remove-label {
   display: none;
 }
@@ -4413,8 +4573,17 @@
 .light .editor-workspace-hint,
 .light .editor-workspace-kbd,
 .light .editor-workspace-count,
+.light .editor-workspace-group,
 .light .editor-workspace-tab-count {
   color: var(--ft-text-secondary);
+}
+
+.light .editor-workspace-find {
+  background: rgba(15, 23, 42, 0.04);
+}
+
+.light .editor-workspace-find-clear:hover {
+  background: rgba(15, 23, 42, 0.08);
 }
 
 /* The cap's own lift: white over near-black, ink over near-white. */

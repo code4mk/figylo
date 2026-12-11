@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
+  Folder,
   FolderMinus,
   FolderPlus,
   RefreshCw,
@@ -150,6 +151,20 @@ export function WorkspacePicker({
     scrollIntoViewWithin(listRef.current, row);
   }, [selected]);
 
+  /**
+   * Whether to head the two blocks of the All tab.
+   *
+   * Pinned folders sort to the top, which from the outside is a list in no
+   * order at all — the row that moved gives no sign of why. Two quiet headings
+   * say it, and only when there is something on both sides of the line and no
+   * filter narrowing the list to a handful.
+   */
+  const grouped =
+    tab === "all" &&
+    !filter.trim() &&
+    rows.some((row) => row.isFavorite) &&
+    rows.some((row) => !row.isFavorite);
+
   const choose = (row: Row) => {
     // Re-opening the folder already open would throw away its tabs to restore
     // the same ones; the "Reload" row is the way to ask for that deliberately.
@@ -228,13 +243,15 @@ export function WorkspacePicker({
         </div>
 
         {/*
-          `pt-3` is not decoration. This row had `pb-2` and no top padding at
-          all, so the tabs sat flush against the header's bottom border — two
-          different things touching, with the gap only underneath them. The
-          space above a group is what says the group is separate from what is
-          above it.
+          The two tabs and the filter on one line.
+
+          They were two rows, one under the other, under the header: three
+          stacked bars and two hairlines before the first folder, which is a
+          third of a 70vh dialog spent on chrome. They are the same kind of
+          thing — both narrow the list — so they share a line, and the list
+          starts where the eye already is.
         */}
-        <div className="editor-workspace-tabs flex items-center gap-1 px-3.5 pt-3 pb-2.5 shrink-0">
+        <div className="editor-workspace-bar flex items-center gap-1.5 px-3.5 py-2.5 shrink-0">
           <TabButton
             active={tab === "all"}
             onClick={() => setTab("all")}
@@ -248,31 +265,47 @@ export function WorkspacePicker({
             count={favorites.length}
             icon={<Star size={11} className={tab === "favorites" ? "fill-current" : ""} />}
           />
-        </div>
 
-        <div className="editor-workspace-search flex items-center gap-2 px-3.5 py-2 shrink-0">
-          <Search size={12} className="editor-palette-icon shrink-0" />
           {/*
-            The field keeps focus the whole time the dialog is open — the arrow
-            keys are handled on the backdrop, so nothing else ever takes it.
-            That is what makes `aria-activedescendant` the right way to say
-            which row is current: the focus never moves, so a screen reader is
-            told about the selection instead of being left to infer it.
+            Drawn as a field, now that it shares a line.
+
+            On a row of its own an icon and a bare input read as a search box
+            because nothing else was there. Beside two chips it needs an edge,
+            or it reads as a label that happens to accept typing.
+
+            It keeps focus the whole time the dialog is open — the arrow keys
+            are handled on the backdrop, so nothing else ever takes it. That is
+            what makes `aria-activedescendant` right here: the focus never
+            moves, so a screen reader is told which row is current instead of
+            being left to infer it.
           */}
-          <input
-            autoFocus
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-            onPaste={(e) => e.stopPropagation()}
-            placeholder="Filter folders…"
-            spellCheck={false}
-            role="combobox"
-            aria-expanded
-            aria-controls="workspace-list"
-            aria-activedescendant={rows[selected] ? `workspace-row-${selected}` : undefined}
-            aria-label="Filter folders"
-            className="editor-palette-input flex-1 min-w-0 bg-transparent outline-none text-[12px]"
-          />
+          <div className="editor-workspace-find flex items-center gap-1.5 flex-1 min-w-0">
+            <Search size={11} className="shrink-0" />
+            <input
+              autoFocus
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+              onPaste={(e) => e.stopPropagation()}
+              placeholder="Filter folders…"
+              spellCheck={false}
+              role="combobox"
+              aria-expanded
+              aria-controls="workspace-list"
+              aria-activedescendant={rows[selected] ? `workspace-row-${selected}` : undefined}
+              aria-label="Filter folders"
+              className="editor-workspace-find-input flex-1 min-w-0"
+            />
+            {filter && (
+              <button
+                className="editor-workspace-find-clear shrink-0"
+                onClick={() => setFilter("")}
+                title="Clear the filter"
+                aria-label="Clear the filter"
+              >
+                <X size={10} />
+              </button>
+            )}
+          </div>
         </div>
 
         <div
@@ -288,81 +321,117 @@ export function WorkspacePicker({
             apart — and it was the only thing the row wrapper existed for.
           */}
           {rows.map((row, index) => (
-            <div
-              key={row.path}
-              id={`workspace-row-${index}`}
-              data-row={index}
-              role="option"
-              aria-selected={index === selected}
-              className={`editor-workspace-item group flex items-center gap-2.5 px-3.5 py-2 ${
-                index === selected ? "selected" : ""
-              } ${row.isCurrent ? "current" : ""}`}
-              onMouseEnter={() => setSelected(index)}
-            >
-              <button
-                className="flex items-center gap-2.5 flex-1 min-w-0 text-left"
-                onClick={() => choose(row)}
-                title={row.path}
-              >
-                <span className="w-3.5 shrink-0 flex items-center">
-                  {row.isCurrent && <Check size={12} className="editor-workspace-check" />}
-                </span>
-                <span className="flex flex-col min-w-0">
-                  <span className="text-[12px] truncate">
-                    {basename(row.path) || row.path}
-                  </span>
-                  <span className="editor-workspace-path text-[10px] truncate">
-                    {collapseHome(row.path)}
-                  </span>
-                </span>
-              </button>
-
-              {row.tabs ? (
-                <span
-                  className="editor-workspace-count text-[10px] shrink-0"
-                  title={`${row.tabs} open ${row.tabs === 1 ? "file" : "files"}`}
-                >
-                  {row.tabs}
-                </span>
-              ) : null}
-
-              {/*
-                A pin is available on every row, the open folder included —
-                that's usually the one you want to keep to hand.
-              */}
-              <button
-                className={`editor-workspace-star p-1 rounded shrink-0 ${
-                  row.isFavorite ? "on" : ""
-                }`}
-                onClick={() => onToggleFavorite(row.path)}
-                title={row.isFavorite ? "Remove from favourites" : "Add to favourites"}
-                aria-pressed={row.isFavorite}
-                aria-label={
-                  row.isFavorite
-                    ? `Unpin ${basename(row.path)}`
-                    : `Pin ${basename(row.path)}`
-                }
-              >
-                <Star size={12} className={row.isFavorite ? "fill-current" : ""} />
-              </button>
-
-              {/*
-                Every row but the one currently open can be forgotten. The open
-                folder is excluded because forgetting it would leave the editor
-                with no root.
-              */}
-              {!row.isCurrent && row.isWorkspace && (
-                <button
-                  className="editor-workspace-remove p-1 rounded shrink-0"
-                  onClick={() => onForget(row.path)}
-                  title="Forget this workspace — the folder itself is not touched"
-                  aria-label={`Forget ${basename(row.path)}`}
-                >
-                  <Trash2 size={12} />
-                  <span className="editor-workspace-remove-label text-[10px]">Forget</span>
-                </button>
+            <Fragment key={row.path}>
+              {grouped && (index === 0 || rows[index - 1].isFavorite !== row.isFavorite) && (
+                /* Out of the listbox's tree: it labels the block, and a
+                   reader walking the options should not meet it as one. */
+                <div className="editor-workspace-group" aria-hidden="true">
+                  {row.isFavorite ? "Favourites" : "Recent"}
+                </div>
               )}
-            </div>
+              <div
+                id={`workspace-row-${index}`}
+                data-row={index}
+                role="option"
+                aria-selected={index === selected}
+                className={`editor-workspace-item group flex items-center gap-2.5 px-3.5 py-2 ${
+                  index === selected ? "selected" : ""
+                } ${row.isCurrent ? "current" : ""}`}
+                onMouseEnter={() => setSelected(index)}
+              >
+                <button
+                  className="flex items-center gap-2.5 flex-1 min-w-0 text-left"
+                  onClick={() => choose(row)}
+                  title={row.path}
+                >
+                  {/*
+                    A folder in the gutter, a tick on the one you are in.
+
+                    The gutter held the tick and nothing else, so every row but
+                    one began with a hole the width of an icon — and a list of
+                    folders showed no folder anywhere in it.
+                  */}
+                  <span className="w-3.5 shrink-0 flex items-center">
+                    {row.isCurrent ? (
+                      <Check size={12} className="editor-workspace-check" />
+                    ) : (
+                      <Folder size={12} className="editor-workspace-icon" />
+                    )}
+                  </span>
+                  <span className="flex flex-col min-w-0">
+                    <span className="text-[12px] truncate">
+                      {basename(row.path) || row.path}
+                    </span>
+                    <span className="editor-workspace-path text-[10px] truncate">
+                      {collapseHome(row.path)}
+                    </span>
+                  </span>
+                </button>
+
+                {/*
+                  Fixed slots, not a cluster that packs itself.
+
+                  The count is absent on a folder with no tabs and the Forget
+                  button is absent on the open one, so every row put the star in
+                  a different place and the right edge came out ragged. Giving
+                  the two optional things a width each lines the stars up, and
+                  the one control present on every row is then the one in a
+                  column of its own.
+                */}
+                <span className="editor-workspace-slot tabs">
+                  {row.tabs ? (
+                    <span
+                      className="editor-workspace-count text-[10px]"
+                      title={`${row.tabs} open ${row.tabs === 1 ? "file" : "files"}`}
+                    >
+                      {row.tabs}
+                    </span>
+                  ) : null}
+                </span>
+
+                {/*
+                  A pin is available on every row, the open folder included —
+                  that's usually the one you want to keep to hand.
+                */}
+                <button
+                  className={`editor-workspace-star p-1 rounded shrink-0 ${
+                    row.isFavorite ? "on" : ""
+                  }`}
+                  onClick={() => onToggleFavorite(row.path)}
+                  title={row.isFavorite ? "Remove from favourites" : "Add to favourites"}
+                  aria-pressed={row.isFavorite}
+                  aria-label={
+                    row.isFavorite
+                      ? `Unpin ${basename(row.path)}`
+                      : `Pin ${basename(row.path)}`
+                  }
+                >
+                  <Star size={12} className={row.isFavorite ? "fill-current" : ""} />
+                </button>
+
+                {/*
+                  Every row but the one currently open can be forgotten. The open
+                  folder is excluded because forgetting it would leave the editor
+                  with no root.
+                */}
+                <span className="editor-workspace-slot forget">
+                  {!row.isCurrent && row.isWorkspace && (
+                    <button
+                      className="editor-workspace-remove p-1 rounded"
+                      onClick={() => onForget(row.path)}
+                      title="Forget this workspace — the folder itself is not touched"
+                      aria-label={`Forget ${basename(row.path)}`}
+                    >
+                      {/* The word before the icon, not after it: the slot is
+                          right-aligned, so this is what keeps the bin in the
+                          same place whether the row is in play or not. */}
+                      <span className="editor-workspace-remove-label text-[10px]">Forget</span>
+                      <Trash2 size={12} />
+                    </button>
+                  )}
+                </span>
+              </div>
+            </Fragment>
           ))}
 
           {rows.length === 0 && (
