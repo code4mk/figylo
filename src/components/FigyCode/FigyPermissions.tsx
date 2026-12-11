@@ -18,10 +18,12 @@
  * `figy-table`, should not have to learn this screen separately.
  *
  * So: `figy-dialog-section` with a `data-setting` anchor so settings search
- * can land on it, `figy-field-row` for the one row of controls, `Hint` for
- * the long explanation, `figy-table` for the list, `figy-button` for the
- * action. The only new class is the chip that says which of the three a rule
- * is, because nothing here was already that.
+ * can land on it, `SectionHead` over the form with the long explanation
+ * behind its ⓘ, `figy-table` for the list, `figy-input` and `figy-button` for
+ * the controls. What is this screen's own is the chip that says which of the
+ * three a rule is, and the row the form sits in — which is across the pane
+ * rather than in a label rail, because four controls sharing the right-hand
+ * column of a field row are four controls at their minimum width.
  *
  * Every write goes to the backend and the list is redrawn from what comes
  * back, never from what was typed. A rule the store trimmed or replaced then
@@ -31,8 +33,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { Plus, X } from "lucide-react";
-import { Hint } from "./FigyDialog";
-import { Select } from "./FigyFields";
+import { SectionHead, Select } from "./FigyFields";
 import {
   RULE_TOOLS,
   addRule,
@@ -45,11 +46,19 @@ import {
   type RuleScope,
 } from "../../services/figycode-permissions";
 
-/** The three, in the order a list of them is usually read: strictest first. */
-const EFFECTS: { value: Effect; label: string }[] = [
-  { value: "deny", label: "Never" },
-  { value: "ask", label: "Always ask" },
-  { value: "allow", label: "Don't ask" },
+/**
+ * The three, strictest first — with what each one actually does.
+ *
+ * The difference between them used to live in one ⓘ above the controls,
+ * which is the wrong place for it: the moment somebody needs to know
+ * whether "Don't ask" also overrides plan mode is the moment they are
+ * looking at the list of three, and a menu of ours has room to say so
+ * beside the words.
+ */
+const EFFECTS: { value: Effect; label: string; hint: string }[] = [
+  { value: "deny", label: "Never", hint: "refused in every mode" },
+  { value: "ask", label: "Always ask", hint: "a card every time" },
+  { value: "allow", label: "Don't ask", hint: "no card; plan mode still applies" },
 ];
 
 export function RulesEditor({
@@ -124,14 +133,17 @@ export function RulesEditor({
         {/* Fixed widths: `table-layout: auto` would let the longest
             pattern anybody pastes decide how wide the dialog is. */}
         <colgroup>
-          <col style={{ width: "66px" }} />
-          <col style={{ width: "96px" }} />
+          {/* Wide enough for the longest chip. At 66 "Always ask" was
+              clipped by the cell's own `overflow: hidden`, which reads
+              as a rendering fault rather than as a narrow column. */}
+          <col style={{ width: "104px" }} />
+          <col style={{ width: "104px" }} />
           <col />
           <col style={{ width: "30px" }} />
         </colgroup>
         <thead>
           <tr>
-            <th scope="col">Rule</th>
+            <th scope="col">Decision</th>
             <th scope="col">Tool</th>
             <th scope="col">Pattern</th>
             <th className="act" scope="col">
@@ -161,7 +173,10 @@ export function RulesEditor({
                   </span>
                 </td>
                 <td>
-                  <span className="figy-table-name" title={rule.tool}>
+                  {/* Not `figy-table-name`: that one is a button in the
+                      models table, and it brought a pointer cursor to a
+                      word here that cannot be clicked. */}
+                  <span className="figy-rule-tool" title={rule.tool}>
                     {rule.tool === "*" ? "every tool" : rule.tool}
                   </span>
                 </td>
@@ -176,7 +191,7 @@ export function RulesEditor({
                 <td className="act">
                   <button
                     type="button"
-                    className="figy-iconbtn"
+                    className="figy-iconbtn danger"
                     disabled={busy}
                     onClick={() => void apply(() => removeRule({ global, surface }, rule.id))}
                     title="Remove this rule"
@@ -191,96 +206,99 @@ export function RulesEditor({
         </tbody>
       </table>
 
-      <div className="figy-form">
-        <div className="figy-field-row">
-          <span className="figy-field-label">
-            <span className="truncate">Add a rule</span>
-            <Hint>
-              Checked before the permission mode is. <strong>Never</strong> refuses in every
-              mode. <strong>Always ask</strong> puts a card up even for reading, which nothing
-              normally asks about. <strong>Don&rsquo;t ask</strong> only stops the card — plan
-              mode still changes nothing, because a key you are holding down beats a rule
-              written weeks ago.
+      {/*
+        The form under the table, across the pane rather than inside the
+        right-hand column of a labelled row.
+
+        Four controls in that column had about five hundred pixels to
+        share between them: two pickers at their minimum, a pattern box
+        narrower than the patterns it takes, and a button pressed against
+        the edge. A sub-head and a row of its own is what every other
+        page here does with a form that is not a list of fields, and it
+        gives the one box somebody actually types in the room to show
+        what they typed.
+      */}
+      <div className="figy-rule-form">
+        <SectionHead
+          title="Add a rule"
+          hint={
+            <>
+              Checked before the permission mode is, so a rule is the one thing that holds
+              whatever mode the conversation is in.
               <br />
-              <br />
-              A project&rsquo;s own rules win over the global ones, and both lose to the
-              built-in list.
-            </Hint>
-          </span>
+              <br />A project&rsquo;s own rules win over the global ones, and both lose to
+              the built-in list.
+            </>
+          }
+        />
 
-          <span className="figy-field-main">
-            <span className="figy-field-group">
-              <Select
-                value={effect}
-                onChange={setEffect}
-                ariaLabel="What this rule does"
-                options={EFFECTS.map((option) => ({
-                  value: option.value,
-                  label: option.label,
-                }))}
-              />
+        <div className="figy-rule-add">
+          <Select
+            value={effect}
+            onChange={setEffect}
+            ariaLabel="What this rule does"
+            options={EFFECTS}
+          />
 
-              <Select
-                value={tool}
-                onChange={setTool}
-                ariaLabel="Which tool"
-                options={RULE_TOOLS.map((name) => ({
-                  value: name,
-                  label: name === "*" ? "every tool" : name,
-                }))}
-              />
+          <Select
+            value={tool}
+            onChange={setTool}
+            ariaLabel="Which tool"
+            options={RULE_TOOLS.map((name) => ({
+              value: name,
+              label: name === "*" ? "every tool" : name,
+            }))}
+          />
 
-              <input
-                className="figy-input"
-                value={pattern}
-                placeholder={patternHint(tool)}
-                spellCheck={false}
-                onChange={(e) => setPattern(e.target.value)}
-                onPaste={(e) => e.stopPropagation()}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    void add();
-                  }
-                }}
-                aria-label="Pattern"
-              />
+          <input
+            className="figy-input"
+            value={pattern}
+            placeholder={patternHint(tool)}
+            spellCheck={false}
+            onChange={(e) => setPattern(e.target.value)}
+            onPaste={(e) => e.stopPropagation()}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                void add();
+              }
+            }}
+            aria-label="Pattern"
+          />
 
-              <button
-                type="button"
-                className="figy-button"
-                disabled={busy || problem !== null}
-                onClick={() => void add()}
-                title={problem ?? "Add this rule"}
-              >
-                <Plus size={12} />
-                Add
-              </button>
-            </span>
-
-            {/* The hint changes with the tool, because the one thing about
-                these patterns that is not obvious is the one thing that
-                differs between a path and a command line. */}
-            <span className="figy-field-hint">
-              {typed && problem ? (
-                problem
-              ) : tool === "bash" ? (
-                <>
-                  Matched against the whole command line, where <code>*</code> covers the rest
-                  of it — so <code>git push*</code> catches every push.
-                </>
-              ) : (
-                <>
-                  Matched against the path, absolute or relative to the project. <code>*</code>{" "}
-                  stays inside one folder and <code>**</code> goes all the way down — so{" "}
-                  <code>**/*.pem</code>, not <code>*.pem</code>.
-                </>
-              )}
-            </span>
-
-            {failure && <span className="figy-field-hint warn">{failure}</span>}
-          </span>
+          <button
+            type="button"
+            className="figy-button primary"
+            disabled={busy || problem !== null}
+            onClick={() => void add()}
+            title={problem ?? "Add this rule"}
+          >
+            <Plus size={12} />
+            Add
+          </button>
         </div>
+
+        {/* The hint changes with the tool, because the one thing about
+            these patterns that is not obvious is the one thing that
+            differs between a path and a command line. */}
+        <div className={`figy-field-hint${typed && problem ? " warn" : ""}`}>
+          {typed && problem ? (
+            problem
+          ) : tool === "bash" ? (
+            <>
+              Matched against the whole command line, where <code>*</code> covers the rest
+              of it — so <code>git push*</code> catches every push.
+            </>
+          ) : (
+            <>
+              Matched against the path, absolute or relative to the project. <code>*</code>{" "}
+              stays inside one folder and <code>**</code> goes all the way down — so{" "}
+              <code>**/*.pem</code>, not <code>*.pem</code>.
+            </>
+          )}
+        </div>
+
+        {failure && <div className="figy-field-hint warn">{failure}</div>}
       </div>
 
       <div className="figy-dialog-note muted">

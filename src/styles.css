@@ -19092,6 +19092,42 @@ a.figy-view-page-url:hover {
   color: #86efac;
 }
 
+/* Set off from the list above it, which ends on a hairline of its own. */
+.figy-rule-form {
+  margin: 16px 0 12px;
+}
+
+/*
+  The row that adds one: two pickers, the pattern and the button.
+
+  Across the pane, so the box somebody types a glob into is the widest
+  thing in the row rather than the narrowest. It wraps, because this
+  dialog can be four hundred pixels wide and four controls on one line
+  then means four controls at their minimum.
+*/
+.figy-rule-add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 7px;
+}
+
+.figy-rule-add .figy-input {
+  flex: 1;
+  min-width: 180px;
+}
+
+/* Which tool a rule is about. Quieter than the pattern beside it: the
+   pattern is what tells two rules on the same tool apart. */
+.figy-rule-tool {
+  display: block;
+  overflow: hidden;
+  color: var(--ft-text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* The pattern is the one thing in the row somebody reads character by
    character, so it is the one thing set in the mono face. */
 .figy-rule-pattern {
