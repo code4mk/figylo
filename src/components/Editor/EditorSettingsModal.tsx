@@ -1,4 +1,4 @@
-import { ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import {
   Braces,
@@ -7,7 +7,6 @@ import {
   PenLine,
   Plus,
   RefreshCw,
-  RotateCcw,
   Search,
   Type,
   X,
@@ -21,6 +20,17 @@ import {
 } from "../../services/editor-session";
 import { lsp, LspServerState } from "../../services/lsp/manager";
 import { installHint } from "../../services/lsp/servers";
+import {
+  Field,
+  PageHead,
+  Row,
+  SectionHead,
+  Select,
+  SettingsRail,
+  Toggle,
+  type SettingsEntry,
+  type SettingsPage,
+} from "../FigyCode/FigyFields";
 
 /**
  * The editor's own settings, in the editor's own window.
@@ -34,9 +44,19 @@ import { installHint } from "../../services/lsp/servers";
  * still on screen, not covered by a full-window dialog.
  *
  * So it is an overlay inside the editor, as quick open and go-to-line are, and
- * every control applies **immediately**. No Save button: there is nothing to
+ * every control applies **immediately**. No Apply button: there is nothing to
  * batch, and a checkbox you have to confirm is a checkbox that lies about what
- * the editor currently looks like.
+ * the editor currently looks like. The footer says so, where the harness's
+ * footer says what is unwritten.
+ *
+ * ## The same screen as the harness's settings
+ *
+ * Everything from the rail inwards — the search over the pages, the breadcrumb,
+ * the label column, the switches, the lists — is `FigyFields`, which the agent's
+ * Harness Settings draws from too. The two used to be separate designs for the
+ * same job, and the only thing the difference recorded was which file somebody
+ * had open. What is left here is what is genuinely the editor's: which pages
+ * there are, and that they take effect as you touch them.
  *
  * There is no chord for it. `⌘,` belongs to the app's own Settings, and on
  * macOS it is a native menu accelerator — translated before the webview sees
@@ -44,24 +64,108 @@ import { installHint } from "../../services/lsp/servers";
  * The gear in the toolbar and the text surface's context menu are the way in.
  */
 
-type SettingsTab = "appearance" | "editing" | "lsp" | "files" | "diff";
+type Tab = "appearance" | "editing" | "files" | "diff" | "lsp";
 
-/**
- * The tabs, in the order they are used rather than alphabetically.
- *
- * Appearance and Editing first because they are what people open this for;
- * Language Server has a tab of its own because it is the one page with real
- * content — a table of servers, their state, and where to get them — and it was
- * previously a four-line section wedged between "word wrap" and "show hidden
- * files", which is not where a feature like that belongs.
- */
-const TABS: { id: SettingsTab; label: string; icon: ReactNode }[] = [
-  { id: "appearance", label: "Appearance", icon: <Type size={13} /> },
-  { id: "editing", label: "Editing", icon: <PenLine size={13} /> },
-  { id: "lsp", label: "Language Server", icon: <Braces size={13} /> },
-  { id: "files", label: "Files", icon: <Files size={13} /> },
-  { id: "diff", label: "Diff", icon: <GitCompare size={13} /> },
+const PAGES: SettingsPage<Tab>[] = [
+  {
+    id: "appearance",
+    group: "Editor",
+    label: "Appearance",
+    icon: Type,
+    blurb: "The font, the spacing, and what the editor draws around your code.",
+  },
+  {
+    id: "editing",
+    group: "Editor",
+    label: "Editing",
+    icon: PenLine,
+    blurb: "Indentation, wrapping, and what typing finishes for you.",
+  },
+  {
+    id: "files",
+    group: "Editor",
+    label: "Files",
+    icon: Files,
+    blurb: "What the tree and quick open are allowed to show.",
+  },
+  {
+    id: "diff",
+    group: "Tools",
+    label: "Diff",
+    icon: GitCompare,
+    blurb: "How a change is laid out, and whose conventions it follows.",
+  },
+  {
+    id: "lsp",
+    group: "Tools",
+    label: "Language Server",
+    icon: Braces,
+    blurb: "Diagnostics, hover types and go-to-definition, from servers on this machine.",
+  },
 ];
+
+const INDEX: SettingsEntry<Tab>[] = [
+  {
+    tab: "appearance",
+    label: "Font and spacing",
+    anchor: "appearance.text",
+    words:
+      "font family typeface monospace size px zoom line height leading spacing terminal match ligatures text",
+  },
+  {
+    tab: "appearance",
+    label: "Around the text",
+    anchor: "appearance.chrome",
+    words:
+      "sidebar side panel left right explorer file tree search source control git column minimap overview " +
+      "indent guides indentation lines blame annotate who changed gutter",
+  },
+  {
+    tab: "editing",
+    label: "Indentation",
+    anchor: "editing.indent",
+    words: "tab tabs spaces indent width two four eight detect editorconfig",
+  },
+  {
+    tab: "editing",
+    label: "Typing",
+    anchor: "editing.typing",
+    words:
+      "word wrap soft wrap long lines brackets parentheses quotes auto close pairs completion autocomplete " +
+      "suggest words document",
+  },
+  {
+    tab: "files",
+    label: "Hidden files",
+    anchor: "files.hidden",
+    words: "hidden dotfiles dot files show git env quick open tree",
+  },
+  {
+    tab: "diff",
+    label: "Layout and style",
+    anchor: "diff.layout",
+    words:
+      "diff layout unified split side by side style github gitlab vscode delta git colours conventions",
+  },
+  {
+    tab: "lsp",
+    label: "Use language servers",
+    anchor: "lsp.enable",
+    words:
+      "lsp language server enable off diagnostics errors hover types completion go to definition format on save",
+  },
+  {
+    tab: "lsp",
+    label: "Servers on this machine",
+    anchor: "lsp.servers",
+    words:
+      "typescript python rust gopls clangd pyright install path program missing not found restart custom add server",
+  },
+];
+
+/** Which page was open last time, across closes and reopens. Module state,
+    because somebody who closes this on Diff is coming back to Diff. */
+let lastPage: Tab = "appearance";
 
 const FONT_SIZES = [10, 11, 12, 13, 14, 15, 16, 18, 20];
 const LINE_HEIGHTS = [1.2, 1.35, 1.5, 1.55, 1.7, 2];
@@ -114,7 +218,19 @@ export function EditorSettingsModal({
   onClose,
 }: EditorSettingsModalProps) {
   const panelRef = useRef<HTMLDivElement>(null);
-  const [tab, setTab] = useState<SettingsTab>("appearance");
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+
+  const [tab, setTabState] = useState<Tab>(lastPage);
+  const setTab = useCallback((next: Tab) => {
+    lastPage = next;
+    setTabState(next);
+  }, []);
+
+  /** What is typed in the rail's search box. */
+  const [query, setQuery] = useState("");
+  /** The anchor a search result asked for, until it has been shown. */
+  const [flash, setFlash] = useState<string | null>(null);
 
   // Focused on open so Escape and Tab work without a click first — the same
   // reason the editor itself takes focus when it opens.
@@ -122,37 +238,16 @@ export function EditorSettingsModal({
     panelRef.current?.focus();
   }, []);
 
-  /**
-   * Arrow keys move between tabs, wrapping at both ends.
-   *
-   * The rail is a `tablist`, and a tablist that can only be operated with the
-   * pointer is one that keyboard users have to Tab through item by item.
-   */
-  const onTabKeyDown = (e: React.KeyboardEvent) => {
-    const step =
-      e.key === "ArrowDown" || e.key === "ArrowRight"
-        ? 1
-        : e.key === "ArrowUp" || e.key === "ArrowLeft"
-          ? -1
-          : e.key === "Home"
-            ? -TABS.length
-            : e.key === "End"
-              ? TABS.length
-              : 0;
-    if (!step) return;
-
-    e.preventDefault();
-    e.stopPropagation();
-    const at = TABS.findIndex((entry) => entry.id === tab);
-    const next = Math.min(TABS.length - 1, Math.max(0, at + step));
-    const wrapped = step === 1 && at === TABS.length - 1 ? 0 : step === -1 && at === 0 ? TABS.length - 1 : next;
-    setTab(TABS[wrapped].id);
-    // Focus follows selection, which is what makes the arrows feel like a
-    // list rather than a set of separate buttons.
-    requestAnimationFrame(() => {
-      document.getElementById(`editor-settings-tab-${TABS[wrapped].id}`)?.focus();
-    });
-  };
+  /** Take the page to the setting a search result named — as an effect,
+      because the element is on a page the click has only just opened. */
+  useEffect(() => {
+    if (!flash) return;
+    bodyRef.current
+      ?.querySelector(`[data-setting="${flash}"]`)
+      ?.scrollIntoView({ block: "center", behavior: "smooth" });
+    const timer = window.setTimeout(() => setFlash(null), 1800);
+    return () => window.clearTimeout(timer);
+  }, [flash, tab]);
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     // Nothing in here is one of the editor's chords, and a keystroke reaching
@@ -160,13 +255,248 @@ export function EditorSettingsModal({
     e.stopPropagation();
     if (e.key === "Escape") {
       e.preventDefault();
-      onClose();
+      // The search first: a box with something in it is what Escape is for
+      // before it is for the dialog.
+      if (query) setQuery("");
+      else onClose();
+    } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
+      e.preventDefault();
+      searchRef.current?.focus();
+      searchRef.current?.select();
     }
   };
 
+  const section = (anchor: string, first?: boolean) => ({
+    className: `figy-dialog-section${first ? " first" : ""}${flash === anchor ? " hit" : ""}`,
+    "data-setting": anchor,
+  });
+
+  const page = PAGES.find((one) => one.id === tab) ?? PAGES[0];
+
+  const appearancePanel = (
+    <>
+      <div {...section("appearance.text", true)}>
+        <div className="figy-form">
+          <Field
+            label="Font"
+            value={settings.fontFamily}
+            onChange={(fontFamily) => onChange({ fontFamily })}
+            placeholder="Match the terminal"
+            hint="A CSS font stack, as the terminal takes. Left blank it follows the terminal's own font, so one change covers both."
+            note={
+              settings.fontFamily
+                ? undefined
+                : `Matching the terminal — ${firstFamily(terminalFont.family)}`
+            }
+          />
+
+          <Row
+            label="Size"
+            note={settings.fontSize ? undefined : `Matching the terminal — ${terminalFont.size}px`}
+          >
+            <Select
+              value={String(settings.fontSize)}
+              onChange={(value) => onChange({ fontSize: Number(value) })}
+              ariaLabel="Font size"
+              options={[
+                { value: "0", label: "Match the terminal" },
+                ...FONT_SIZES.map((size) => ({ value: String(size), label: `${size}px` })),
+              ]}
+            />
+          </Row>
+
+          <Row label="Line height" hint="How far apart the lines sit, as a multiple of the font size.">
+            <Select
+              value={String(settings.lineHeight)}
+              onChange={(value) => onChange({ lineHeight: Number(value) })}
+              ariaLabel="Line height"
+              options={LINE_HEIGHTS.map((height) => ({
+                value: String(height),
+                label: height.toFixed(2).replace(/0$/, ""),
+              }))}
+            />
+          </Row>
+        </div>
+      </div>
+
+      <div {...section("appearance.chrome")}>
+        <SectionHead title="Around the text" />
+        <div className="figy-form">
+          <Row
+            label="File tree and source control"
+            hint="Which side of the editor the explorer, search and git column sits on."
+          >
+            <Select
+              value={settings.sidePanelSide}
+              onChange={(value) => onChange({ sidePanelSide: value as SidePanelSide })}
+              ariaLabel="Which side the panel sits on"
+              options={SIDE_PANEL_SIDES}
+            />
+          </Row>
+
+          <Toggle
+            on={settings.indentGuides}
+            label="Indentation guides"
+            hint="Faint lines down each level, with the block the cursor is in brighter than the rest."
+            onClick={() => onChange({ indentGuides: !settings.indentGuides })}
+          />
+
+          <Toggle
+            on={settings.minimap}
+            label="Minimap"
+            hint="The whole file as marks down the right edge. Click or drag it to move."
+            onClick={() => onChange({ minimap: !settings.minimap })}
+          />
+
+          <Toggle
+            on={settings.gitBlame}
+            label="Blame on the current line"
+            note={settings.gitBlame ? "inside a repository" : undefined}
+            hint="Who last changed the line the cursor is on, at the end of it. Only inside a git repository."
+            onClick={() => onChange({ gitBlame: !settings.gitBlame })}
+          />
+        </div>
+      </div>
+    </>
+  );
+
+  const editingPanel = (
+    <>
+      <div {...section("editing.indent", true)}>
+        <div className="figy-form">
+          <Row
+            label="Indentation"
+            hint="Used when a file's own indentation cannot be detected — an existing file keeps whatever it already uses."
+          >
+            <span className="figy-field-group">
+              <Select
+                value={settings.useTabs ? "tabs" : "spaces"}
+                onChange={(value) => onChange({ useTabs: value === "tabs" })}
+                ariaLabel="Tabs or spaces"
+                options={[
+                  { value: "spaces", label: "Spaces" },
+                  { value: "tabs", label: "Tabs" },
+                ]}
+              />
+              <Select
+                value={String(settings.indentWidth)}
+                onChange={(value) => onChange({ indentWidth: Number(value) })}
+                ariaLabel="How wide one level is"
+                options={INDENT_WIDTHS.map((width) => ({
+                  value: String(width),
+                  label: `${width} wide`,
+                }))}
+              />
+            </span>
+          </Row>
+        </div>
+      </div>
+
+      <div {...section("editing.typing")}>
+        <SectionHead title="Typing" />
+        <div className="figy-form">
+          <Toggle
+            on={settings.wordWrap}
+            label="Word wrap"
+            hint="Where a newly opened file starts. The status bar still turns it on and off for one file at a time."
+            onClick={() => onChange({ wordWrap: !settings.wordWrap })}
+          />
+          <Toggle
+            on={settings.autoCloseBrackets}
+            label="Close brackets automatically"
+            onClick={() => onChange({ autoCloseBrackets: !settings.autoCloseBrackets })}
+          />
+          <Toggle
+            on={settings.wordCompletion}
+            label="Complete words from the document"
+            hint="Words already in the file, offered as you type. With no language server running, this is what stands in for one."
+            onClick={() => onChange({ wordCompletion: !settings.wordCompletion })}
+          />
+        </div>
+      </div>
+    </>
+  );
+
+  const filesPanel = (
+    <div {...section("files.hidden", true)}>
+      <div className="figy-form">
+        <Toggle
+          on={showHidden}
+          label="Show hidden files"
+          hint="Dotfiles in the tree and in quick open — .env, .gitignore, everything under .git."
+          onClick={() => onSetShowHidden(!showHidden)}
+        />
+      </div>
+    </div>
+  );
+
+  const diffPanel = (
+    <div {...section("diff.layout", true)}>
+      <div className="figy-form">
+        <Row
+          label="Layout"
+          hint="Unified puts the old and new lines in one column; split puts them side by side."
+        >
+          <Select
+            value={diffLayout}
+            onChange={onSetDiffLayout}
+            ariaLabel="Diff layout"
+            options={DIFF_LAYOUTS}
+          />
+        </Row>
+        <Row label="Style" hint="Whose diff conventions to follow — the colours, the gutter marks and the headers.">
+          <Select
+            value={diffStyle}
+            onChange={onSetDiffStyle}
+            ariaLabel="Diff style"
+            options={DIFF_STYLES}
+          />
+        </Row>
+      </div>
+    </div>
+  );
+
+  const lspPanel = (
+    <>
+      <div {...section("lsp.enable", true)}>
+        <div className="figy-form">
+          <Toggle
+            on={settings.lsp}
+            label="Use language servers"
+            note={settings.lsp ? "on" : "off — nothing is started"}
+            hint="Off by default: a language server is a heavyweight process, and this is a terminal that starts fast. Nothing is bundled and nothing is downloaded — these are the programs already on this machine."
+            onClick={() => onChange({ lsp: !settings.lsp })}
+          />
+          {settings.lsp && (
+            <Toggle
+              on={settings.lspFormatOnSave}
+              label="Format on save"
+              hint="Where the server has a formatter. Applied as one undoable edit, so a single undo puts the file back."
+              onClick={() => onChange({ lspFormatOnSave: !settings.lspFormatOnSave })}
+            />
+          )}
+        </div>
+      </div>
+
+      {settings.lsp && (
+        <div {...section("lsp.servers")}>
+          <LanguageServers settings={settings} onChange={onChange} />
+        </div>
+      )}
+    </>
+  );
+
   return (
+    /*
+      The card is the harness's; the layer it sits on is the editor's.
+
+      `Dialog` in `FigyDialog` would have brought its own backdrop, and with it
+      the z-index the FigyCode window paints at — which inside the editor is
+      under the status popup and the context menu. Editor overlays have a band
+      of their own, so this one states it and reuses the card alone.
+    */
     <div
-      className="editor-overlay-backdrop absolute inset-0 z-[260] flex items-start justify-center pt-[6%]"
+      className="editor-overlay-backdrop absolute inset-0 z-[260] flex items-center justify-center p-5"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -176,268 +506,71 @@ export function EditorSettingsModal({
         tabIndex={-1}
         role="dialog"
         aria-label="Editor settings"
-        className="editor-settings w-[620px] max-w-[94%] h-[440px] max-h-[84%] rounded-xl overflow-hidden flex flex-col focus:outline-none"
+        className="figy-dialog wide"
         onMouseDown={(e) => e.stopPropagation()}
         onKeyDown={onKeyDown}
         onKeyUp={(e) => e.stopPropagation()}
       >
-        <div className="editor-settings-header flex items-center gap-2 px-3 h-[34px] shrink-0">
-          <span className="text-[12px] font-semibold flex-1">Editor Settings</span>
+        <header className="figy-dialog-head">
+          <span className="figy-dialog-title">Editor Settings</span>
           <button
-            className="editor-btn-text flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px]"
-            onClick={onReset}
-            title="Put every editor setting back to its default"
-          >
-            <RotateCcw size={11} />
-            Reset
-          </button>
-          <button
-            className="editor-btn p-1 rounded"
+            type="button"
+            className="figy-iconbtn"
             onClick={onClose}
             title="Close (Esc)"
             aria-label="Close settings"
           >
             <X size={12} />
           </button>
+        </header>
+
+        <div className="figy-dialog-split">
+          <SettingsRail
+            label="Editor settings"
+            pages={PAGES}
+            index={INDEX}
+            tab={tab}
+            onTab={setTab}
+            onPick={(entry) => {
+              setTab(entry.tab);
+              setFlash(entry.anchor);
+            }}
+            query={query}
+            onQuery={setQuery}
+            searchRef={searchRef}
+          />
+
+          <div className="figy-dialog-body" role="tabpanel" ref={bodyRef}>
+            <PageHead page={page} />
+            {tab === "appearance" && appearancePanel}
+            {tab === "editing" && editingPanel}
+            {tab === "files" && filesPanel}
+            {tab === "diff" && diffPanel}
+            {tab === "lsp" && lspPanel}
+          </div>
         </div>
 
-        <div className="flex flex-1 min-h-0">
-          {/*
-            A sidebar rather than a strip of tabs along the top. Five labels do
-            not fit across a modal this narrow without truncating to initials,
-            and it matches the app's own Settings dialog — which is the window
-            people will have seen first.
-          */}
-          <div
-            role="tablist"
-            aria-orientation="vertical"
-            aria-label="Settings sections"
-            className="editor-settings-sidebar w-[132px] shrink-0 py-2 px-1.5 overflow-y-auto"
-            onKeyDown={onTabKeyDown}
+        <footer className="figy-dialog-foot">
+          <button
+            type="button"
+            className="figy-button ghost"
+            onClick={onReset}
+            title="Put every editor setting back to its default"
           >
-            {TABS.map((entry) => (
-              <button
-                key={entry.id}
-                role="tab"
-                id={`editor-settings-tab-${entry.id}`}
-                aria-selected={tab === entry.id}
-                aria-controls={`editor-settings-panel-${entry.id}`}
-                /*
-                  Only the selected tab is in the tab order. That is the
-                  standard for a tablist and it is what makes Tab move *past*
-                  the rail into the controls rather than through five buttons
-                  first; the arrows move between tabs.
-                */
-                tabIndex={tab === entry.id ? 0 : -1}
-                className={`editor-settings-tab w-full flex items-center gap-2 px-2 py-1.5 rounded text-[11px] mb-0.5 ${
-                  tab === entry.id ? "active" : ""
-                }`}
-                onClick={() => setTab(entry.id)}
-              >
-                {entry.icon}
-                <span className="truncate">{entry.label}</span>
-              </button>
-            ))}
+            Reset
+          </button>
+          {/* Where the harness says what it is holding back. This one holds
+              nothing back, and saying so is what makes the missing Apply
+              button read as a decision rather than an omission. */}
+          <span className="figy-foot-note">
+            Every change here is already in effect — there is nothing to apply.
+          </span>
+          <div className="figy-foot-actions">
+            <button type="button" className="figy-button primary" onClick={onClose}>
+              Done
+            </button>
           </div>
-
-          <div className="editor-settings-body flex-1 min-h-0 overflow-y-auto px-3 py-2">
-            {tab === "appearance" && (
-              <Panel id="appearance" title="Appearance">
-                <Row
-                  label="Font"
-                  hint={
-                    settings.fontFamily
-                      ? undefined
-                      : `Matching the terminal — ${firstFamily(terminalFont.family)}`
-                  }
-                >
-                  <input
-                    className="editor-settings-input flex-1 min-w-0 text-[11px] px-2 py-1 rounded"
-                    placeholder="Match the terminal"
-                    spellCheck={false}
-                    value={settings.fontFamily}
-                    onChange={(e) => onChange({ fontFamily: e.target.value })}
-                  />
-                </Row>
-
-                <Row
-                  label="Size"
-                  hint={
-                    settings.fontSize
-                      ? undefined
-                      : `Matching the terminal — ${terminalFont.size}px`
-                  }
-                >
-                  <Select
-                    value={String(settings.fontSize)}
-                    onChange={(value) => onChange({ fontSize: Number(value) })}
-                    options={[
-                      { value: "0", label: "Match the terminal" },
-                      ...FONT_SIZES.map((size) => ({
-                        value: String(size),
-                        label: `${size}px`,
-                      })),
-                    ]}
-                  />
-                </Row>
-
-                <Row label="Line height">
-                  <Select
-                    value={String(settings.lineHeight)}
-                    onChange={(value) => onChange({ lineHeight: Number(value) })}
-                    options={LINE_HEIGHTS.map((height) => ({
-                      value: String(height),
-                      label: height.toFixed(2).replace(/0$/, ""),
-                    }))}
-                  />
-                </Row>
-
-                <Row
-                  label="File tree and source control"
-                  hint="Which side of the editor the explorer, search and git column sits on"
-                >
-                  <Select
-                    value={settings.sidePanelSide}
-                    onChange={(value) =>
-                      onChange({ sidePanelSide: value as SidePanelSide })
-                    }
-                    options={SIDE_PANEL_SIDES.map((option) => ({
-                      value: option.value,
-                      label: option.label,
-                    }))}
-                  />
-                </Row>
-
-                <Toggle
-                  label="Indentation guides"
-                  hint="Faint lines down each level, with the block you are in brighter"
-                  checked={settings.indentGuides}
-                  onChange={(indentGuides) => onChange({ indentGuides })}
-                />
-
-                <Toggle
-                  label="Minimap"
-                  hint="The whole file as marks down the right edge. Click or drag it to move."
-                  checked={settings.minimap}
-                  onChange={(minimap) => onChange({ minimap })}
-                />
-
-                <Toggle
-                  label="Blame on the current line"
-                  hint="Who last changed the line the cursor is on, at the end of it. Only inside a git repository."
-                  checked={settings.gitBlame}
-                  onChange={(gitBlame) => onChange({ gitBlame })}
-                />
-              </Panel>
-            )}
-
-            {tab === "editing" && (
-              <Panel id="editing" title="Editing">
-                <Row
-                  label="Indentation"
-                  hint="Used when a file's own indentation can't be detected"
-                >
-                  <Select
-                    value={settings.useTabs ? "tabs" : "spaces"}
-                    onChange={(value) => onChange({ useTabs: value === "tabs" })}
-                    options={[
-                      { value: "spaces", label: "Spaces" },
-                      { value: "tabs", label: "Tabs" },
-                    ]}
-                  />
-                  <Select
-                    value={String(settings.indentWidth)}
-                    onChange={(value) => onChange({ indentWidth: Number(value) })}
-                    options={INDENT_WIDTHS.map((width) => ({
-                      value: String(width),
-                      label: String(width),
-                    }))}
-                  />
-                </Row>
-
-                <Toggle
-                  label="Word wrap"
-                  hint="Where new files start; the status bar still toggles it per file"
-                  checked={settings.wordWrap}
-                  onChange={(wordWrap) => onChange({ wordWrap })}
-                />
-                <Toggle
-                  label="Close brackets automatically"
-                  checked={settings.autoCloseBrackets}
-                  onChange={(autoCloseBrackets) => onChange({ autoCloseBrackets })}
-                />
-                <Toggle
-                  label="Complete words from the document"
-                  hint="There is no language server; this is what stands in for one"
-                  checked={settings.wordCompletion}
-                  onChange={(wordCompletion) => onChange({ wordCompletion })}
-                />
-              </Panel>
-            )}
-
-            {tab === "lsp" && (
-              <Panel
-                id="lsp"
-                title="Language Server"
-                hint="Diagnostics, hover types, completion and go-to-definition, from the servers installed on this machine. Nothing is bundled and nothing is downloaded."
-              >
-                <Toggle
-                  label="Use language servers"
-                  hint="Off by default: a language server is a heavyweight process, and this is a terminal that starts fast"
-                  checked={settings.lsp}
-                  onChange={(lsp) => onChange({ lsp })}
-                />
-                {settings.lsp && (
-                  <>
-                    <Toggle
-                      label="Format on save"
-                      hint="Where the server has a formatter; applied as one undoable edit"
-                      checked={settings.lspFormatOnSave}
-                      onChange={(lspFormatOnSave) => onChange({ lspFormatOnSave })}
-                    />
-                    <LanguageServers settings={settings} onChange={onChange} />
-                  </>
-                )}
-              </Panel>
-            )}
-
-            {tab === "files" && (
-              <Panel id="files" title="Files">
-                <Toggle
-                  label="Show hidden files"
-                  hint="Dotfiles in the tree and in quick open"
-                  checked={showHidden}
-                  onChange={onSetShowHidden}
-                />
-              </Panel>
-            )}
-
-            {tab === "diff" && (
-              <Panel id="diff" title="Diff">
-                <Row label="Layout">
-                  <Select
-                    value={diffLayout}
-                    onChange={(value) => onSetDiffLayout(value as DiffLayout)}
-                    options={DIFF_LAYOUTS.map((option) => ({
-                      value: option.value,
-                      label: option.label,
-                    }))}
-                  />
-                </Row>
-                <Row label="Style" hint="Whose diff conventions to follow">
-                  <Select
-                    value={diffStyle}
-                    onChange={(value) => onSetDiffStyle(value as DiffStyle)}
-                    options={DIFF_STYLES.map((option) => ({
-                      value: option.value,
-                      label: option.label,
-                    }))}
-                  />
-                </Row>
-              </Panel>
-            )}
-          </div>
-        </div>
+        </footer>
       </div>
     </div>
   );
@@ -554,33 +687,16 @@ function LanguageServers({
   const shown = states.filter((state) => matchesQuery(state, query));
 
   return (
-    <div className="editor-lsp-servers mt-2">
+    <>
       {/*
-        A heading for the table, with the re-check beside it rather than
-        stranded under the last row. The count is the answer to the question
-        people actually open this tab with — "is anything going to happen?"
+        The count is the answer to the question people actually open this page
+        with — "is anything going to happen?" — so it goes beside the heading
+        rather than under the last of twenty-four rows.
       */}
-      <div className="editor-settings-subhead flex items-center gap-2 px-1 pb-1 mb-1">
-        <span className="text-[10px] font-semibold uppercase tracking-wide flex-1">
-          Servers
-        </span>
-        <span className="editor-settings-hint text-[10px]">
-          {checking
-            ? "checking…"
-            : query
-              ? `${shown.length} of ${states.length}`
-              : `${installed} of ${states.length} installed`}
-        </span>
-        <button
-          className="editor-btn-text flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px]"
-          onClick={recheck}
-          disabled={checking}
-          title="Look again for installed language servers"
-        >
-          <RefreshCw size={11} className={checking ? "animate-spin" : undefined} />
-          Check again
-        </button>
-      </div>
+      <SectionHead
+        title="Servers"
+        hint="Detection looks for each program on your PATH, through a login shell, so it finds what your terminal would find. A server you installed somewhere else is a path you can set on its row."
+      />
 
       {/*
         Twenty-four rows is past the point where scanning beats searching, and
@@ -588,10 +704,10 @@ function LanguageServers({
         .tsx" — rather than the server's name. So the query matches extensions
         too; see `matchesQuery`.
       */}
-      <div className="editor-lsp-search relative mb-1.5">
-        <Search size={11} className="editor-lsp-search-icon" aria-hidden />
+      <div className="figy-search">
+        <Search size={11} className="figy-search-icon" aria-hidden />
         <input
-          className="editor-settings-input w-full text-[11px] pl-6 pr-6 py-1 rounded"
+          className="figy-input"
           placeholder="Search by language, program or extension…"
           spellCheck={false}
           value={query}
@@ -613,7 +729,8 @@ function LanguageServers({
         />
         {query && (
           <button
-            className="editor-lsp-search-clear"
+            type="button"
+            className="figy-search-clear"
             onClick={() => setQuery("")}
             title="Clear (Esc)"
             aria-label="Clear search"
@@ -623,216 +740,243 @@ function LanguageServers({
         )}
       </div>
 
-      {shown.map((state) => {
-        /** The path this user set, if any — it overrides detection entirely. */
-        const custom = settings.lspServers[state.def.id]?.program;
-        return (
-          <div
-            key={state.def.id}
-            className={`editor-settings-row px-1 py-1.5${
-              state.phase === "missing" ? " is-unavailable" : ""
-            }`}
-          >
-            <div className="flex items-center gap-2">
-              <input
-                type="checkbox"
-                className="editor-scm-checkbox shrink-0"
-                checked={settings.lspServers[state.def.id]?.enabled !== false}
-                onChange={(e) => setEnabled(state.def.id, e.target.checked)}
-                aria-label={`Use ${state.def.label}`}
-              />
-              <span
-                className="text-[11px] min-w-0 truncate"
-                /* What this server claims, without spending a row on it. */
-                title={claims(state)}
-              >
-                {state.def.label}
-              </span>
-              {/*
-                Says why this one does not appear in the status bar and does not
-                answer go-to-definition: it runs *alongside* whatever else claims
-                the file rather than instead of it.
-              */}
-              {state.def.companion && (
-                <span
-                  className="editor-lsp-chip text-[9px] px-1 rounded shrink-0"
-                  title="Runs alongside the other server for these files, rather than replacing it"
-                >
-                  companion
-                </span>
-              )}
-              {state.def.custom && (
-                <span
-                  className="editor-lsp-chip text-[9px] px-1 rounded shrink-0"
-                  title="You added this server"
-                >
-                  yours
-                </span>
-              )}
-              <span className="flex-1" />
-              <StatusChip state={state} />
-              {/*
-                Only where a process exists (or died). "Restart" against a server
-                that has never started does nothing, and a button that does
-                nothing is worse than no button.
-              */}
-              {RESTARTABLE.has(state.phase) && (
-                <button
-                  className="editor-btn-text px-1 py-0.5 rounded text-[10px]"
-                  onClick={() => void lsp.restart(state.def.id)}
-                  title={`Restart ${state.def.program}`}
-                >
-                  Restart
-                </button>
-              )}
-              {state.def.custom && (
-                <button
-                  className="editor-btn-text px-1 py-0.5 rounded text-[10px]"
-                  onClick={() => removeCustom(state.def.id)}
-                  title={`Remove ${state.def.label} from this list`}
-                  aria-label={`Remove ${state.def.label}`}
-                >
-                  <X size={10} />
-                </button>
-              )}
-            </div>
-            {/*
-              The path row, which is the answer for every installation this
-              table cannot guess at: a server in `~/dev/tools`, a wrapper script,
-              a pinned version, a Windows install nobody put on `PATH`. Optional
-              by design — it is empty until somebody needs it, and clearing it
-              hands the row back to detection.
-            */}
-            {editing?.id === state.def.id ? (
-              <div className="flex items-center gap-1 mt-1 pl-[21px]">
+      <div className="figy-lsp-list">
+        {shown.map((state) => {
+          /** The path this user set, if any — it overrides detection entirely. */
+          const custom = settings.lspServers[state.def.id]?.program;
+          return (
+            <div
+              key={state.def.id}
+              className={`figy-lsp-row${state.phase === "missing" ? " missing" : ""}`}
+            >
+              <div className="figy-lsp-head">
                 <input
-                  autoFocus
-                  className="editor-settings-input flex-1 min-w-0 text-[10px] px-1.5 py-1 rounded"
-                  value={editing.value}
-                  placeholder={state.path ?? state.def.program}
-                  spellCheck={false}
-                  onChange={(e) => setEditing({ id: state.def.id, value: e.target.value })}
-                  onKeyDown={(e) => {
-                    e.stopPropagation();
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      setProgram(state.def.id, editing.value);
-                    } else if (e.key === "Escape") {
-                      e.preventDefault();
-                      setEditing(null);
-                    }
-                  }}
-                  onKeyUp={(e) => e.stopPropagation()}
-                  aria-label={`Path to ${state.def.label}'s program`}
+                  type="checkbox"
+                  className="editor-scm-checkbox shrink-0"
+                  checked={settings.lspServers[state.def.id]?.enabled !== false}
+                  onChange={(e) => setEnabled(state.def.id, e.target.checked)}
+                  aria-label={`Use ${state.def.label}`}
                 />
-                <button
-                  className="editor-btn-text px-1.5 py-0.5 rounded text-[10px]"
-                  onClick={() => void browse(state)}
-                  title="Find the program on disk"
+                <span
+                  className="figy-lsp-name truncate"
+                  /* What this server claims, without spending a row on it. */
+                  title={claims(state)}
                 >
-                  Browse…
-                </button>
-                <button
-                  className="editor-btn-text px-1.5 py-0.5 rounded text-[10px]"
-                  onClick={() => setProgram(state.def.id, editing.value)}
-                >
-                  Save
-                </button>
-                <button
-                  className="editor-btn-text px-1.5 py-0.5 rounded text-[10px]"
-                  onClick={() => setEditing(null)}
-                >
-                  Cancel
-                </button>
-              </div>
-            ) : null}
-
-            <div className="editor-settings-hint text-[10px] mt-0.5 pl-[21px] break-all flex items-start gap-1.5">
-              <span className="flex-1 min-w-0 break-all">
-              {custom ? (
-                <>
-                  <code>{custom}</code>{" "}
+                  {state.def.label}
+                </span>
+                {/*
+                  Says why this one does not appear in the status bar and does not
+                  answer go-to-definition: it runs *alongside* whatever else claims
+                  the file rather than instead of it.
+                */}
+                {state.def.companion && (
                   <span
-                    className="editor-lsp-chip is-custom text-[9px] px-1 rounded"
-                    title="You set this path — detection is not used for this server"
+                    className="editor-lsp-chip text-[9px] px-1 rounded shrink-0"
+                    title="Runs alongside the other server for these files, rather than replacing it"
                   >
-                    custom
+                    companion
                   </span>
-                  {state.phase === "missing" && " — nothing is there"}
-                </>
-              ) : state.phase === "missing" ? (
-                state.def.custom ? (
-                  // Nothing to suggest: this is the user's own program, and
-                  // only they know how it is installed.
-                  <>
-                    <code>{state.def.program}</code> was not found — check the name, or
-                    set the full path
-                  </>
-                ) : (
-                  <>
-                    <code>{state.def.program}</code> is not on your PATH — install it
-                    with <code>{installHint(state.def)}</code>, or set the path yourself
-                  </>
-                )
-              ) : state.error ? (
-                /*
-                  The install line goes with the error, not instead of it.
+                )}
+                {state.def.custom && (
+                  <span
+                    className="editor-lsp-chip text-[9px] px-1 rounded shrink-0"
+                    title="You added this server"
+                  >
+                    yours
+                  </span>
+                )}
+                <span className="flex-1" />
+                <StatusChip state={state} />
+                {/*
+                  Only where a process exists (or died). "Restart" against a server
+                  that has never started does nothing, and a button that does
+                  nothing is worse than no button.
+                */}
+                {RESTARTABLE.has(state.phase) && (
+                  <button
+                    type="button"
+                    className="figy-button small"
+                    onClick={() => void lsp.restart(state.def.id)}
+                    title={`Restart ${state.def.program}`}
+                  >
+                    Restart
+                  </button>
+                )}
+                {state.def.custom && (
+                  <button
+                    type="button"
+                    className="figy-button small"
+                    onClick={() => removeCustom(state.def.id)}
+                    title={`Remove ${state.def.label} from this list`}
+                    aria-label={`Remove ${state.def.label}`}
+                  >
+                    <X size={10} />
+                  </button>
+                )}
+              </div>
 
-                  A program can be on `PATH` and still not be installed:
-                  `~/.cargo/bin/rust-analyzer` is a rustup shim that exists whether
-                  or not the component does, and it fails at startup with "Unknown
-                  binary 'rust-analyzer' in official toolchain". Detection cannot
-                  see that — the file is there and it is executable — so the
-                  server's own words are the diagnosis and this is the cure.
-                */
-                <>
-                  {state.error}
-                  <br />
-                  Try <code>{installHint(state.def)}</code>
-                </>
-              ) : (
-                <code>{state.path ?? state.def.program}</code>
-              )}
-              </span>
               {/*
-                Hidden while the field is open — the row already has a Cancel —
-                and named for what it does rather than pencil-iconned, because at
-                this size an icon among twenty-four rows is a guess.
+                The path row, which is the answer for every installation this
+                table cannot guess at: a server in `~/dev/tools`, a wrapper script,
+                a pinned version, a Windows install nobody put on `PATH`. Optional
+                by design — it is empty until somebody needs it, and clearing it
+                hands the row back to detection.
               */}
-              {editing?.id !== state.def.id && (
-                <button
-                  className={`editor-lsp-pathbtn flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] shrink-0 ${
-                    custom ? "is-set" : ""
-                  }`}
-                  onClick={() =>
-                    setEditing({ id: state.def.id, value: custom ?? state.path ?? "" })
-                  }
-                  title={
-                    custom
-                      ? "Change or clear the path you set"
-                      : `Point ${state.def.label} at a program of your own`
-                  }
-                >
-                  <PenLine size={9} />
-                  {custom ? "Change path" : "Set path"}
-                </button>
-              )}
+              {editing?.id === state.def.id ? (
+                <div className="figy-lsp-path">
+                  <input
+                    autoFocus
+                    className="figy-input"
+                    value={editing.value}
+                    placeholder={state.path ?? state.def.program}
+                    spellCheck={false}
+                    onChange={(e) => setEditing({ id: state.def.id, value: e.target.value })}
+                    onKeyDown={(e) => {
+                      e.stopPropagation();
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        setProgram(state.def.id, editing.value);
+                      } else if (e.key === "Escape") {
+                        e.preventDefault();
+                        setEditing(null);
+                      }
+                    }}
+                    onKeyUp={(e) => e.stopPropagation()}
+                    aria-label={`Path to ${state.def.label}'s program`}
+                  />
+                  <button
+                    type="button"
+                    className="figy-button small"
+                    onClick={() => void browse(state)}
+                    title="Find the program on disk"
+                  >
+                    Browse…
+                  </button>
+                  <button
+                    type="button"
+                    className="figy-button small"
+                    onClick={() => setProgram(state.def.id, editing.value)}
+                  >
+                    Save
+                  </button>
+                  <button
+                    type="button"
+                    className="figy-button small"
+                    onClick={() => setEditing(null)}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              ) : null}
+
+              <div className="figy-lsp-where">
+                <span className="figy-field-hint">
+                  {custom ? (
+                    <>
+                      <code>{custom}</code>{" "}
+                      <span
+                        className="editor-lsp-chip is-custom text-[9px] px-1 rounded"
+                        title="You set this path — detection is not used for this server"
+                      >
+                        custom
+                      </span>
+                      {state.phase === "missing" && " — nothing is there"}
+                    </>
+                  ) : state.phase === "missing" ? (
+                    state.def.custom ? (
+                      // Nothing to suggest: this is the user's own program, and
+                      // only they know how it is installed.
+                      <>
+                        <code>{state.def.program}</code> was not found — check the name, or
+                        set the full path
+                      </>
+                    ) : (
+                      <>
+                        <code>{state.def.program}</code> is not on your PATH — install it
+                        with <code>{installHint(state.def)}</code>, or set the path yourself
+                      </>
+                    )
+                  ) : state.error ? (
+                    /*
+                      The install line goes with the error, not instead of it.
+
+                      A program can be on `PATH` and still not be installed:
+                      `~/.cargo/bin/rust-analyzer` is a rustup shim that exists whether
+                      or not the component does, and it fails at startup with "Unknown
+                      binary 'rust-analyzer' in official toolchain". Detection cannot
+                      see that — the file is there and it is executable — so the
+                      server's own words are the diagnosis and this is the cure.
+                    */
+                    <>
+                      {state.error}
+                      <br />
+                      Try <code>{installHint(state.def)}</code>
+                    </>
+                  ) : (
+                    <code>{state.path ?? state.def.program}</code>
+                  )}
+                </span>
+                {/*
+                  Hidden while the field is open — the row already has a Cancel —
+                  and named for what it does rather than pencil-iconned, because at
+                  this size an icon among twenty-four rows is a guess.
+                */}
+                {editing?.id !== state.def.id && (
+                  /* Tinted rather than plain, and amber once a path has been
+                     set: as a plain button it was indistinguishable from
+                     Restart beside it and from the hint it sits on, so the one
+                     control that rescues a server the editor cannot find was
+                     the least visible thing in the row. */
+                  <button
+                    type="button"
+                    className={`figy-button small tint ${custom ? "set" : ""}`}
+                    onClick={() =>
+                      setEditing({ id: state.def.id, value: custom ?? state.path ?? "" })
+                    }
+                    title={
+                      custom
+                        ? "Change or clear the path you set"
+                        : `Point ${state.def.label} at a program of your own`
+                    }
+                  >
+                    <PenLine size={9} />
+                    {custom ? "Change path" : "Set path"}
+                  </button>
+                )}
+              </div>
             </div>
-          </div>
-        );
-      })}
+          );
+        })}
+      </div>
 
       {!shown.length && (
-        <div className="editor-settings-hint text-[10px] px-1 py-3 text-center">
+        <div className="figy-empty">
           Nothing matches “{query}”.
-          <button
-            className="editor-btn-text px-1.5 py-0.5 rounded text-[10px] ml-1"
-            onClick={() => setQuery("")}
-          >
+          <button type="button" className="figy-button small" onClick={() => setQuery("")}>
             Clear
           </button>
         </div>
       )}
+
+      <div className="figy-dialog-row">
+        <button
+          type="button"
+          className="figy-button"
+          onClick={recheck}
+          disabled={checking}
+          title="Look again for installed language servers"
+        >
+          <RefreshCw size={11} className={checking ? "animate-spin" : undefined} />
+          Check again
+        </button>
+        <span className="figy-field-hint">
+          {checking
+            ? "checking…"
+            : query
+              ? `${shown.length} of ${states.length} shown`
+              : `${installed} of ${states.length} installed`}
+        </span>
+      </div>
 
       <AddServer
         existing={settings.lspCustom}
@@ -841,7 +985,7 @@ function LanguageServers({
           recheck();
         }}
       />
-    </div>
+    </>
   );
 }
 
@@ -919,83 +1063,57 @@ function AddServer({
 
   if (!open) {
     return (
-      <div className="editor-settings-subhead flex items-center gap-2 px-1 pt-2 mt-1">
-        <span className="editor-settings-hint text-[10px] flex-1">
-          Working in a language that isn't here? Add its server.
-        </span>
-        <button
-          className="editor-btn-text flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px]"
-          onClick={() => setOpen(true)}
-        >
-          <Plus size={11} />
-          Add a language server
+      <div className="figy-dialog-row">
+        <button type="button" className="figy-add-model" onClick={() => setOpen(true)}>
+          <Plus size={12} />
+          Working in a language that isn&rsquo;t here? Add its server.
         </button>
       </div>
     );
   }
 
   return (
-    <div className="editor-lsp-add mt-2 p-2 rounded">
-      <div className="text-[10px] font-semibold uppercase tracking-wide mb-1.5">
-        Add a language server
+    <div className="figy-lsp-add">
+      <SectionHead title="Add a language server" />
+      <div className="figy-form">
+        <Field
+          label="Name"
+          value={label}
+          onChange={setLabel}
+          placeholder="Elixir"
+          hint="What to call it in this list."
+        />
+        <Field
+          label="Files"
+          value={extensions}
+          onChange={setExtensions}
+          placeholder="ex, exs"
+          hint="The extensions it handles, separated by commas. The first one is also the language id the server is told."
+        />
+        <Field
+          label="Program"
+          value={program}
+          onChange={setProgram}
+          placeholder="elixir-ls"
+          hint="On your PATH, or a full path to it."
+        />
+        <Field
+          label="Arguments"
+          value={args}
+          onChange={setArgs}
+          placeholder="--stdio"
+          hint="Optional — most servers need --stdio."
+          onSubmit={add}
+        />
       </div>
 
-      <Field label="Name" hint="What to call it in this list">
-        <input
-          autoFocus
-          className="editor-settings-input w-full text-[11px] px-1.5 py-1 rounded"
-          value={label}
-          placeholder="Elixir"
-          spellCheck={false}
-          onChange={(e) => setLabel(e.target.value)}
-        />
-      </Field>
-
-      <Field label="Files" hint="Extensions it handles, separated by commas">
-        <input
-          className="editor-settings-input w-full text-[11px] px-1.5 py-1 rounded"
-          value={extensions}
-          placeholder="ex, exs"
-          spellCheck={false}
-          onChange={(e) => setExtensions(e.target.value)}
-        />
-      </Field>
-
-      <Field label="Program" hint="On your PATH, or a full path to it">
-        <input
-          className="editor-settings-input w-full text-[11px] px-1.5 py-1 rounded"
-          value={program}
-          placeholder="elixir-ls"
-          spellCheck={false}
-          onChange={(e) => setProgram(e.target.value)}
-        />
-      </Field>
-
-      <Field label="Arguments" hint="Optional — most servers need --stdio">
-        <input
-          className="editor-settings-input w-full text-[11px] px-1.5 py-1 rounded"
-          value={args}
-          placeholder="--stdio"
-          spellCheck={false}
-          onChange={(e) => setArgs(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") {
-              e.preventDefault();
-              add();
-            }
-          }}
-        />
-      </Field>
-
-      <div className="flex items-center justify-end gap-2 mt-2">
-        <button
-          className="editor-dialog-btn px-2.5 py-1 rounded text-[10px] font-medium"
-          onClick={reset}
-        >
+      <div className="figy-dialog-row">
+        <button type="button" className="figy-button" onClick={reset}>
           Cancel
         </button>
         <button
-          className="editor-dialog-btn primary px-2.5 py-1 rounded text-[10px] font-medium"
+          type="button"
+          className="figy-button primary"
           onClick={add}
           disabled={!ready}
           title={ready ? undefined : "A name, at least one extension and a program"}
@@ -1004,25 +1122,6 @@ function AddServer({
         </button>
       </div>
     </div>
-  );
-}
-
-/** One labelled field in the add form. */
-function Field({
-  label,
-  hint,
-  children,
-}: {
-  label: string;
-  hint: string;
-  children: ReactNode;
-}) {
-  return (
-    <label className="block mb-1.5">
-      <span className="text-[10px] font-medium">{label}</span>
-      <span className="editor-settings-hint text-[10px] ml-1.5">{hint}</span>
-      <div className="mt-0.5">{children}</div>
-    </label>
   );
 }
 
@@ -1102,115 +1201,4 @@ function StatusChip({ state }: { state: LspServerState }) {
  */
 function firstFamily(stack: string): string {
   return (stack.split(",")[0] ?? stack).trim().replace(/^['"]|['"]$/g, "");
-}
-
-/**
- * One tab's page: a heading, an optional line of context, then the controls.
- *
- * The heading is kept even though the sidebar already names the tab — it is
- * what the optional hint hangs off, and a page that starts straight into a row
- * of checkboxes reads as a fragment of something rather than a place.
- */
-function Panel({
-  id,
-  title,
-  hint,
-  children,
-}: {
-  id: string;
-  title: string;
-  hint?: string;
-  children: ReactNode;
-}) {
-  return (
-    <div
-      className="editor-settings-panel"
-      role="tabpanel"
-      id={`editor-settings-panel-${id}`}
-      aria-labelledby={`editor-settings-tab-${id}`}
-    >
-      <div className="editor-settings-panel-head pb-1.5 mb-1">
-        <div className="text-[12px] font-semibold">{title}</div>
-        {hint && (
-          <div className="editor-settings-hint text-[10px] mt-1 leading-snug">{hint}</div>
-        )}
-      </div>
-      {children}
-    </div>
-  );
-}
-
-function Row({
-  label,
-  hint,
-  children,
-}: {
-  label: string;
-  hint?: string;
-  children: ReactNode;
-}) {
-  return (
-    <div className="editor-settings-row px-1 py-1.5">
-      <div className="flex items-center gap-2">
-        <span className="text-[11px] flex-1 min-w-0 truncate">{label}</span>
-        <div className="flex items-center gap-1.5 shrink-0 min-w-0">{children}</div>
-      </div>
-      {hint && <div className="editor-settings-hint text-[10px] mt-0.5">{hint}</div>}
-    </div>
-  );
-}
-
-function Toggle({
-  label,
-  hint,
-  checked,
-  onChange,
-}: {
-  label: string;
-  hint?: string;
-  checked: boolean;
-  onChange: (next: boolean) => void;
-}) {
-  return (
-    <label className="editor-settings-row block px-1 py-1.5 cursor-pointer">
-      <span className="flex items-center gap-2">
-        <input
-          type="checkbox"
-          className="editor-scm-checkbox shrink-0"
-          checked={checked}
-          onChange={(e) => onChange(e.target.checked)}
-        />
-        <span className="text-[11px] flex-1 min-w-0">{label}</span>
-      </span>
-      {hint && (
-        <span className="editor-settings-hint text-[10px] block mt-0.5 pl-[21px]">
-          {hint}
-        </span>
-      )}
-    </label>
-  );
-}
-
-function Select({
-  value,
-  onChange,
-  options,
-}: {
-  value: string;
-  onChange: (value: string) => void;
-  options: { value: string; label: string }[];
-}) {
-  return (
-    <select
-      className="editor-settings-select text-[11px] rounded px-1 py-0.5"
-      value={value}
-      onChange={(e) => onChange(e.target.value)}
-    >
-      {options.map((option) => (
-        <option key={option.value} value={option.value}>
-          {option.label}
-        </option>
-      ))}
-    </select>
-  );
 }

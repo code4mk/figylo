@@ -9,6 +9,7 @@ import {
   UnifiedRow,
 } from "../../services/diff";
 import { DiffLayout, DiffStyle } from "../../services/editor-session";
+import { Select } from "../FigyCode/FigyFields";
 
 /**
  * A unified or split diff of the working tree against HEAD.
@@ -140,21 +141,21 @@ export function DiffView({
           ))}
         </div>
 
-        {/* A plain `<select>`: five presets with no state of their own, and the
-            platform's own menu is both keyboard-navigable and out of the way. */}
-        <select
-          className="editor-diff-style text-[10px] shrink-0 rounded"
+        {/* The same picker the editor's settings use, so the setting looks the
+            same in both places it can be changed from — and a menu of our own
+            has room for what each preset actually does, which is the thing a
+            list of five tool names cannot tell you. */}
+        <Select
+          size="small"
           value={style}
-          onChange={(e) => onSetStyle(e.target.value as DiffStyle)}
-          title={STYLES.find((option) => option.value === style)?.detail}
-          aria-label="Diff style"
-        >
-          {STYLES.map((option) => (
-            <option key={option.value} value={option.value}>
-              {option.label}
-            </option>
-          ))}
-        </select>
+          onChange={onSetStyle}
+          ariaLabel="Diff style"
+          options={STYLES.map((option) => ({
+            value: option.value,
+            label: option.label,
+            hint: option.detail,
+          }))}
+        />
 
         <button
           className="editor-btn-text px-1.5 py-0.5 rounded shrink-0 text-[10px]"

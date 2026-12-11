@@ -32,6 +32,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Plus, X } from "lucide-react";
 import { Hint } from "./FigyDialog";
+import { Select } from "./FigyFields";
 import {
   RULE_TOOLS,
   addRule,
@@ -209,31 +210,25 @@ export function RulesEditor({
 
           <span className="figy-field-main">
             <span className="figy-field-group">
-              <select
-                className="figy-select"
+              <Select
                 value={effect}
-                onChange={(e) => setEffect(e.target.value as Effect)}
-                aria-label="What this rule does"
-              >
-                {EFFECTS.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
+                onChange={setEffect}
+                ariaLabel="What this rule does"
+                options={EFFECTS.map((option) => ({
+                  value: option.value,
+                  label: option.label,
+                }))}
+              />
 
-              <select
-                className="figy-select"
+              <Select
                 value={tool}
-                onChange={(e) => setTool(e.target.value)}
-                aria-label="Which tool"
-              >
-                {RULE_TOOLS.map((name) => (
-                  <option key={name} value={name}>
-                    {name === "*" ? "every tool" : name}
-                  </option>
-                ))}
-              </select>
+                onChange={setTool}
+                ariaLabel="Which tool"
+                options={RULE_TOOLS.map((name) => ({
+                  value: name,
+                  label: name === "*" ? "every tool" : name,
+                }))}
+              />
 
               <input
                 className="figy-input"

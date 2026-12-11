@@ -4678,109 +4678,6 @@
   color: #111827;
 }
 
-/* ── Editor settings ────────────────────────────────────────────────────────
-   An overlay inside the editor rather than a page in the app's Settings
-   dialog: these are judged by reading the code next to them, which needs the
-   code still on screen. */
-
-.editor-settings {
-  background: #1a1e24;
-  border: 1px solid #353b44;
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
-}
-
-.editor-settings-header {
-  background: rgba(255, 255, 255, 0.03);
-  border-bottom: 1px solid #2a2f37;
-  color: #e6edf3;
-}
-
-.editor-settings-title {
-  color: #6e7681;
-}
-
-/*
-  The tab rail. Its own ground rather than the panel's, so the boundary between
-  "where you are" and "what you are changing" is legible without a rule.
-*/
-.editor-settings-sidebar {
-  background: rgba(0, 0, 0, 0.16);
-  border-right: 1px solid #2a2f37;
-}
-
-.editor-settings-tab {
-  color: #8b949e;
-  text-align: left;
-  background: transparent;
-  border: 0;
-  cursor: pointer;
-  transition: background 120ms ease, color 120ms ease;
-}
-
-.editor-settings-tab:hover {
-  background: rgba(255, 255, 255, 0.05);
-  color: #c9d1d9;
-}
-
-.editor-settings-tab.active {
-  background: rgba(99, 102, 241, 0.18);
-  color: #e6edf3;
-  font-weight: 500;
-}
-
-.editor-settings-panel-head {
-  color: #e6edf3;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
-}
-
-.editor-settings-subhead {
-  color: #6e7681;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
-}
-
-.editor-settings-section + .editor-settings-section {
-  border-top: 1px solid rgba(255, 255, 255, 0.05);
-  margin-top: 4px;
-}
-
-.editor-settings-row {
-  color: #c9d1d9;
-  border-radius: 4px;
-}
-
-.editor-settings-row:hover {
-  background: rgba(255, 255, 255, 0.03);
-}
-
-.editor-settings-hint {
-  color: #6e7681;
-}
-
-.editor-settings-input,
-.editor-settings-select {
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid #353b44;
-  color: #e6edf3;
-  outline: none;
-  font-family: inherit;
-  transition: border-color 0.12s ease;
-}
-
-.editor-settings-input:focus,
-.editor-settings-select:focus {
-  border-color: #6366f1;
-}
-
-.editor-settings-input::placeholder {
-  color: #5d636e;
-}
-
-/* Wide enough for "Match the terminal" without the row reflowing when the
-   value changes to "14px". */
-.editor-settings-select {
-  max-width: 160px;
-}
-
 /* ── Find and replace ───────────────────────────────────────────────────────
    The panel CodeMirror reserves the row for, filled in by `FindPanel`. The
    host has no look of its own; everything visible is below it. */
@@ -6068,19 +5965,6 @@
   background: rgba(99, 102, 241, 0.2);
 }
 
-.editor-diff-style {
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid #353b44;
-  color: #c9d1d9;
-  padding: 1px 4px;
-  outline: none;
-  font-family: inherit;
-}
-
-.editor-diff-style:focus {
-  border-color: #6366f1;
-}
-
 /* ── Diff body ──────────────────────────────────────────────────────────────
    The five presets differ in what they *show*, not only in colour, so each
    sets a handful of custom properties and the structural rules below read
@@ -6316,81 +6200,6 @@
 
 
 /* ── Light theme: settings, find, go to line, git ───────────────────────── */
-
-.light .editor-settings {
-  background: #ffffff;
-  border-color: #e2e5eb;
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.16);
-}
-
-.light .editor-settings-header {
-  background: #f7f8fa;
-  border-bottom-color: #e2e5eb;
-  color: #111827;
-}
-
-.light .editor-settings-title,
-.light .editor-settings-hint {
-  color: #9ca3af;
-}
-
-.light .editor-settings-section + .editor-settings-section {
-  border-top-color: #eceef2;
-}
-
-.light .editor-settings-sidebar {
-  background: #f7f8fa;
-  border-right-color: #e2e5eb;
-}
-
-.light .editor-settings-tab {
-  color: #6b7280;
-}
-
-.light .editor-settings-tab:hover {
-  background: rgba(0, 0, 0, 0.045);
-  color: #24292f;
-}
-
-.light .editor-settings-tab.active {
-  background: rgba(79, 70, 229, 0.12);
-  color: #111827;
-}
-
-.light .editor-settings-panel-head {
-  color: #111827;
-  border-bottom-color: #eceef2;
-}
-
-.light .editor-settings-subhead {
-  color: #9ca3af;
-  border-bottom-color: #eceef2;
-}
-
-.light .editor-settings-row {
-  color: #374151;
-}
-
-.light .editor-settings-row:hover {
-  background: rgba(0, 0, 0, 0.03);
-}
-
-.light .editor-settings-input,
-.light .editor-settings-select {
-  background: #ffffff;
-  border-color: #e2e5eb;
-  color: #1a1d27;
-}
-
-.light .editor-settings-input:focus,
-.light .editor-settings-select:focus {
-  border-color: #4f46e5;
-}
-
-.light .editor-settings-input::placeholder {
-  color: #9ca3af;
-}
-
 
 .light .editor-find-host {
   background: rgba(0, 0, 0, 0.015);
@@ -6897,17 +6706,6 @@
   background: rgba(79, 70, 229, 0.12);
 }
 
-.light .editor-diff-style {
-  background: #ffffff;
-  border-color: #e2e5eb;
-  color: #374151;
-}
-
-.light .editor-diff-style:focus {
-  border-color: #4f46e5;
-}
-
-
 /* ─── Language server ─────────────────────────────────────────────────────── */
 
 /*
@@ -6960,65 +6758,6 @@
   }
 }
 
-/*
-  "Set path", which has to look like an offer.
-
-  As a plain text button it was indistinguishable from Restart beside it and
-  from the hint text it sits on, so the one control that rescues a server the
-  editor cannot find was the least visible thing in the row. It gets the
-  editor's accent and a pencil: a tinted chip reads as "you can change this"
-  where grey text reads as a label.
-*/
-.editor-lsp-pathbtn {
-  color: #a5b4fc;
-  background: rgba(99, 102, 241, 0.14);
-  border: 1px solid rgba(99, 102, 241, 0.28);
-  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
-}
-
-.editor-lsp-pathbtn:hover {
-  background: rgba(99, 102, 241, 0.26);
-  border-color: rgba(99, 102, 241, 0.5);
-  color: #e0e7ff;
-}
-
-/* Once a path has been set it is a *state*, not an invitation — amber, the
-   same colour this editor uses everywhere for "you changed something". */
-.editor-lsp-pathbtn.is-set {
-  color: #e3b341;
-  background: rgba(210, 153, 34, 0.16);
-  border-color: rgba(210, 153, 34, 0.32);
-}
-
-.editor-lsp-pathbtn.is-set:hover {
-  background: rgba(210, 153, 34, 0.26);
-  border-color: rgba(210, 153, 34, 0.5);
-  color: #f0c674;
-}
-
-.light .editor-lsp-pathbtn {
-  color: #4338ca;
-  background: rgba(79, 70, 229, 0.1);
-  border: 1px solid rgba(79, 70, 229, 0.22);
-}
-
-.light .editor-lsp-pathbtn:hover {
-  background: rgba(79, 70, 229, 0.18);
-  border-color: rgba(79, 70, 229, 0.4);
-  color: #3730a3;
-}
-
-.light .editor-lsp-pathbtn.is-set {
-  color: #7a5200;
-  background: rgba(154, 103, 0, 0.12);
-  border-color: rgba(154, 103, 0, 0.28);
-}
-
-.light .editor-lsp-pathbtn.is-set:hover {
-  background: rgba(154, 103, 0, 0.2);
-  border-color: rgba(154, 103, 0, 0.45);
-}
-
 /* The chip on a row whose path was set by hand, matching that button. */
 .editor-lsp-chip.is-custom {
   color: #e3b341;
@@ -7028,17 +6767,6 @@
 .light .editor-lsp-chip.is-custom {
   color: #7a5200;
   background: rgba(154, 103, 0, 0.14);
-}
-
-/* The add-a-server form, set apart from the rows above it. */
-.editor-lsp-add {
-  background: rgba(255, 255, 255, 0.03);
-  border: 1px solid #2a2f37;
-}
-
-.light .editor-lsp-add {
-  background: rgba(0, 0, 0, 0.02);
-  border: 1px solid #e2e5eb;
 }
 
 .editor-lsp-chip {
@@ -7068,18 +6796,6 @@
 }
 
 /*
-  A server that isn't installed is still listed — that is the point — but it is
-  dimmed, so the eye goes to the rows that can actually do something.
-*/
-.editor-settings-row.is-unavailable {
-  opacity: 0.62;
-}
-
-.editor-settings-row.is-unavailable:hover {
-  opacity: 1;
-}
-
-/*
   A claim about the row it sits beside — "Recommended" on the interpreter that
   actually resolves the project's imports. With three Pythons listed and no
   guidance, the right one is indistinguishable from two wrong ones.
@@ -7096,54 +6812,6 @@
 .light .editor-status-option-badge {
   color: #15803d;
   background: rgba(22, 163, 74, 0.12);
-}
-
-/* The search box above the server table. */
-.editor-lsp-search-icon {
-  position: absolute;
-  left: 7px;
-  top: 50%;
-  transform: translateY(-50%);
-  color: #6e7681;
-  pointer-events: none;
-}
-
-.editor-lsp-search-clear {
-  position: absolute;
-  right: 5px;
-  top: 50%;
-  transform: translateY(-50%);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 15px;
-  height: 15px;
-  border: 0;
-  border-radius: 3px;
-  background: transparent;
-  color: #8b949e;
-  cursor: pointer;
-}
-
-.editor-lsp-search-clear:hover {
-  background: rgba(255, 255, 255, 0.09);
-  color: #e6edf3;
-}
-
-.light .editor-lsp-search-icon {
-  color: #9ca3af;
-}
-
-.light .editor-lsp-search-clear:hover {
-  background: rgba(0, 0, 0, 0.07);
-  color: #24292f;
-}
-
-.editor-lsp-servers code {
-  font-size: 10px;
-  background: rgba(255, 255, 255, 0.06);
-  border-radius: 3px;
-  padding: 0 3px;
 }
 
 /* --- Tooltips ------------------------------------------------------------ */
@@ -7450,7 +7118,6 @@
   background: rgba(220, 38, 38, 0.12);
 }
 
-.light .editor-lsp-servers code,
 .light .cm-lsp-doc code,
 .light .cm-lsp-doc-code {
   background: rgba(0, 0, 0, 0.05);
@@ -16027,6 +15694,13 @@ a.figy-view-page-url:hover {
 /* ─── /rewind and /model ─────────────────────────────────────────────────── */
 
 .figy-button {
+  /* A row, because half of these carry an icon in front of the word.
+     Left inline, the glyph sits on the text baseline rather than on the
+     cap height and the button reads as two things that missed. */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   height: 28px;
   padding: 0 13px;
   border: 1px solid var(--ft-border);
@@ -16075,6 +15749,18 @@ a.figy-view-page-url:hover {
   background: var(--ft-accent-hover);
 }
 
+/* For a button that belongs to a row rather than to the page: Restart
+   beside one of twenty-four servers. At full size those rows are a
+   column of buttons with a server name in front of each. */
+.figy-button.small {
+  gap: 4px;
+  height: 21px;
+  padding: 0 7px;
+  border-radius: 5px;
+  font-size: 10.5px;
+  font-weight: 500;
+}
+
 /* No border and no fill: an action that is available and is not one of
    the decisions — Reset, beside three buttons that all do something. */
 .figy-button.ghost {
@@ -16087,6 +15773,38 @@ a.figy-view-page-url:hover {
 .figy-button.ghost:hover:not(:disabled) {
   background: rgba(255, 255, 255, 0.06);
   color: var(--ft-text);
+}
+
+/*
+  An offer rather than a plain action: "Set path", on a server row.
+
+  As a plain button it was indistinguishable from Restart beside it and
+  from the hint it sits on, so the one control that rescues a server the
+  editor cannot find was the least visible thing in the row. Tinted, it
+  reads as "you can change this". Amber once a path has been set,
+  because by then it is a state and not an invitation.
+*/
+.figy-button.tint {
+  border-color: rgb(var(--ft-accent-rgb) / 0.3);
+  background: rgb(var(--ft-accent-rgb) / 0.14);
+  color: var(--ft-accent);
+}
+
+.figy-button.tint:hover:not(:disabled) {
+  border-color: rgb(var(--ft-accent-rgb) / 0.55);
+  background: rgb(var(--ft-accent-rgb) / 0.24);
+  color: var(--ft-text);
+}
+
+.figy-button.tint.set {
+  border-color: rgb(227 179 65 / 0.34);
+  background: rgb(227 179 65 / 0.16);
+  color: var(--figy-amber);
+}
+
+.figy-button.tint.set:hover:not(:disabled) {
+  border-color: rgb(227 179 65 / 0.55);
+  background: rgb(227 179 65 / 0.26);
 }
 
 /* Red on hover rather than red always: a row of warnings is a row
@@ -18343,9 +18061,16 @@ a.figy-view-page-url:hover {
   cursor: pointer;
 }
 
+/*
+  Brighter, not filled.
+
+  A tinted band behind the words said "this row is a thing you press",
+  which it is — but so is the box at the front of it, and the box says
+  it without painting a strip across the pane every time the pointer
+  crosses a form. The text and the box's own border carry the hover.
+*/
 .figy-settings-row:hover,
 .figy-settings-row:focus-visible {
-  background: rgba(255, 255, 255, 0.06);
   color: var(--ft-text);
   outline: none;
 }
@@ -18388,6 +18113,22 @@ a.figy-view-page-url:hover {
 
 .figy-settings-label {
   flex: none;
+}
+
+/* A switch with its ⓘ beside it. The icon sits outside the button
+   because a thing to hover inside a thing to press is a click that does
+   the wrong one of the two. */
+.figy-toggle-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* Beside the label, not at the far edge of the pane. The switch is
+   `width: 100%` everywhere else, which put the ⓘ a hand's width from
+   the words it explains. Here it takes only the room it needs. */
+.figy-toggle-row > .figy-settings-row {
+  width: auto;
 }
 
 /* The current value, right-aligned and quiet: the row says what the
@@ -18645,8 +18386,6 @@ a.figy-view-page-url:hover {
   background: rgba(15, 17, 23, 0.06);
 }
 
-.light .figy-settings-row:hover,
-.light .figy-settings-row:focus-visible,
 .light .figy-status-right.on {
   background: rgba(15, 17, 23, 0.06);
 }
@@ -19065,37 +18804,262 @@ a.figy-view-page-url:hover {
 */
 
 /*
-  A select that matches the text box beside it.
+  A list to choose from, drawn by us rather than by the operating system.
 
-  `appearance: none` and a drawn caret rather than the platform's own:
-  a native select next to `figy-input` is a different height, a different
-  radius and a different border on all three platforms, and a row of
-  controls that do not line up is the thing that reads as unfinished.
+  A native `<select>` next to `figy-input` is a different height, a
+  different radius and a different border on all three platforms, it
+  paints its menu in the system font at the system size, and it has
+  nowhere to put a word of explanation beside an option. The button
+  below matches the text box it sits next to, and the menu matches the
+  window.
+
+  `min-width` so a one-word value is not a stub of a control, and so the
+  button does not jump about as the value changes — a native select is
+  as wide as its longest option and nothing else here is.
 */
 .figy-select {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 92px;
+  max-width: 100%;
   height: 29px;
-  padding: 0 24px 0 9px;
+  padding: 0 8px 0 9px;
   border: 1px solid var(--ft-border);
   border-radius: 7px;
-  background-color: var(--ft-bg);
-  background-image: linear-gradient(45deg, transparent 50%, var(--ft-text-muted) 50%),
-    linear-gradient(135deg, var(--ft-text-muted) 50%, transparent 50%);
-  background-position: calc(100% - 13px) 13px, calc(100% - 9px) 13px;
-  background-size: 4px 4px, 4px 4px;
-  background-repeat: no-repeat;
+  background: var(--ft-bg);
   color: var(--ft-text);
+  font-family: inherit;
   font-size: 12px;
+  text-align: left;
+  cursor: pointer;
   outline: none;
-  appearance: none;
-  transition: border-color 0.12s ease;
+  transition: border-color 0.12s ease, box-shadow 0.12s ease;
 }
 
-.figy-select:hover:not(:focus) {
+/*
+  Only in a form, where the column it sits in is as wide as the pane.
+
+  `align-self` on the control itself was wrong in the one place it is
+  not in a form: a toolbar is `align-items: center`, and a picker that
+  insists on `flex-start` hangs off the top of a 30px row looking like
+  it is missing a margin.
+*/
+.figy-field-main > .figy-select {
+  align-self: flex-start;
+}
+
+.figy-select:hover {
   border-color: var(--ft-text-muted);
 }
 
-.figy-select:focus {
+.figy-select:focus-visible {
+  border-color: rgb(var(--ft-accent-rgb) / 0.6);
+  box-shadow: 0 0 0 3px rgb(var(--ft-accent-rgb) / 0.12);
+}
+
+/* Open, the button is part of the menu and says so. */
+.figy-select[data-open] {
   border-color: var(--ft-accent);
+}
+
+/* In a toolbar, where it sits among 10px labels rather than among the
+   text boxes of a form. */
+.figy-select.small {
+  gap: 4px;
+  min-width: 72px;
+  height: 20px;
+  padding: 0 5px 0 6px;
+  border-radius: 5px;
+  font-size: 10.5px;
+}
+
+.figy-select-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.figy-select-caret {
+  flex: none;
+  color: var(--ft-text-muted);
+}
+
+/*
+  The menu, in a portal and positioned from the button.
+
+  These sit inside dialogs several clipping scrollers deep, and a menu
+  drawn in place is cut off at the bottom edge of a 29px row.
+  `--button-width` is Headless UI's own measurement of the button, so a
+  wide control does not get a narrow list under it.
+*/
+.figy-select-menu {
+  z-index: 1000;
+  min-width: var(--button-width, 120px);
+  max-height: 290px;
+  overflow: hidden auto;
+  padding: 4px;
+  border: 1px solid var(--ft-border);
+  border-radius: 9px;
+  background: var(--ft-surface);
+  box-shadow: 0 14px 34px -10px rgba(0, 0, 0, 0.6);
+  font-family: var(--figy-mono);
+  font-size: 12px;
+  outline: none;
+}
+
+.figy-select-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  color: var(--ft-text-secondary);
+  cursor: pointer;
+}
+
+/* Hover and keyboard are one state, which is what keeps the mouse and
+   the arrow keys from disagreeing about where you are. */
+.figy-select-option[data-focus] {
+  background: rgb(var(--ft-accent-rgb) / 0.16);
+  color: var(--ft-text);
+}
+
+.figy-select-option-label {
+  flex: 1;
+  min-width: 0;
+}
+
+.figy-select-option-hint {
+  color: var(--ft-text-muted);
+  font-size: 10.5px;
+}
+
+/* Kept in the layout whether or not it is shown: a tick that takes its
+   room only when ticked shifts every label as the choice moves. */
+.figy-select-tick {
+  flex: none;
+  color: var(--ft-accent);
+  visibility: hidden;
+}
+
+.figy-select-option[data-selected] .figy-select-tick {
+  visibility: visible;
+}
+
+/* ─── A search inside a page ─────────────────────────────────────────────── */
+
+/* Not the rail's search, which looks for a setting. This one narrows a
+   list that is already on screen — the language servers — so it is the
+   page's own text box with the icon laid over it. */
+.figy-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.figy-search .figy-input {
+  padding-left: 27px;
+  padding-right: 26px;
+}
+
+.figy-search-icon {
+  position: absolute;
+  left: 9px;
+  color: var(--ft-text-muted);
+  pointer-events: none;
+}
+
+.figy-search-clear {
+  position: absolute;
+  right: 6px;
+  display: flex;
+  padding: 2px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ft-text-muted);
+  cursor: pointer;
+}
+
+.figy-search-clear:hover {
+  color: var(--ft-text);
+}
+
+/* ─── The language-server table ──────────────────────────────────────────── */
+
+.figy-lsp-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.figy-lsp-list code {
+  padding: 0 3px;
+  border-radius: 3px;
+  background: var(--figy-well);
+  font-family: var(--figy-mono);
+  font-size: 10.5px;
+}
+
+.figy-lsp-row {
+  padding: 7px 2px;
+}
+
+.figy-lsp-row + .figy-lsp-row {
+  border-top: 1px solid var(--ft-border-subtle);
+}
+
+/* A server that isn't installed is still listed — that is the point —
+   but it is dimmed, so the eye goes to the rows that can do something.
+   It comes back on hover, because the install line is in it. */
+.figy-lsp-row.missing {
+  opacity: 0.62;
+}
+
+.figy-lsp-row.missing:hover {
+  opacity: 1;
+}
+
+.figy-lsp-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.figy-lsp-name {
+  min-width: 0;
+  color: var(--ft-text);
+  font-size: 11.5px;
+}
+
+/* Indented to the row's name, under the checkbox rather than beside it. */
+.figy-lsp-path {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  padding-left: 22px;
+}
+
+.figy-lsp-where {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 4px;
+  padding-left: 22px;
+  word-break: break-all;
+}
+
+/* The add-a-server form, set apart from the rows above it. */
+.figy-lsp-add {
+  margin-top: 10px;
+  padding: 12px;
+  border: 1px solid var(--ft-border-subtle);
+  border-radius: 9px;
+  background: var(--figy-well);
 }
 
 /* Three states, three colours, and the word as well as the colour: a chip

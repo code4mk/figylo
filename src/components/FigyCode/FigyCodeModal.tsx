@@ -1411,7 +1411,7 @@ export function FigyCodeModal({
           aria-expanded={dialog === "settings"}
         >
           <Settings2 size={11} className="shrink-0" />
-          <span>Harness</span>
+          <span>Settings</span>
         </button>
 
 {/*

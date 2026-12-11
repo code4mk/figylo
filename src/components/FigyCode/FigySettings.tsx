@@ -1,10 +1,15 @@
 /**
  * Settings, as a dialog over the window.
  *
- * Four pages in two groups, a search box over the rail, and a footer
+ * Five pages in two groups, a search box over the rail, and a footer
  * that knows whether anything has changed. The transcript stays
  * visible underneath on purpose: changing a setting is a thing you do
  * *to* a conversation, not instead of it.
+ *
+ * The rail, the pages' headings, the fields and the switches are
+ * `FigyFields`, which the editor's own settings draw from as well. What
+ * is left in this file is what is actually the harness's: which pages
+ * there are, what is on them, and the draft below.
  *
  * ## Why it reads the way it does
  *
@@ -39,25 +44,31 @@ import {
   type ReactNode,
 } from "react";
 import {
-  Check,
   ChevronRight,
   Cpu,
   Database,
   Globe,
   Plus,
-  Search,
   ShieldCheck,
   Split,
   Trash2,
-  X,
 } from "lucide-react";
 import { RulesEditor } from "./FigyPermissions";
 import { Dialog, Hint } from "./FigyDialog";
 import {
-  formatCost,
-  formatTokens,
-  typedNumber,
-} from "../../services/figycode-blocks";
+  Callout,
+  Field,
+  NumberField,
+  PageHead,
+  Row,
+  SectionHead,
+  Select,
+  SettingsRail,
+  Toggle,
+  type SettingsEntry,
+  type SettingsPage,
+} from "./FigyFields";
+import { formatCost, formatTokens } from "../../services/figycode-blocks";
 import {
   atlasEstimate,
   atlasCancelEmbedding,
@@ -88,18 +99,7 @@ import {
 
 type Tab = "models" | "picker" | "web" | "atlas" | "permissions";
 
-type Group = "Agent" | "Tools";
-
-type Page = {
-  id: Tab;
-  group: Group;
-  label: string;
-  icon: typeof Cpu;
-  /** One line under the heading. Any longer and it belongs in a Hint. */
-  blurb: string;
-};
-
-const PAGES: Page[] = [
+const PAGES: SettingsPage<Tab>[] = [
   {
     id: "models",
     group: "Agent",
@@ -137,21 +137,9 @@ const PAGES: Page[] = [
   },
 ];
 
-const GROUPS: Group[] = ["Agent", "Tools"];
-
-/**
- * What search looks through.
- *
- * An index rather than a walk of the rendered page, for the reason
- * every settings search is an index: half of what somebody types is a
- * word the screen does not contain. Nobody searches for "Price per
- * Mtok" — they search for *cost*, or *billing*, or the provider's
- * name. `anchor` matches a `data-setting` attribute below; a stale one
- * is visible, because the result opens the page and nothing flashes.
- */
-type Entry = { tab: Tab; label: string; anchor: string; words: string };
-
-const INDEX: Entry[] = [
+/** What search looks through. A stale `anchor` is visible, because the
+    result opens the page and then nothing flashes. */
+const INDEX: SettingsEntry<Tab>[] = [
   {
     tab: "models",
     label: "Models and endpoints",
@@ -288,71 +276,6 @@ function sameModels(a: ProviderModel[], b: ProviderModel[]): boolean {
 
 /* ─── Pieces ──────────────────────────────────────────────────────────────── */
 
-/** A line the page states rather than whispers. Used for money and for
-    anything that is a prerequisite rather than an explanation. */
-function Callout({ children, tone }: { children: ReactNode; tone?: "warn" }) {
-  return <div className={`figy-callout ${tone ?? ""}`}>{children}</div>;
-}
-
-/**
- * A label in its own column, the control in the next one.
- *
- * Label-above-box reads fine as one field and badly as nine: every
- * label starts at a different left edge, so there is no column for the
- * eye to run down and no way to see which boxes are still empty. The
- * wrapper exists so a note can sit under the box rather than under the
- * label.
- */
-function Field({
-  label,
-  value,
-  onChange,
-  placeholder,
-  hint,
-  note,
-  anchor,
-  flash,
-  onSubmit,
-}: {
-  label: string;
-  value: string;
-  onChange: (value: string) => void;
-  placeholder: string;
-  /** The explanation, behind an ⓘ. */
-  hint?: ReactNode;
-  /** The rare line that has to be on screen — an error, mostly. */
-  note?: ReactNode;
-  anchor?: string;
-  flash?: boolean;
-  onSubmit?: () => void;
-}) {
-  return (
-    <label className={`figy-field${flash ? " hit" : ""}`} data-setting={anchor}>
-      <span className="figy-field-label">
-        <span className="truncate">{label}</span>
-        {hint && <Hint>{hint}</Hint>}
-      </span>
-      <span className="figy-field-main">
-        <input
-          className="figy-input"
-          value={value}
-          placeholder={placeholder}
-          spellCheck={false}
-          onChange={(e) => onChange(e.target.value)}
-          onPaste={(e) => e.stopPropagation()}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && onSubmit) {
-              e.preventDefault();
-              onSubmit();
-            }
-          }}
-        />
-        {note && <span className="figy-field-hint">{note}</span>}
-      </span>
-    </label>
-  );
-}
-
 /**
  * The thresholds offered, inside the band the backend holds them to.
  *
@@ -392,104 +315,6 @@ function compactionNote(percent: number | null, model?: ProviderModel): string {
   return `${model.label.trim() || model.model} · ${formatTokens(
     model.contextWindow
   )} window → summarises at about ${formatTokens(at)} tokens.`;
-}
-
-/**
- * A number field that holds what was typed, not what it parses to.
- *
- * The arithmetic is in `typedNumber`; what needs a component is that
- * the text is state while the field is mounted and the parsed value is
- * pushed up on every keystroke. Stacked, because these only appear
- * inside a group whose own label is the one that matters.
- */
-function NumberField({
-  label,
-  value,
-  placeholder,
-  onChange,
-}: {
-  label: string;
-  value: number | undefined;
-  placeholder: string;
-  onChange: (n: number | undefined) => void;
-}) {
-  const [text, setText] = useState(value == null ? "" : String(value));
-
-  return (
-    <label className="figy-field narrow">
-      <span className="figy-field-label">{label}</span>
-      <input
-        className="figy-input"
-        value={text}
-        placeholder={placeholder}
-        inputMode="decimal"
-        spellCheck={false}
-        onChange={(e) => {
-          const next = typedNumber(e.target.value);
-          // A keystroke that cannot be part of a number changes
-          // nothing — what was there stays there.
-          if (!next) return;
-          setText(next.text);
-          onChange(next.value);
-        }}
-        onPaste={(e) => e.stopPropagation()}
-      />
-    </label>
-  );
-}
-
-/** A switch drawn as the box it is, rather than a tick floating in space. */
-function Toggle({
-  on,
-  label,
-  note,
-  onClick,
-}: {
-  on: boolean;
-  label: string;
-  note?: string;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={on}
-      className={`figy-settings-row ${on ? "on" : ""}`}
-      onClick={onClick}
-    >
-      <span className="figy-settings-icon">{on ? <Check size={11} strokeWidth={3} /> : null}</span>
-      <span className="figy-settings-label">{label}</span>
-      {note && <span className="figy-settings-value dim">{note}</span>}
-    </button>
-  );
-}
-
-/** A section heading, with its explanation behind an ⓘ. */
-function SectionHead({ title, hint }: { title: string; hint?: ReactNode }) {
-  return (
-    <div className="figy-dialog-section-head">
-      {title}
-      {hint && <Hint>{hint}</Hint>}
-    </div>
-  );
-}
-
-/** Where you are, at the top of where you are. A rail selection is a few
-    per cent of tint seen out of the corner of the eye; it is not a
-    heading, and a screenshot of this pane used to be unidentifiable. */
-function PageHead({ page }: { page: Page }) {
-  return (
-    <header className="figy-page-head">
-      <div className="figy-page-crumb">
-        {page.group}
-        <ChevronRight size={10} />
-        {page.label}
-      </div>
-      <h2 className="figy-page-title">{page.label}</h2>
-      <p className="figy-page-blurb">{page.blurb}</p>
-    </header>
-  );
 }
 
 /* ─── Figy Atlas ──────────────────────────────────────────────────────────── */
@@ -1231,30 +1056,6 @@ export function SettingsDialog({
     if (editing === id) setEditing(null);
   };
 
-  /* ─── Search ─────────────────────────────────────────────────────────────── */
-
-  /** Every page, with whichever of its settings match. A page whose own
-      name matches is kept whole: somebody who types "atlas" wants the
-      page, not a list of the four things on it. */
-  const rail = useMemo(() => {
-    const needle = query.trim().toLowerCase();
-    return PAGES.map((page) => {
-      if (!needle) return { page, hits: [] as Entry[], shown: true };
-      const byName = `${page.group} ${page.label} ${page.blurb}`.toLowerCase().includes(needle);
-      const hits = INDEX.filter(
-        (entry) =>
-          entry.tab === page.id &&
-          `${entry.label} ${entry.words}`.toLowerCase().includes(needle)
-      );
-      return { page, hits: byName ? [] : hits, shown: byName || hits.length > 0 };
-    }).filter((row) => row.shown);
-  }, [query]);
-
-  const goTo = (entry: Entry) => {
-    setTab(entry.tab);
-    setFlash(entry.anchor);
-  };
-
   const page = PAGES.find((one) => one.id === tab) ?? PAGES[0];
 
   /* ─── Small helpers ──────────────────────────────────────────────────────── */
@@ -1468,76 +1269,56 @@ export function SettingsDialog({
                                 : "Required before this model can be used."
                             )}
 
-                            <div className="figy-field-row">
-                              <span className="figy-field-label">
-                                <span className="truncate">Price per Mtok</span>
-                                <Hint>
-                                  Dollars per million tokens, used only for what the status
-                                  bar claims a turn cost — nobody is charged from here.
-                                  Cached input is usually a tenth of input, which is why the
-                                  hit rate is worth watching.
-                                </Hint>
+                            <Row
+                              label="Price per Mtok"
+                              hint="Dollars per million tokens, used only for what the status bar claims a turn cost — nobody is charged from here. Cached input is usually a tenth of input, which is why the hit rate is worth watching."
+                            >
+                              <span className="figy-field-group">
+                                {number("input", one.inputPrice, (n) =>
+                                  change(one.id, { inputPrice: n })
+                                )}
+                                {number("cached", one.cachedPrice, (n) =>
+                                  change(one.id, { cachedPrice: n })
+                                )}
+                                {number("output", one.outputPrice, (n) =>
+                                  change(one.id, { outputPrice: n })
+                                )}
                               </span>
-                              <span className="figy-field-main">
-                                <span className="figy-field-group">
-                                  {number("input", one.inputPrice, (n) =>
-                                    change(one.id, { inputPrice: n })
-                                  )}
-                                  {number("cached", one.cachedPrice, (n) =>
-                                    change(one.id, { cachedPrice: n })
-                                  )}
-                                  {number("output", one.outputPrice, (n) =>
-                                    change(one.id, { outputPrice: n })
-                                  )}
-                                </span>
-                              </span>
-                            </div>
+                            </Row>
 
-                            <div className="figy-field-row">
-                              <span className="figy-field-label">
-                                <span className="truncate">Window, temp.</span>
-                                <Hint>
-                                  Nothing on the wire reports the context window, so without
-                                  it nothing can say how close a conversation is to its
-                                  limit — or when to compact.
-                                </Hint>
+                            <Row
+                              label="Window, temp."
+                              hint="Nothing on the wire reports the context window, so without it nothing can say how close a conversation is to its limit — or when to compact."
+                            >
+                              <span className="figy-field-group">
+                                {number(
+                                  "context, tokens",
+                                  one.contextWindow,
+                                  (n) => change(one.id, { contextWindow: n }),
+                                  "200000"
+                                )}
+                                {number(
+                                  "temperature",
+                                  one.temperature,
+                                  (n) => change(one.id, { temperature: n }),
+                                  "default"
+                                )}
                               </span>
-                              <span className="figy-field-main">
-                                <span className="figy-field-group">
-                                  {number(
-                                    "context, tokens",
-                                    one.contextWindow,
-                                    (n) => change(one.id, { contextWindow: n }),
-                                    "200000"
-                                  )}
-                                  {number(
-                                    "temperature",
-                                    one.temperature,
-                                    (n) => change(one.id, { temperature: n }),
-                                    "default"
-                                  )}
-                                </span>
-                              </span>
-                            </div>
+                            </Row>
 
                             {/* A claim about the model, not a preference.
                                 Off is the safe default: sending a picture
                                 to a model that cannot read one comes back
                                 as a 400 after the screenshot has been
                                 attached and the question typed. */}
-                            <div className="figy-field-row">
-                              <span className="figy-field-label">
-                                <span className="truncate">Images</span>
-                              </span>
-                              <span className="figy-field-main">
-                                <Toggle
-                                  on={!!one.vision}
-                                  label="Reads images"
-                                  note={one.vision ? "attachable" : "will be refused"}
-                                  onClick={() => change(one.id, { vision: !one.vision })}
-                                />
-                              </span>
-                            </div>
+                            <Row label="Images">
+                              <Toggle
+                                on={!!one.vision}
+                                label="Reads images"
+                                note={one.vision ? "attachable" : "will be refused"}
+                                onClick={() => change(one.id, { vision: !one.vision })}
+                              />
+                            </Row>
                           </div>
                         </td>
                       </tr>
@@ -1561,61 +1342,39 @@ export function SettingsDialog({
       >
         <SectionHead title="Limits" />
         <div className="figy-form">
-          <div className="figy-field-row">
-            <span className="figy-field-label">
-              <span className="truncate">Cap per conversation</span>
-              <Hint>
-                Checked before each request rather than reported after one: the point of a
-                ceiling is not to record the overspend but to not make it. An agent
-                looping on a broken test spends real money fast. Blank means none.
-              </Hint>
+          <Row
+            label="Cap per conversation"
+            hint="Checked before each request rather than reported after one: the point of a ceiling is not to record the overspend but to not make it. An agent looping on a broken test spends real money fast. Blank means none."
+          >
+            <span className="figy-field-group">
+              {number("dollars", budget, setBudget, "none")}
             </span>
-            <span className="figy-field-main">
-              <span className="figy-field-group">
-                {number("dollars", budget, setBudget, "none")}
-              </span>
-            </span>
-          </div>
+          </Row>
 
-          <div className="figy-field-row">
-            <span className="figy-field-label">
-              <span className="truncate">Summarise at</span>
-              <Hint>
-                Late and once, rather than trimming as it goes: every compaction rewrites
-                the whole prefix, so one at 85% beats three at 50%. A share of the window
-                rather than a number of tokens, because the model can be changed from the
-                list above and 400k against a 200k model is a line that is never reached.
-              </Hint>
-            </span>
-            <span className="figy-field-main">
-              <span className="figy-field-group">
-                <select
-                  className="figy-select"
-                  value={compact === null ? "off" : String(compact)}
-                  onChange={(e) =>
-                    setCompact(e.target.value === "off" ? null : Number(e.target.value))
-                  }
-                  aria-label="When to summarise the conversation"
-                >
-                  <option value="off">never — let it fill up</option>
-                  {COMPACT_CHOICES.map((percent) => (
-                    <option key={percent} value={percent}>
-                      {percent}% of the window
-                    </option>
-                  ))}
-                </select>
-              </span>
-              {/*
-                The arithmetic for the model that is actually chosen.
-                A percentage is the right thing to store and the wrong
-                thing to read: nobody holds 85% of 400,000 in their
-                head, and the figure that matters is the one in tokens.
-              */}
-              <span className="figy-field-hint">
-                {compactionNote(compact, models.find((one) => one.id === active))}
-              </span>
-            </span>
-          </div>
+          <Row
+            label="Summarise at"
+            hint="Late and once, rather than trimming as it goes: every compaction rewrites the whole prefix, so one at 85% beats three at 50%. A share of the window rather than a number of tokens, because the model can be changed from the list above and 400k against a 200k model is a line that is never reached."
+            /*
+              The arithmetic for the model that is actually chosen. A
+              percentage is the right thing to store and the wrong thing
+              to read: nobody holds 85% of 400,000 in their head, and the
+              figure that matters is the one in tokens.
+            */
+            note={compactionNote(compact, models.find((one) => one.id === active))}
+          >
+            <Select
+              value={compact === null ? "off" : String(compact)}
+              onChange={(chosen) => setCompact(chosen === "off" ? null : Number(chosen))}
+              ariaLabel="When to summarise the conversation"
+              options={[
+                { value: "off", label: "never — let it fill up" },
+                ...COMPACT_CHOICES.map((percent) => ({
+                  value: String(percent),
+                  label: `${percent}% of the window`,
+                })),
+              ]}
+            />
+          </Row>
         </div>
       </div>
     </>
@@ -1657,90 +1416,77 @@ export function SettingsDialog({
               : "From console.typesafe.ai/keys. Without one the model picks for itself."
           )}
 
-          <div className="figy-field-row">
-            <span className="figy-field-label">
-              <span className="truncate">Picker and price</span>
-              <Hint>
-                What the picker charges, so its share lands in the ledger under the turn
-                that paid it. Blank uses the published figures — which is the one thing
-                about a price in a binary that is certainly out of date.
-              </Hint>
+          <Row
+            label="Picker and price"
+            hint="What the picker charges, so its share lands in the ledger under the turn that paid it. Blank uses the published figures — which is the one thing about a price in a binary that is certainly out of date."
+          >
+            <span className="figy-field-group">
+              <label className="figy-field narrow">
+                <span className="figy-field-label">model</span>
+                <input
+                  className="figy-input"
+                  value={routerModel}
+                  placeholder="jev-latest"
+                  spellCheck={false}
+                  onChange={(e) => setRouterModel(e.target.value)}
+                  onPaste={(e) => e.stopPropagation()}
+                />
+              </label>
+              {number("$ per Mtok in", routerPrice, setRouterPrice, "0.042")}
             </span>
-            <span className="figy-field-main">
-              <span className="figy-field-group">
-                <label className="figy-field narrow">
-                  <span className="figy-field-label">model</span>
-                  <input
-                    className="figy-input"
-                    value={routerModel}
-                    placeholder="jev-latest"
-                    spellCheck={false}
-                    onChange={(e) => setRouterModel(e.target.value)}
-                    onPaste={(e) => e.stopPropagation()}
-                  />
-                </label>
-                {number("$ per Mtok in", routerPrice, setRouterPrice, "0.042")}
-              </span>
-            </span>
-          </div>
+          </Row>
 
           {/* The answer to "is it actually running". During a turn a
               router that cannot be reached falls back to every tool and
               says nothing, which is right and makes "off", "wrong key"
               and "endpoint moved" look identical. One call made on
               purpose, with the failure kept. */}
-          <div className="figy-field-row">
-            <span className="figy-field-label">
-              <span className="truncate">Check</span>
-              <Hint>
-                One real request, billed to your account. It tests the saved key — Apply
-                first if you have just typed one.
-              </Hint>
+          <Row
+            label="Check"
+            hint="One real request, billed to your account. It tests the saved key — Apply first if you have just typed one."
+          >
+            <span className="figy-field-actions">
+              <button
+                type="button"
+                className="figy-button"
+                disabled={checking}
+                onClick={() => {
+                  setChecking(true);
+                  setCheck(null);
+                  void onTest()
+                    .then(setCheck)
+                    .catch((error: unknown) =>
+                      setCheck({
+                        ok: false,
+                        picked: [],
+                        total: 0,
+                        costUsd: 0,
+                        error: String(error),
+                      })
+                    )
+                    .finally(() => setChecking(false));
+                }}
+              >
+                {checking ? "Asking…" : "Test the picker"}
+              </button>
             </span>
-            <span className="figy-field-main">
-              <span className="figy-field-actions">
-                <button
-                  type="button"
-                  className="figy-button"
-                  disabled={checking}
-                  onClick={() => {
-                    setChecking(true);
-                    setCheck(null);
-                    void onTest()
-                      .then(setCheck)
-                      .catch((error: unknown) =>
-                        setCheck({
-                          ok: false,
-                          picked: [],
-                          total: 0,
-                          costUsd: 0,
-                          error: String(error),
-                        })
-                      )
-                      .finally(() => setChecking(false));
-                  }}
-                >
-                  {checking ? "Asking…" : "Test the picker"}
-                </button>
-              </span>
 
-              {check && (
-                <span className={`figy-check ${check.ok ? "ok" : "bad"}`}>
-                  {check.ok ? (
-                    <>
-                      Working. For &ldquo;add a timeout, then run the tests&rdquo; it chose{" "}
-                      <strong>
-                        {check.picked.length} of {check.total}
-                      </strong>
-                      : {check.picked.join(", ")} · {formatCost(check.costUsd)}
-                    </>
-                  ) : (
-                    <>Not working: {check.error}. Turns are getting every tool.</>
-                  )}
-                </span>
-              )}
-            </span>
-          </div>
+            {check && (
+              <span className={`figy-check ${check.ok ? "ok" : "bad"}`}>
+                {check.ok ? (
+                  <>
+                    Working. For &ldquo;add a timeout, then run the tests&rdquo; it chose{" "}
+                    <strong>
+                      {check.picked.length} of {check.total}
+                    </strong>
+                    : {check.picked.join(", ")} · {formatCost(check.costUsd)}
+                  </>
+                ) : (
+                  <>Not working: {check.error}. Turns are getting every tool.</>
+                )}
+              </span>
+            )}
+          </Row>
         </div>
       )}
     </div>
@@ -1862,82 +1608,28 @@ export function SettingsDialog({
     */
     <Dialog title="Harness Settings" size="wide" onClose={leave} footer={footer}>
       <div className="figy-dialog-split">
-        <nav className="figy-tabs" aria-label="Harness settings sections">
-          <div className="figy-tab-search">
-            <Search size={12} className="figy-tab-search-icon" />
-            <input
-              ref={searchRef}
-              className="figy-tab-search-input"
-              value={query}
-              placeholder="Search settings"
-              spellCheck={false}
-              aria-label="Search settings"
-              onChange={(e) => setQuery(e.target.value)}
-              onPaste={(e) => e.stopPropagation()}
-            />
-            {query && (
-              <button
-                type="button"
-                className="figy-tab-search-clear"
-                onClick={() => {
-                  setQuery("");
-                  searchRef.current?.focus();
-                }}
-                aria-label="Clear the search"
-              >
-                <X size={11} />
-              </button>
-            )}
-          </div>
-
-          <div className="figy-tab-list" role="tablist" aria-label="Harness settings pages">
-            {GROUPS.map((group) => {
-              const rows = rail.filter((row) => row.page.group === group);
-              if (rows.length === 0) return null;
-              return (
-                <div className="figy-nav-group" key={group}>
-                  <div className="figy-nav-group-head">{group}</div>
-                  {rows.map(({ page: one, hits }) => (
-                    <Fragment key={one.id}>
-                      <button
-                        type="button"
-                        role="tab"
-                        aria-selected={tab === one.id}
-                        className={`figy-tab ${tab === one.id ? "on" : ""}`}
-                        onClick={() => setTab(one.id)}
-                      >
-                        <one.icon size={12} className="figy-tab-icon" />
-                        <span className="truncate">{one.label}</span>
-                        {dirty.has(one.id) && (
-                          <span className="figy-tab-dot" title="Changed, not applied" />
-                        )}
-                        {one.id === "models" && models.length > 0 && (
-                          <span className="figy-tab-count">{models.length}</span>
-                        )}
-                      </button>
-                      {hits.map((entry) => (
-                        <button
-                          type="button"
-                          key={entry.anchor}
-                          className="figy-nav-hit"
-                          onClick={() => goTo(entry)}
-                        >
-                          {entry.label}
-                        </button>
-                      ))}
-                    </Fragment>
-                  ))}
-                </div>
-              );
-            })}
-
-            {rail.length === 0 && (
-              <div className="figy-nav-empty">
-                Nothing matches &ldquo;{query.trim()}&rdquo;.
-              </div>
-            )}
-          </div>
-        </nav>
+        <SettingsRail
+          label="Harness settings"
+          pages={PAGES}
+          index={INDEX}
+          tab={tab}
+          onTab={setTab}
+          onPick={(entry) => {
+            setTab(entry.tab);
+            setFlash(entry.anchor);
+          }}
+          query={query}
+          onQuery={setQuery}
+          searchRef={searchRef}
+          mark={(id) => (
+            <>
+              {dirty.has(id) && <span className="figy-tab-dot" title="Changed, not applied" />}
+              {id === "models" && models.length > 0 && (
+                <span className="figy-tab-count">{models.length}</span>
+              )}
+            </>
+          )}
+        />
 
         <div className="figy-dialog-body" role="tabpanel" ref={bodyRef}>
           <PageHead page={page} />
