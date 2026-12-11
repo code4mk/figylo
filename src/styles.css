@@ -211,20 +211,6 @@
   box-shadow: 0 24px 80px rgba(0, 0, 0, 0.6);
 }
 
-.settings-sidebar {
-  background: rgba(26, 29, 34, 0.5);
-  border-right: 1px solid #2a2f37;
-}
-
-.settings-sidebar button.active {
-  background: rgba(99, 102, 241, 0.1);
-  color: #818cf8;
-}
-
-.settings-sidebar button:not(.active):hover {
-  background: rgba(255, 255, 255, 0.03);
-}
-
 .settings-header {
   border-bottom: 1px solid #2a2f37;
 }
@@ -266,20 +252,6 @@
   background: #ffffff;
   border: 1px solid #e2e5eb;
   box-shadow: 0 24px 80px rgba(0, 0, 0, 0.12);
-}
-
-.light .settings-sidebar {
-  background: #f8f9fb;
-  border-right: 1px solid #e8ecf0;
-}
-
-.light .settings-sidebar button.active {
-  background: rgba(79, 70, 229, 0.07);
-  color: #4f46e5;
-}
-
-.light .settings-sidebar button:not(.active):hover {
-  background: rgba(0, 0, 0, 0.03);
 }
 
 .light .settings-header {
@@ -586,8 +558,10 @@
 /* ─── Shortcuts Tab ─── */
 
 .shortcut-group {
-  background: rgba(255, 255, 255, 0.02);
   border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.02);
+  overflow: hidden;
 }
 
 .shortcut-row {
@@ -606,7 +580,18 @@
   color: #b0b8c4;
 }
 
+/* A key, at the size a key is read at. The metrics were six Tailwind
+   classes on every one of the sixty caps this tab draws. */
 .shortcut-kbd {
+  display: inline-grid;
+  place-items: center;
+  min-width: 21px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 5px;
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1;
   color: #d1d5db;
   background: rgba(255, 255, 255, 0.06);
   border: 1px solid rgba(255, 255, 255, 0.1);
@@ -637,93 +622,90 @@
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
 }
 
-/* ─── Settings Shared Elements ─── */
+/* ─── The shell themes ───────────────────────────────────────────────────────
 
-.section-icon {
-  color: #818cf8;
+   A list of names, one of them in use. The old one was `theme-list-item`
+   inside the specs list's box, borrowing a container built for something
+   else; it is its own thing now, and the rows carry their own metrics
+   rather than six Tailwind classes repeated at each call site.
+   ──────────────────────────────────────────────────────────────────────────── */
+
+.theme-list {
+  border: 1px solid var(--ft-border-subtle);
+  border-radius: 9px;
+  overflow: hidden;
 }
 
-.section-title {
-  color: #e4e8ef;
+.theme-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 10px;
+  border: none;
+  background: transparent;
+  color: var(--ft-text-secondary);
+  font-family: var(--figy-mono);
+  font-size: 11.5px;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
 }
 
-.field-label {
-  color: #8b929e;
+.theme-row + .theme-row {
+  border-top: 1px solid var(--ft-border-subtle);
 }
 
-.active-badge {
-  background: rgba(52, 211, 153, 0.08);
-  border: 1px solid rgba(52, 211, 153, 0.2);
-}
-
-.custom-badge {
+.theme-row:hover {
   background: rgba(255, 255, 255, 0.04);
+  color: var(--ft-text);
 }
 
-.theme-list-item:hover {
-  background: rgba(255, 255, 255, 0.03);
+.theme-row.on {
+  background: rgb(var(--ft-accent-rgb) / 0.1);
+  color: var(--ft-text);
 }
 
-.theme-list-item.active {
-  background: rgba(99, 102, 241, 0.06);
+.theme-row:focus-visible {
+  outline: 2px solid var(--ft-accent);
+  outline-offset: -2px;
 }
 
-.light .section-icon {
-  color: #4f46e5;
+.theme-row-tick {
+  margin-left: auto;
+  color: var(--ft-accent);
 }
 
-.light .section-title {
-  color: #1f2937;
+/* A scrolling list inside a page that also scrolls. Capped so the page
+   underneath it stays reachable — a list that takes the whole pane means
+   the only way back to the controls above it is a long scroll. */
+.settings-scroll {
+  max-height: 220px;
+  overflow-y: auto;
 }
 
-.light .field-label {
-  color: #6b7280;
-}
-
-.light .active-badge {
-  background: rgba(5, 150, 105, 0.06);
-  border: 1px solid rgba(5, 150, 105, 0.2);
-}
-
-.light .custom-badge {
-  background: rgba(0, 0, 0, 0.04);
-}
-
-.light .theme-list-item:hover {
-  background: rgba(0, 0, 0, 0.02);
-}
-
-.light .theme-list-item.active {
-  background: rgba(79, 70, 229, 0.04);
-}
-
-/* ─── Toggle Switch ─── */
-
-.toggle-switch {
-  background: #3a3f4a;
-}
-
-.toggle-switch.active {
-  background: #6366f1;
-}
-
-.light .toggle-switch {
-  background: #d1d5db;
-}
-
-.light .toggle-switch.active {
-  background: #4f46e5;
+.light .theme-row:hover {
+  background: rgba(15, 23, 42, 0.05);
 }
 
 /* ─── Specs Tab ─── */
 
 .spec-list {
-  background: #1a1d22;
-  border: 1px solid #282d36;
+  border: 1px solid var(--ft-border-subtle);
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.015);
+  overflow: hidden;
 }
 
 .spec-item {
   border-bottom: 1px solid #22262e;
+}
+
+/* The command the spec is for, which is the thing being scanned. */
+.spec-name {
+  color: var(--ft-text);
+  font-family: var(--figy-mono);
+  font-size: 11.5px;
 }
 
 .spec-item:last-child {
@@ -734,29 +716,15 @@
   border-bottom: 1px solid #22262e;
 }
 
-.spec-remove-btn {
-  color: #f87171;
-  opacity: 0.7;
-}
-
-.spec-remove-btn:hover {
-  opacity: 1;
-  background: rgba(248, 113, 113, 0.08);
-}
-
 .spec-category-header {
+  padding: 5px 10px;
   background: rgba(255, 255, 255, 0.025);
   border-bottom: 1px solid #22262e;
   color: #8b929e;
-}
-
-.spec-install-btn {
-  color: #818cf8;
-  background: rgba(99, 102, 241, 0.08);
-}
-
-.spec-install-btn:hover {
-  background: rgba(99, 102, 241, 0.15);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
 }
 
 .light .spec-list {
@@ -776,29 +744,10 @@
   border-bottom: 1px solid #f0f1f3;
 }
 
-.light .spec-remove-btn {
-  color: #ef4444;
-  opacity: 0.7;
-}
-
-.light .spec-remove-btn:hover {
-  opacity: 1;
-  background: rgba(239, 68, 68, 0.06);
-}
-
 .light .spec-category-header {
   background: #f3f4f6;
   border-bottom: 1px solid #e5e7eb;
   color: #6b7280;
-}
-
-.light .spec-install-btn {
-  color: #4f46e5;
-  background: rgba(79, 70, 229, 0.06);
-}
-
-.light .spec-install-btn:hover {
-  background: rgba(79, 70, 229, 0.12);
 }
 
 /* ─── History Search ─── */

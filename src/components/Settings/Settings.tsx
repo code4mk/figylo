@@ -1,10 +1,28 @@
-import { Fragment, useEffect, useState, useMemo } from "react";
+import { Fragment, useEffect, useRef, useState, useMemo } from "react";
 import { Dialog, Transition } from "@headlessui/react";
 import { APP_DIALOG_Z } from "../../services/overlay-stack";
+/*
+  The settings kit the editor's and the harness's screens are built from.
+
+  Imported across windows deliberately: these three were three designs for
+  one job, and the way a settings row looks is not a fact about which window
+  opened it. The kit lives with the harness because that is where it was
+  written, not because it belongs to it.
+*/
+import {
+  Field,
+  NumberField,
+  PageHead,
+  Row,
+  SectionHead,
+  Select,
+  SettingsRail,
+  Toggle,
+  type SettingsEntry,
+  type SettingsPage,
+} from "../FigyCode/FigyFields";
 import {
   X,
-  Moon,
-  Sun,
   Palette,
   Check,
   Eye,
@@ -99,6 +117,138 @@ export type SettingsTab =
   | "specs"
   | "updates";
 
+/**
+ * The pages, as the rail draws them.
+ *
+ * The same shape the editor's and the harness's settings use, because this
+ * was the third design for one job: a 176px column of chips with no headings
+ * and no search, where those two have a rail that groups its pages and finds
+ * a setting by a word somebody half-remembers. Which pages a scope shows is
+ * still `SCOPE_TABS`; this says what each one looks like.
+ */
+const PAGES: Record<SettingsTab, SettingsPage<SettingsTab>> = {
+  general: {
+    id: "general",
+    group: "Figylo",
+    label: "General",
+    icon: Eye,
+    blurb: "How the app looks, everywhere.",
+  },
+  shortcuts: {
+    id: "shortcuts",
+    group: "Figylo",
+    label: "Shortcuts",
+    icon: Keyboard,
+    blurb: "Every key the app and the shell answer to.",
+  },
+  updates: {
+    id: "updates",
+    group: "Figylo",
+    label: "Updates",
+    icon: ArrowUpCircle,
+    blurb: "Which versions you are offered, and when you are told.",
+  },
+  terminal: {
+    id: "terminal",
+    group: "Terminal",
+    label: "Terminal",
+    icon: TerminalIcon,
+    blurb: "The font, the cursor, and what the terminal shows while you type.",
+  },
+  theme: {
+    id: "theme",
+    /* "Prompt" named the thing it changes and not the thing it is: what
+       this page picks is an Oh My Zsh theme, which is what the file is
+       called, what the docs call it, and what somebody arrives here
+       looking for. The prompt is what comes out the other end. */
+    label: "Zsh Theme",
+    group: "Terminal",
+    icon: Palette,
+    blurb: "The Oh My Zsh theme your shell draws its prompt with.",
+  },
+  specs: {
+    id: "specs",
+    group: "Autocomplete",
+    label: "Specs",
+    icon: Package,
+    blurb: "The command definitions behind the suggestions at the prompt.",
+  },
+};
+
+/**
+ * What the rail's search can find.
+ *
+ * An index rather than a copy of the screen: half of what anybody types is a
+ * word these pages do not contain. Nobody searches for "scrollback" when what
+ * they want is *history*, and "prompt" is where somebody looks for the thing
+ * this app calls a shell theme.
+ */
+const INDEX: SettingsEntry<SettingsTab>[] = [
+  {
+    tab: "general",
+    label: "Appearance",
+    anchor: "general.theme",
+    words: "dark light mode theme colour color appearance night day",
+  },
+  {
+    tab: "terminal",
+    label: "Font",
+    anchor: "terminal.font",
+    words:
+      "font family typeface monospace ligatures size px line height leading letter spacing tracking",
+  },
+  {
+    tab: "terminal",
+    label: "Scrollback",
+    anchor: "terminal.scrollback",
+    words: "scrollback history lines buffer how far back memory",
+  },
+  {
+    tab: "terminal",
+    label: "Cursor",
+    anchor: "terminal.cursor",
+    words: "cursor block underline bar beam caret blink flashing",
+  },
+  {
+    tab: "terminal",
+    label: "While you type",
+    anchor: "terminal.typing",
+    words:
+      "suggestion popup autocomplete completion ghost text system stats cpu memory status bar",
+  },
+  {
+    tab: "theme",
+    label: "Zsh theme",
+    anchor: "theme.prompt",
+    words:
+      "oh my zsh theme prompt powerlevel10k p10k spaceship agnoster robbyrussell custom zsh-theme",
+  },
+  {
+    tab: "shortcuts",
+    label: "Keyboard shortcuts",
+    anchor: "shortcuts.all",
+    words: "keyboard shortcut key binding hotkey chord tab pane split copy paste find",
+  },
+  {
+    tab: "specs",
+    label: "Command specs",
+    anchor: "specs.all",
+    words: "spec autocomplete completion registry install remove built-in library git docker npm",
+  },
+  {
+    tab: "updates",
+    label: "Version",
+    anchor: "updates.version",
+    words: "version update check now release latest build",
+  },
+  {
+    tab: "updates",
+    label: "Channel",
+    anchor: "updates.channel",
+    words: "update channel stable prerelease beta automatic background daily",
+  },
+];
+
 export function Settings({
   isOpen,
   onClose,
@@ -108,6 +258,13 @@ export function Settings({
   const { settings, updateSettings, resetSettings } = useSettingsStore();
   const { theme, setTheme } = useThemeStore();
   const [activeTab, setActiveTab] = useState<SettingsTab>(SCOPE_TABS[scope][0]);
+
+  /** What is typed in the rail's search box. */
+  const [query, setQuery] = useState("");
+  /** The anchor a search result asked for, until it has been shown. */
+  const [flash, setFlash] = useState<string | null>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
 
   /*
     Each opening starts at the front of its own scope.
@@ -334,16 +491,29 @@ source "${resolvedPath}"`, `${home}/.zshrc`],
     }
   }
 
-  const ALL_TABS: Record<SettingsTab, { label: string; icon: React.ReactNode }> = {
-    general: { label: "General", icon: <Eye size={14} /> },
-    terminal: { label: "Terminal", icon: <TerminalIcon size={14} /> },
-    theme: { label: "Prompt", icon: <Palette size={14} /> },
-    shortcuts: { label: "Shortcuts", icon: <Keyboard size={14} /> },
-    specs: { label: "Specs", icon: <Package size={14} /> },
-    updates: { label: "Updates", icon: <ArrowUpCircle size={14} /> },
-  };
+  const pages = SCOPE_TABS[scope].map((id) => PAGES[id]);
+  const index = INDEX.filter((entry) => SCOPE_TABS[scope].includes(entry.tab));
+  const page = PAGES[activeTab];
 
-  const tabs = SCOPE_TABS[scope].map((id) => ({ id, ...ALL_TABS[id] }));
+  /* Take the page to the setting a search result named, once the click
+     that opened that page has drawn it. */
+  useEffect(() => {
+    if (!flash) return;
+    bodyRef.current
+      ?.querySelector(`[data-setting="${flash}"]`)
+      ?.scrollIntoView({ block: "center", behavior: "smooth" });
+    const timer = window.setTimeout(() => setFlash(null), 1800);
+    return () => window.clearTimeout(timer);
+  }, [flash, activeTab]);
+
+  /* Marks the section a search sent us to: landing on a page that has the
+     thing somewhere on it is not the same as being shown the thing. */
+  const section = (anchor: string, first?: boolean) => ({
+    className: `figy-dialog-section${first ? " first" : ""}${
+      flash === anchor ? " hit" : ""
+    }`,
+    "data-setting": anchor,
+  });
 
   return (
     <Transition appear show={isOpen} as={Fragment}>
@@ -379,44 +549,58 @@ source "${resolvedPath}"`, `${home}/.zshrc`],
             leaveFrom="opacity-100 scale-100"
             leaveTo="opacity-0 scale-95"
           >
-            <Dialog.Panel className="settings-modal w-full max-w-2xl rounded-xl overflow-hidden flex flex-col max-h-[80vh]">
-              {/* Header */}
-              <div className="settings-header flex items-center justify-between px-6 py-4 shrink-0">
-                <Dialog.Title className="text-sm font-semibold text-ft-text">
+            <Dialog.Panel
+              className="figy-dialog wide"
+              onKeyDown={(e) => {
+                if (e.key === "Escape" && query) {
+                  // A box with something in it is what Escape is for before
+                  // it is for the dialog. Headless UI closes on Escape from
+                  // a listener of its own, so this has to stop it.
+                  e.stopPropagation();
+                  setQuery("");
+                } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
+                  e.preventDefault();
+                  searchRef.current?.focus();
+                  searchRef.current?.select();
+                }
+              }}
+            >
+              <header className="figy-dialog-head">
+                <Dialog.Title className="figy-dialog-title">
                   {scope === "terminal" ? "Terminal Settings" : "Settings"}
                 </Dialog.Title>
                 <button
+                  type="button"
+                  className="figy-iconbtn"
                   onClick={onClose}
-                  className="flex items-center justify-center w-7 h-7 rounded-md text-ft-text-muted hover:text-ft-text hover:bg-ft-surface transition-colors"
+                  title="Close"
+                  aria-label="Close settings"
                 >
-                  <X size={14} />
+                  <X size={13} />
                 </button>
-              </div>
+              </header>
 
-              {/* Tabs + Content */}
-              <div className="flex flex-1 min-h-0">
-                {/* Sidebar tabs */}
-                <div className="settings-sidebar w-44 py-3 px-2 shrink-0">
-                  {tabs.map((tab) => (
-                    <button
-                      key={tab.id}
-                      onClick={() => setActiveTab(tab.id)}
-                      className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition-all mb-0.5 ${
-                        activeTab === tab.id
-                          ? "active"
-                          : "text-ft-text-secondary hover:text-ft-text"
-                      }`}
-                    >
-                      {tab.icon}
-                      {tab.label}
-                    </button>
-                  ))}
-                </div>
+              <div className="figy-dialog-split">
+                <SettingsRail
+                  label={scope === "terminal" ? "Terminal settings" : "Figylo settings"}
+                  pages={pages}
+                  index={index}
+                  tab={activeTab}
+                  onTab={setActiveTab}
+                  onPick={(entry) => {
+                    setActiveTab(entry.tab);
+                    setFlash(entry.anchor);
+                  }}
+                  query={query}
+                  onQuery={setQuery}
+                  searchRef={searchRef}
+                />
 
-                {/* Content area */}
-                <div className="flex-1 overflow-y-auto p-6">
+                <div className="figy-dialog-body" ref={bodyRef} role="tabpanel">
+                  <PageHead page={page} />
+
                   {activeTab === "general" && (
-                    <GeneralTab theme={theme} setTheme={setTheme} />
+                    <GeneralTab theme={theme} setTheme={setTheme} section={section} />
                   )}
                   {activeTab === "terminal" && (
                     <TerminalTab
@@ -424,6 +608,7 @@ source "${resolvedPath}"`, `${home}/.zshrc`],
                       updateSettings={updateSettings}
                       theme={theme}
                       zshTheme={zshTheme}
+                      section={section}
                     />
                   )}
                   {activeTab === "theme" && (
@@ -439,31 +624,32 @@ source "${resolvedPath}"`, `${home}/.zshrc`],
                       setCustomThemeError={setCustomThemeError}
                       applyCustomThemePath={applyCustomThemePath}
                       changeZshTheme={changeZshTheme}
+                      section={section}
                     />
                   )}
-                  {activeTab === "shortcuts" && <ShortcutsTab />}
-                  {activeTab === "specs" && <SpecsTab />}
+                  {activeTab === "shortcuts" && <ShortcutsTab section={section} />}
+                  {activeTab === "specs" && <SpecsTab section={section} />}
                   {activeTab === "updates" && (
-                    <UpdatesTab settings={settings} updateSettings={updateSettings} />
+                    <UpdatesTab
+                      settings={settings}
+                      updateSettings={updateSettings}
+                      section={section}
+                    />
                   )}
                 </div>
               </div>
 
-              {/* Footer */}
-              <div className="settings-footer flex items-center justify-between px-6 py-3 shrink-0">
-                <button
-                  onClick={resetSettings}
-                  className="text-xs text-ft-text-muted hover:text-ft-text transition-colors"
-                >
-                  Reset Defaults
+              <footer className="figy-dialog-foot">
+                <button type="button" className="figy-button ghost" onClick={resetSettings}>
+                  Reset defaults
                 </button>
-                <button
-                  onClick={onClose}
-                  className="px-4 py-1.5 text-xs font-medium text-white bg-ft-accent rounded-lg hover:bg-ft-accent-hover transition-colors"
-                >
+                <span className="figy-foot-note">
+                  Every change here is already in effect — there is nothing to apply.
+                </span>
+                <button type="button" className="figy-button primary" onClick={onClose}>
                   Done
                 </button>
-              </div>
+              </footer>
             </Dialog.Panel>
           </Transition.Child>
         </div>
@@ -472,68 +658,75 @@ source "${resolvedPath}"`, `${home}/.zshrc`],
   );
 }
 
-/* ---------- General Tab ---------- */
+/**
+ * What a page needs to mark the section a search result asked for.
+ *
+ * Passed down rather than recomputed per tab, because the thing it compares
+ * against lives in the dialog — the page a result opens is not the page that
+ * was on screen when it was clicked.
+ */
+type Section = (
+  anchor: string,
+  first?: boolean
+) => { className: string; "data-setting": string };
+
+/* ---------- General ---------- */
 
 function GeneralTab({
   theme,
   setTheme,
+  section,
 }: {
   theme: "dark" | "light";
   setTheme: (t: "dark" | "light") => void;
+  section: Section;
 }) {
   return (
-    <div className="space-y-6">
-      {/* Appearance */}
-      <div>
-        <SectionHeader icon={<Sun size={13} />} title="Appearance" />
-        <div className="grid grid-cols-2 gap-3">
-          <button
-            onClick={() => setTheme("dark")}
-            className={`settings-card flex items-center gap-2.5 px-4 py-3 text-xs font-medium transition-all ${
-              theme === "dark" ? "active" : "text-ft-text-secondary hover:text-ft-text"
-            }`}
-          >
-            <Moon size={15} />
-            Dark Mode
-          </button>
-          <button
-            onClick={() => setTheme("light")}
-            className={`settings-card flex items-center gap-2.5 px-4 py-3 text-xs font-medium transition-all ${
-              theme === "light" ? "active" : "text-ft-text-secondary hover:text-ft-text"
-            }`}
-          >
-            <Sun size={15} />
-            Light Mode
-          </button>
-        </div>
+    <div {...section("general.theme", true)}>
+      <div className="figy-form">
+        <Row
+          label="Appearance"
+          hint="Every window follows it — the terminal, the editor, the harness and this dialog. The colours inside a terminal come from its Zsh theme instead, which the terminal's own settings have a page for."
+        >
+          <Select
+            value={theme}
+            onChange={setTheme}
+            ariaLabel="Appearance"
+            options={[
+              { value: "dark", label: "Dark" },
+              { value: "light", label: "Light" },
+            ]}
+          />
+        </Row>
       </div>
     </div>
   );
 }
 
-/* ---------- Terminal Tab ---------- */
+/* ---------- Terminal ---------- */
 
 function TerminalTab({
   settings,
   updateSettings,
   theme,
   zshTheme,
+  section,
 }: {
   settings: SettingsType;
   updateSettings: (partial: Partial<SettingsType>) => void;
   theme: "dark" | "light";
   zshTheme: string;
+  section: Section;
 }) {
   return (
-    <div className="space-y-6">
+    <>
       {/*
         The preview sits with the controls it previews. It was in General,
         back when General was most of the terminal's appearance; now that the
         terminal has its own settings, a picture of the terminal in the app's
         settings would be a picture of something that is not there.
       */}
-      <div>
-        <SectionHeader icon={<Eye size={13} />} title="Preview" />
+      <div {...section("terminal.font", true)}>
         <TerminalPreview
           fontFamily={settings.fontFamily}
           fontSize={settings.fontSize}
@@ -543,156 +736,111 @@ function TerminalTab({
           theme={theme}
           zshTheme={zshTheme}
         />
-      </div>
 
-      {/* Font */}
-      <div>
-        <SectionHeader icon={<TerminalIcon size={13} />} title="Font" />
-        <div className="space-y-3">
-          <div>
-            <FieldLabel>Font Family</FieldLabel>
-            <input
-              type="text"
-              value={settings.fontFamily}
-              onChange={(e) => updateSettings({ fontFamily: e.target.value })}
-              placeholder="e.g. JetBrains Mono, Menlo, monospace"
-              className="settings-input w-full rounded-lg px-3 py-2 text-xs font-mono"
-            />
-          </div>
+        <SectionHead title="Text" />
+        <div className="figy-form">
+          <Field
+            label="Font"
+            value={settings.fontFamily}
+            onChange={(fontFamily) => updateSettings({ fontFamily })}
+            placeholder="JetBrains Mono, Menlo, monospace"
+            hint="A CSS font stack. The first family the system has wins, so the ones after it are the fallbacks — keep a generic `monospace` at the end."
+          />
 
-          <div className="grid grid-cols-3 gap-3">
-            <div>
-              <FieldLabel>Font Size</FieldLabel>
-              <input
-                type="number"
+          <Row label="Size">
+            <span className="figy-field-group">
+              <NumberField
+                label="Font"
                 value={settings.fontSize}
-                onChange={(e) => updateSettings({ fontSize: Number(e.target.value) })}
-                min={10}
-                max={24}
-                className="settings-input w-full rounded-lg px-3 py-2 text-xs"
+                placeholder="14"
+                onChange={(fontSize) => fontSize && updateSettings({ fontSize })}
               />
-            </div>
-            <div>
-              <FieldLabel>Line Height</FieldLabel>
-              <input
-                type="number"
+              <NumberField
+                label="Line height"
                 value={settings.lineHeight}
-                onChange={(e) => updateSettings({ lineHeight: Number(e.target.value) })}
-                min={1}
-                max={2.5}
-                step={0.1}
-                className="settings-input w-full rounded-lg px-3 py-2 text-xs"
+                placeholder="1.4"
+                onChange={(lineHeight) => lineHeight && updateSettings({ lineHeight })}
               />
-            </div>
-            <div>
-              <FieldLabel>Letter Spacing</FieldLabel>
-              <input
-                type="number"
+              <NumberField
+                label="Letter spacing"
                 value={settings.letterSpacing ?? 0}
-                onChange={(e) => updateSettings({ letterSpacing: Number(e.target.value) })}
-                min={-3}
-                max={5}
-                step={0.5}
-                className="settings-input w-full rounded-lg px-3 py-2 text-xs"
+                placeholder="0"
+                onChange={(letterSpacing) =>
+                  letterSpacing != null && updateSettings({ letterSpacing })
+                }
               />
-            </div>
-            <div>
-              <FieldLabel>Scrollback</FieldLabel>
-              <input
-                type="number"
+            </span>
+          </Row>
+        </div>
+      </div>
+
+      <div {...section("terminal.scrollback")}>
+        <SectionHead title="History" />
+        <div className="figy-form">
+          <Row
+            label="Scrollback"
+            hint="Lines kept above the top of the window, per pane. They live in memory, so a large number here is paid for by every pane you have open — not only the one that filled it."
+          >
+            <span className="figy-field-group">
+              <NumberField
+                label="Lines"
                 value={settings.scrollback}
-                onChange={(e) => updateSettings({ scrollback: Number(e.target.value) })}
-                min={500}
-                max={50000}
-                step={500}
-                className="settings-input w-full rounded-lg px-3 py-2 text-xs"
+                placeholder="5000"
+                onChange={(scrollback) => scrollback && updateSettings({ scrollback })}
               />
-            </div>
-          </div>
+            </span>
+          </Row>
         </div>
       </div>
 
-      {/* Cursor */}
-      <div>
-        <SectionHeader icon={<Command size={13} />} title="Cursor" />
-        <div className="space-y-3">
-          <div>
-            <FieldLabel>Cursor Style</FieldLabel>
-            <div className="grid grid-cols-3 gap-2">
-              {(["block", "underline", "bar"] as const).map((style) => (
-                <button
-                  key={style}
-                  onClick={() => updateSettings({ cursorStyle: style })}
-                  className={`settings-card px-3 py-2 text-xs font-medium transition-all ${
-                    settings.cursorStyle === style ? "active" : "text-ft-text-secondary hover:text-ft-text"
-                  }`}
-                >
-                  {style.charAt(0).toUpperCase() + style.slice(1)}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="settings-card flex items-center justify-between py-2.5 px-4">
-            <label className="text-xs font-medium text-ft-text">Cursor Blink</label>
-            <button
-              onClick={() => updateSettings({ cursorBlink: !settings.cursorBlink })}
-              className={`toggle-switch relative w-9 h-5 rounded-full transition-colors duration-200 ${
-                settings.cursorBlink ? "active" : ""
-              }`}
-            >
-              <div
-                className={`absolute top-[3px] left-[3px] w-[14px] h-[14px] rounded-full bg-white shadow-sm transition-transform duration-200 ${
-                  settings.cursorBlink ? "translate-x-[16px]" : ""
-                }`}
-              />
-            </button>
-          </div>
-
-          <div className="settings-card flex items-center justify-between py-2.5 px-4">
-            <div>
-              <label className="text-xs font-medium text-ft-text">Suggestion Popup</label>
-              <p className="text-[10px] text-ft-text-muted mt-0.5">Show autocomplete suggestions while typing</p>
-            </div>
-            <button
-              onClick={() => updateSettings({ showSuggestionPopup: !settings.showSuggestionPopup })}
-              className={`toggle-switch relative w-9 h-5 rounded-full transition-colors duration-200 ${
-                settings.showSuggestionPopup ? "active" : ""
-              }`}
-            >
-              <div
-                className={`absolute top-[3px] left-[3px] w-[14px] h-[14px] rounded-full bg-white shadow-sm transition-transform duration-200 ${
-                  settings.showSuggestionPopup ? "translate-x-[16px]" : ""
-                }`}
-              />
-            </button>
-          </div>
-
-          <div className="settings-card flex items-center justify-between py-2.5 px-4">
-            <div>
-              <label className="text-xs font-medium text-ft-text">System Stats in Status Bar</label>
-              <p className="text-[10px] text-ft-text-muted mt-0.5">Show live CPU & memory usage</p>
-            </div>
-            <button
-              onClick={() => updateSettings({ showSystemStats: !settings.showSystemStats })}
-              className={`toggle-switch relative w-9 h-5 rounded-full transition-colors duration-200 ${
-                settings.showSystemStats ? "active" : ""
-              }`}
-            >
-              <div
-                className={`absolute top-[3px] left-[3px] w-[14px] h-[14px] rounded-full bg-white shadow-sm transition-transform duration-200 ${
-                  settings.showSystemStats ? "translate-x-[16px]" : ""
-                }`}
-              />
-            </button>
-          </div>
+      <div {...section("terminal.cursor")}>
+        <SectionHead title="Cursor" />
+        <div className="figy-form">
+          <Row label="Shape">
+            <Select
+              value={settings.cursorStyle}
+              onChange={(cursorStyle) => updateSettings({ cursorStyle })}
+              ariaLabel="Cursor shape"
+              options={[
+                { value: "block", label: "Block", hint: "the whole cell" },
+                { value: "underline", label: "Underline", hint: "a line beneath it" },
+                { value: "bar", label: "Bar", hint: "a beam between cells" },
+              ]}
+            />
+          </Row>
         </div>
+
+        <Toggle
+          on={settings.cursorBlink}
+          label="Blink the cursor"
+          onClick={() => updateSettings({ cursorBlink: !settings.cursorBlink })}
+        />
       </div>
-    </div>
+
+      <div {...section("terminal.typing")}>
+        <SectionHead title="While you type" />
+
+        <Toggle
+          on={settings.showSuggestionPopup}
+          label="Suggestions at the prompt"
+          note="autocomplete"
+          hint="Completions for the command being typed, from the specs on the Specs page. The shell's own completion is untouched either way."
+          onClick={() =>
+            updateSettings({ showSuggestionPopup: !settings.showSuggestionPopup })
+          }
+        />
+
+        <Toggle
+          on={settings.showSystemStats}
+          label="CPU and memory in the status bar"
+          onClick={() => updateSettings({ showSystemStats: !settings.showSystemStats })}
+        />
+      </div>
+    </>
   );
 }
 
-/* ---------- Theme Tab ---------- */
+/* ---------- Prompt ---------- */
 
 function ThemeTab({
   zshTheme,
@@ -706,6 +854,7 @@ function ThemeTab({
   setCustomThemeError,
   applyCustomThemePath,
   changeZshTheme,
+  section,
 }: {
   zshTheme: string;
   availableThemes: string[];
@@ -718,116 +867,119 @@ function ThemeTab({
   setCustomThemeError: (v: string) => void;
   applyCustomThemePath: () => void;
   changeZshTheme: (theme: string, isCustom?: boolean) => void;
+  section: Section;
 }) {
   if (!OH_MY_ZSH_SUPPORTED) {
     return (
-      <div className="space-y-5">
-        <SectionHeader icon={<Palette size={13} />} title="Shell Theme" />
-        <div className="settings-card text-xs text-ft-text-muted py-4 px-4 text-center">
-          Oh My Zsh themes are a zsh feature, so there's nothing to configure
-          here on Windows. PowerShell's equivalent is Oh My Posh, which Figylo
-          doesn't manage yet.
+      <div {...section("theme.prompt", true)}>
+        <div className="figy-empty">
+          Oh My Zsh themes are a zsh feature, so there is nothing to configure here on
+          Windows. PowerShell&rsquo;s equivalent is Oh My Posh, which Figylo does not
+          manage yet.
         </div>
       </div>
     );
   }
 
   return (
-    <div className="space-y-5">
-      <SectionHeader icon={<Palette size={13} />} title="Oh My Zsh Theme" />
-
+    <div {...section("theme.prompt", true)}>
       {loadingThemes ? (
-        <div className="text-xs text-ft-text-muted py-4 text-center">Loading themes...</div>
+        <div className="figy-empty">Reading ~/.oh-my-zsh…</div>
       ) : availableThemes.length === 0 ? (
-        <div className="settings-card text-xs text-ft-text-muted py-4 px-4 text-center">
-          oh-my-zsh not detected at ~/.oh-my-zsh
+        <div className="figy-empty">
+          No oh-my-zsh at ~/.oh-my-zsh. Install it and this page fills itself in.
         </div>
       ) : (
         <>
-          {/* Active theme badge */}
-          <div className="active-badge flex items-center gap-2 px-4 py-2.5 rounded-lg">
-            <Check size={13} className="text-emerald-400" />
-            <span className="text-xs font-medium text-emerald-400">Active:</span>
-            <span className="text-xs font-mono text-ft-text">
-              {isCustomTheme ? `custom (${customThemePath.split("/").pop()})` : (zshTheme || "unknown")}
-            </span>
+          <div className="figy-dialog-note">
+            In use:{" "}
+            <strong>
+              {isCustomTheme
+                ? `custom — ${customThemePath.split("/").pop()}`
+                : zshTheme || "unknown"}
+            </strong>
+            . A change is written to <code>.zshrc</code> and reaches the running shell
+            immediately.
           </div>
 
-          {/* Custom theme path */}
-          <div className="settings-card p-4">
-            <FieldLabel>Custom Theme File</FieldLabel>
-            <div className="flex gap-2 mt-1.5">
-              <input
-                type="text"
-                value={customThemePath}
-                onChange={(e) => { setCustomThemePath(e.target.value); setCustomThemeError(""); }}
-                placeholder="~/.oh-my-zsh/custom/themes/my-theme.zsh-theme"
-                className="settings-input flex-1 rounded-lg px-3 py-2 text-xs font-mono"
-              />
-              <button
-                onClick={applyCustomThemePath}
-                className={`px-4 py-2 rounded-lg text-xs font-medium transition-all ${
-                  isCustomTheme
-                    ? "bg-ft-accent/10 text-ft-accent border border-ft-accent/30"
-                    : "bg-ft-accent text-white hover:bg-ft-accent-hover"
-                }`}
-              >
-                {isCustomTheme ? "Active" : "Apply"}
-              </button>
-            </div>
-            {customThemeError && (
-              <p className="mt-1.5 text-[10px] text-ft-error">{customThemeError}</p>
-            )}
-            <p className="mt-1.5 text-[10px] text-ft-text-muted">
-              Path to a .zsh-theme file (powerlevel10k, spaceship, etc.)
-            </p>
+          <SectionHead title="A theme of your own" />
+          <div className="figy-form">
+            <Field
+              label="Theme file"
+              value={customThemePath}
+              onChange={(value) => {
+                setCustomThemePath(value);
+                setCustomThemeError("");
+              }}
+              onSubmit={applyCustomThemePath}
+              placeholder="~/.oh-my-zsh/custom/themes/my-theme.zsh-theme"
+              hint="A .zsh-theme file anywhere on disk — powerlevel10k, spaceship, or one you wrote. It is sourced by name, so the file has to stay where you point at it."
+              note={customThemeError || undefined}
+            />
           </div>
 
-          {/* Custom themes */}
+          <div className="figy-rule-add">
+            <button
+              type="button"
+              className={`figy-button ${isCustomTheme ? "" : "primary"}`}
+              onClick={applyCustomThemePath}
+              disabled={isCustomTheme || !customThemePath.trim()}
+            >
+              {isCustomTheme ? "In use" : "Use this file"}
+            </button>
+          </div>
+
           {customThemes.length > 0 && (
-            <div>
-              <FieldLabel>Custom Themes</FieldLabel>
-              <div className="spec-list mt-1.5 overflow-hidden rounded-lg max-h-[120px] overflow-y-auto">
-                {customThemes.map((t) => (
-                  <button
-                    key={`custom-${t}`}
-                    onClick={() => changeZshTheme(t, true)}
-                    className={`spec-item w-full flex items-center gap-2 px-3 py-2 text-left text-xs font-mono transition-colors theme-list-item ${
-                      t === zshTheme ? "active" : ""
-                    }`}
-                  >
-                    {t === zshTheme && <Check size={10} className="text-ft-accent shrink-0" />}
-                    <span className={t === zshTheme ? "font-medium text-ft-text" : "text-ft-text-secondary"}>{t}</span>
-                    <span className="ml-auto text-[9px] text-ft-text-muted/70 px-1.5 py-0.5 rounded custom-badge">custom</span>
-                  </button>
-                ))}
-              </div>
-            </div>
+            <>
+              <SectionHead title={`Yours (${customThemes.length})`} />
+              <ThemeList
+                themes={customThemes}
+                current={isCustomTheme ? "" : zshTheme}
+                badge="custom"
+                onPick={(t) => changeZshTheme(t, true)}
+              />
+            </>
           )}
 
-          {/* Built-in theme list */}
-          <div>
-            <FieldLabel>Built-in Themes ({availableThemes.length})</FieldLabel>
-            <div className="spec-list mt-1.5 rounded-lg max-h-[200px] overflow-y-auto">
-              {availableThemes.map((t) => (
-                <button
-                  key={t}
-                  onClick={() => changeZshTheme(t)}
-                  className={`spec-item w-full flex items-center gap-2 px-3 py-2 text-left text-xs font-mono transition-colors theme-list-item ${
-                    t === zshTheme && !isCustomTheme ? "active" : ""
-                  }`}
-                >
-                  {t === zshTheme && !isCustomTheme && <Check size={10} className="text-ft-accent shrink-0" />}
-                  <span className={t === zshTheme && !isCustomTheme ? "font-medium text-ft-text" : "text-ft-text-secondary"}>{t}</span>
-                </button>
-              ))}
-            </div>
-            <p className="mt-2 text-[10px] text-ft-text-muted">
-              Changes apply in real-time to the active terminal session.
-            </p>
-          </div>
+          <SectionHead title={`Built in (${availableThemes.length})`} />
+          <ThemeList
+            themes={availableThemes}
+            current={isCustomTheme ? "" : zshTheme}
+            onPick={(t) => changeZshTheme(t)}
+          />
         </>
       )}
+    </div>
+  );
+}
+
+/** The themes, as a list of rows — one of them the one in use. */
+function ThemeList({
+  themes,
+  current,
+  badge,
+  onPick,
+}: {
+  themes: string[];
+  current: string;
+  badge?: string;
+  onPick: (theme: string) => void;
+}) {
+  return (
+    <div className="theme-list settings-scroll">
+      {themes.map((theme) => (
+        <button
+          key={theme}
+          type="button"
+          className={`theme-row ${theme === current ? "on" : ""}`}
+          onClick={() => onPick(theme)}
+          aria-pressed={theme === current}
+        >
+          <span className="truncate">{theme}</span>
+          {badge && <span className="figy-suggestion">{badge}</span>}
+          {theme === current && <Check size={11} className="theme-row-tick" />}
+        </button>
+      ))}
     </div>
   );
 }
@@ -840,7 +992,7 @@ interface ShortcutGroup {
   shortcuts: { keys: string[]; description: string }[];
 }
 
-function ShortcutsTab() {
+function ShortcutsTab({ section }: { section: Section }) {
   const groups: ShortcutGroup[] = [
     {
       title: "Tabs",
@@ -915,33 +1067,22 @@ function ShortcutsTab() {
   ];
 
   return (
-    <div className="space-y-5">
-      <SectionHeader icon={<Keyboard size={13} />} title="Keyboard Shortcuts" />
-      <p className="text-xs text-ft-text-muted -mt-2">
-        Quick reference for all available keyboard shortcuts.
-      </p>
-
+    <div {...section("shortcuts.all", true)}>
       {groups.map((group) => (
-        <div key={group.title}>
-          <div className="flex items-center gap-2 mb-2">
-            <span className="section-icon opacity-70">{group.icon}</span>
-            <span className="text-[11px] font-semibold section-title uppercase tracking-wider">{group.title}</span>
-          </div>
-          <div className="shortcut-group overflow-hidden rounded-lg">
+        <Fragment key={group.title}>
+          <SectionHead title={group.title} />
+          <div className="shortcut-group">
             {group.shortcuts.map((shortcut, i) => (
               <div
                 key={i}
-                className={`shortcut-row flex items-center justify-between px-4 py-2.5 ${
+                className={`shortcut-row flex items-center justify-between px-3 py-2 ${
                   i < group.shortcuts.length - 1 ? "shortcut-divider" : ""
                 }`}
               >
-                <span className="text-xs shortcut-desc">{shortcut.description}</span>
+                <span className="text-[11.5px] shortcut-desc">{shortcut.description}</span>
                 <div className="flex items-center gap-1">
                   {shortcut.keys.map((key, j) => (
-                    <kbd
-                      key={j}
-                      className="shortcut-kbd inline-flex items-center justify-center min-w-[22px] h-[22px] px-1.5 text-[10px] font-medium rounded-md"
-                    >
+                    <kbd key={j} className="shortcut-kbd">
                       {key}
                     </kbd>
                   ))}
@@ -949,26 +1090,9 @@ function ShortcutsTab() {
               </div>
             ))}
           </div>
-        </div>
+        </Fragment>
       ))}
     </div>
-  );
-}
-
-/* ---------- Shared Components ---------- */
-
-function SectionHeader({ icon, title }: { icon: React.ReactNode; title: string }) {
-  return (
-    <div className="flex items-center gap-2 mb-3">
-      <span className="section-icon">{icon}</span>
-      <h3 className="text-xs font-semibold section-title uppercase tracking-wider">{title}</h3>
-    </div>
-  );
-}
-
-function FieldLabel({ children }: { children: React.ReactNode }) {
-  return (
-    <label className="block text-[11px] font-medium field-label mb-1.5">{children}</label>
   );
 }
 
@@ -989,9 +1113,11 @@ interface TerminalPreviewProps {
 function UpdatesTab({
   settings,
   updateSettings,
+  section,
 }: {
   settings: SettingsType;
   updateSettings: (partial: Partial<SettingsType>) => void;
+  section: Section;
 }) {
   const [version, setVersion] = useState<string>("");
   const [checking, setChecking] = useState(false);
@@ -1019,126 +1145,86 @@ function UpdatesTab({
   };
 
   return (
-    <div className="space-y-6">
-      {/* Version */}
-      <div>
-        <SectionHeader icon={<ArrowUpCircle size={13} />} title="Version" />
-        <div className="settings-card flex items-center justify-between py-3 px-4">
-          <div>
-            <p className="text-xs font-medium text-ft-text">Figylo {version || "—"}</p>
-            <p className="text-[10px] text-ft-text-muted mt-0.5">
-              Last checked: {formatCheckedAt(settings.lastUpdateCheck)}
-            </p>
-          </div>
+    <>
+      <div {...section("updates.version", true)}>
+        <div className="figy-rule-add">
+          <span className="figy-field-hint">
+            <strong>Figylo {version || "—"}</strong> · last checked{" "}
+            {formatCheckedAt(settings.lastUpdateCheck)}
+          </span>
           <button
+            type="button"
+            className="figy-button"
             onClick={runCheck}
             disabled={checking}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-medium text-white bg-ft-accent rounded-lg hover:bg-ft-accent-hover transition-colors disabled:opacity-50"
           >
             {checking ? (
               <Loader2 size={12} className="animate-spin" />
             ) : (
               <RefreshCw size={12} />
             )}
-            Check Now
+            Check now
           </button>
         </div>
 
-        {error && (
-          <p className="text-[10px] text-red-400 mt-2 px-1">{error}</p>
-        )}
+        {error && <div className="figy-field-hint warn">{error}</div>}
 
         {!error && result && (
-          <p className="text-[10px] text-ft-text-muted mt-2 px-1">
+          <div className="figy-field-hint">
             {result.status === "update-available" &&
               `Figylo ${result.latestVersion} is available.`}
-            {result.status === "up-to-date" && "You're running the latest version."}
+            {result.status === "up-to-date" && "You are running the latest version."}
             {result.status === "dev-build" &&
-              `Development build — newer than the latest release (${result.latestVersion}).`}
-          </p>
+              `A development build — newer than the latest release (${result.latestVersion}).`}
+          </div>
         )}
       </div>
 
-      {/* Preferences */}
-      <div>
-        <SectionHeader icon={<RefreshCw size={13} />} title="Preferences" />
-        <div className="space-y-3">
-          <div className="settings-card flex items-center justify-between py-2.5 px-4">
-            <div>
-              <label className="text-xs font-medium text-ft-text">
-                Check Automatically
-              </label>
-              <p className="text-[10px] text-ft-text-muted mt-0.5">
-                Look for new versions once a day, in the background
-              </p>
-            </div>
-            <button
-              onClick={() =>
-                updateSettings({ autoCheckUpdates: !settings.autoCheckUpdates })
-              }
-              className={`toggle-switch relative w-9 h-5 rounded-full transition-colors duration-200 ${
-                settings.autoCheckUpdates ? "active" : ""
-              }`}
-            >
-              <div
-                className={`absolute top-[3px] left-[3px] w-[14px] h-[14px] rounded-full bg-white shadow-sm transition-transform duration-200 ${
-                  settings.autoCheckUpdates ? "translate-x-[16px]" : ""
-                }`}
-              />
-            </button>
-          </div>
+      <div {...section("updates.channel")}>
+        <SectionHead title="What you are offered" />
 
-          <div>
-            <FieldLabel>Update Channel</FieldLabel>
-            <div className="grid grid-cols-2 gap-3">
-              <button
-                onClick={() => updateSettings({ updateChannel: "stable" })}
-                className={`settings-card flex flex-col items-start gap-0.5 px-4 py-3 text-left transition-all ${
-                  settings.updateChannel === "stable"
-                    ? "active"
-                    : "text-ft-text-secondary hover:text-ft-text"
-                }`}
-              >
-                <span className="text-xs font-medium">Stable</span>
-                <span className="text-[10px] text-ft-text-muted">
-                  Released versions only
-                </span>
-              </button>
-              <button
-                onClick={() => updateSettings({ updateChannel: "prerelease" })}
-                className={`settings-card flex flex-col items-start gap-0.5 px-4 py-3 text-left transition-all ${
-                  settings.updateChannel === "prerelease"
-                    ? "active"
-                    : "text-ft-text-secondary hover:text-ft-text"
-                }`}
-              >
-                <span className="text-xs font-medium">Pre-release</span>
-                <span className="text-[10px] text-ft-text-muted">
-                  Include betas — may be unstable
-                </span>
-              </button>
-            </div>
-          </div>
+        <div className="figy-form">
+          <Row label="Channel">
+            <Select
+              value={settings.updateChannel}
+              onChange={(updateChannel) => updateSettings({ updateChannel })}
+              ariaLabel="Update channel"
+              options={[
+                { value: "stable", label: "Stable", hint: "released versions only" },
+                {
+                  value: "prerelease",
+                  label: "Pre-release",
+                  hint: "betas too — may be unstable",
+                },
+              ]}
+            />
+          </Row>
         </div>
-      </div>
 
-      {/* History */}
-      <div>
+        <Toggle
+          on={settings.autoCheckUpdates}
+          label="Look for new versions on your behalf"
+          note="once a day"
+          hint="A background check against the release feed. Nothing is downloaded and nothing is installed without you — it only decides whether there is anything to tell you about."
+          onClick={() => updateSettings({ autoCheckUpdates: !settings.autoCheckUpdates })}
+        />
+
         <button
+          type="button"
+          className="figy-link"
           onClick={() => openExternal(RELEASES_URL).catch(() => {})}
-          className="flex items-center gap-1.5 text-[11px] text-ft-text-muted hover:text-ft-text transition-colors"
         >
-          <ExternalLink size={12} />
-          View all releases on GitHub
+          <ExternalLink size={11} />
+          Every release, on GitHub
         </button>
       </div>
-    </div>
+    </>
   );
 }
 
 /* ---------- Specs Tab ---------- */
 
-function SpecsTab() {
+function SpecsTab({ section }: { section: Section }) {
   const [installed, setInstalled] = useState<InstalledSpec[]>([]);
   const [available, setAvailable] = useState<RemoteSpecEntry[]>([]);
   const [loading, setLoading] = useState(false);
@@ -1211,134 +1297,145 @@ function SpecsTab() {
   const categories = [...new Set(filteredAvailable.map((s) => s.category))].sort();
 
   return (
-    <div className="space-y-5">
-      <SectionHeader icon={<Package size={13} />} title="Command Specs" />
-      <p className="text-xs text-ft-text-muted -mt-2">
-        Manage autocomplete specs. Built-in specs are always available.
-      </p>
+    <div {...section("specs.all", true)}>
+      {error && <div className="figy-field-hint warn">{error}</div>}
 
-      {error && (
-        <div className="text-xs text-red-400 bg-red-500/8 border border-red-500/15 rounded-lg px-3 py-2">
-          {error}
-        </div>
-      )}
-
-      {/* Built-in specs */}
-      <div>
-        <FieldLabel>Built-in ({builtinSpecs.length})</FieldLabel>
-        <div className="spec-list mt-1.5 overflow-hidden rounded-lg">
-          <div className="grid grid-cols-2">
-            {builtinSpecs.map((name) => (
-              <div key={name} className="spec-item flex items-center gap-2 px-3 py-2.5">
-                <img
-                  src={`/icons/${name}.png`}
-                  alt=""
-                  className="w-4 h-4 object-contain"
-                  onError={(e) => { (e.target as HTMLImageElement).style.display = "none"; }}
-                />
-                <span className="text-xs font-mono text-ft-text">{name}</span>
-                <span className="ml-auto text-[8px] text-emerald-400 font-semibold uppercase tracking-wide">built-in</span>
-              </div>
-            ))}
+      <SectionHead
+        title={`Built in (${builtinSpecs.length})`}
+        hint="Shipped with Figylo and always on. They cannot be removed, and a spec you install under the same name takes over from the one here."
+      />
+      <div className="spec-list grid grid-cols-2">
+        {builtinSpecs.map((name) => (
+          <div key={name} className="spec-item flex items-center gap-2 px-3 py-2">
+            <img
+              src={`/icons/${name}.png`}
+              alt=""
+              className="w-4 h-4 object-contain"
+              onError={(e) => {
+                (e.target as HTMLImageElement).style.display = "none";
+              }}
+            />
+            <span className="spec-name">{name}</span>
           </div>
-        </div>
+        ))}
       </div>
 
-      {/* User-installed specs */}
       {installed.length > 0 && (
-        <div>
-          <FieldLabel>Installed ({installed.length})</FieldLabel>
-          <div className="spec-list mt-1.5 overflow-hidden rounded-lg">
+        <>
+          <SectionHead title={`Installed (${installed.length})`} />
+          <div className="spec-list">
             {installed.map((spec, i) => (
-              <div key={spec.name} className={`spec-item flex items-center gap-2 px-3 py-2.5 ${i < installed.length - 1 ? "spec-divider" : ""}`}>
-                <span className="text-xs font-mono text-ft-text">{spec.name}</span>
-                <span className="text-[9px] text-ft-text-muted ml-1">
-                  {(spec.fileSize / 1024).toFixed(1)}KB
-                </span>
+              <div
+                key={spec.name}
+                className={`spec-item flex items-center gap-2 px-3 py-2 ${
+                  i < installed.length - 1 ? "spec-divider" : ""
+                }`}
+              >
+                <span className="spec-name">{spec.name}</span>
+                <span className="figy-table-sub">{(spec.fileSize / 1024).toFixed(1)} KB</span>
                 <button
+                  type="button"
+                  className="figy-button small ml-auto"
                   onClick={() => handleRemove(spec.name)}
                   disabled={removing === spec.name}
-                  className="spec-remove-btn ml-auto flex items-center gap-1 px-2 py-1 text-[10px] font-medium rounded transition-colors"
                 >
-                  {removing === spec.name ? <Loader2 size={10} className="animate-spin" /> : <Trash2 size={10} />}
+                  {removing === spec.name ? (
+                    <Loader2 size={10} className="animate-spin" />
+                  ) : (
+                    <Trash2 size={10} />
+                  )}
                   Remove
                 </button>
               </div>
             ))}
           </div>
-        </div>
+        </>
       )}
 
-      {/* Available from remote */}
-      <div>
-        <div className="flex items-center justify-between mb-1.5">
-          <FieldLabel>Available from Repository</FieldLabel>
-          <button
-            onClick={loadAvailable}
-            disabled={loading}
-            className="flex items-center gap-1 px-2 py-1 text-[10px] font-medium text-ft-accent hover:bg-ft-accent/10 rounded transition-colors"
-          >
-            {loading ? <Loader2 size={10} className="animate-spin" /> : <RefreshCw size={10} />}
-            {available.length === 0 ? "Load Specs" : "Refresh"}
-          </button>
-        </div>
+      <SectionHead
+        title="From the repository"
+        hint="The community spec library. Each one is a file describing a command's flags and arguments; installing it is a download into Figylo's own folder and touches nothing else."
+      />
 
+      <div className="figy-rule-add">
         {available.length > 0 && (
-          <>
-            <div className="relative mb-2">
-              <Search size={12} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-ft-text-muted" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search specs..."
-                className="settings-input w-full rounded-lg pl-7 pr-3 py-1.5 text-xs"
-              />
-            </div>
-
-            <div className="spec-list max-h-[240px] overflow-y-auto rounded-lg">
-              {categories.map((cat) => {
-                const catSpecs = filteredAvailable.filter((s) => s.category === cat);
-                if (catSpecs.length === 0) return null;
-                return (
-                  <div key={cat}>
-                    <div className="spec-category-header px-3 py-1.5">
-                      <span className="text-[9px] font-bold uppercase tracking-wider">{cat}</span>
-                    </div>
-                    {catSpecs.map((spec) => (
-                      <div key={spec.name} className="spec-item flex items-center gap-2 px-3 py-2 spec-divider last:border-0">
-                        <div className="flex-1 min-w-0">
-                          <span className="text-xs font-mono text-ft-text block">{spec.name}</span>
-                          <span className="text-[9px] text-ft-text-muted block truncate">{spec.description}</span>
-                        </div>
-                        <button
-                          onClick={() => handleInstall(spec.name)}
-                          disabled={installing === spec.name}
-                          className="spec-install-btn flex items-center gap-1 px-2.5 py-1 text-[10px] font-medium rounded-md transition-colors shrink-0"
-                        >
-                          {installing === spec.name ? <Loader2 size={10} className="animate-spin" /> : <Download size={10} />}
-                          Install
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                );
-              })}
-              {filteredAvailable.length === 0 && (
-                <div className="px-3 py-4 text-center text-xs text-ft-text-muted">
-                  {searchQuery ? "No matching specs found" : "All available specs are already installed"}
-                </div>
-              )}
-            </div>
-          </>
-        )}
-
-        {available.length === 0 && !loading && (
-          <div className="settings-card text-xs text-ft-text-muted px-4 py-3 text-center">
-            Click "Load Specs" to browse available autocomplete specs from the community repository.
+          <div className="editor-workspace-find flex items-center gap-1.5 flex-1 min-w-0">
+            <Search size={11} className="shrink-0" />
+            <input
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Filter these specs…"
+              spellCheck={false}
+              aria-label="Filter specs"
+              className="editor-workspace-find-input flex-1 min-w-0"
+            />
           </div>
         )}
+        <button
+          type="button"
+          className={`figy-button ${available.length === 0 ? "primary" : ""}`}
+          onClick={loadAvailable}
+          disabled={loading}
+        >
+          {loading ? (
+            <Loader2 size={11} className="animate-spin" />
+          ) : (
+            <RefreshCw size={11} />
+          )}
+          {available.length === 0 ? "Load the list" : "Refresh"}
+        </button>
       </div>
+
+      {available.length > 0 ? (
+        <div className="spec-list settings-scroll">
+          {categories.map((cat) => {
+            const catSpecs = filteredAvailable.filter((s) => s.category === cat);
+            if (catSpecs.length === 0) return null;
+            return (
+              <div key={cat}>
+                <div className="spec-category-header">{cat}</div>
+                {catSpecs.map((spec) => (
+                  <div
+                    key={spec.name}
+                    className="spec-item flex items-center gap-2 px-3 py-2 spec-divider last:border-0"
+                  >
+                    <div className="flex-1 min-w-0">
+                      <span className="spec-name block">{spec.name}</span>
+                      <span className="figy-table-sub truncate">{spec.description}</span>
+                    </div>
+                    <button
+                      type="button"
+                      className="figy-button small"
+                      onClick={() => handleInstall(spec.name)}
+                      disabled={installing === spec.name}
+                    >
+                      {installing === spec.name ? (
+                        <Loader2 size={10} className="animate-spin" />
+                      ) : (
+                        <Download size={10} />
+                      )}
+                      Install
+                    </button>
+                  </div>
+                ))}
+              </div>
+            );
+          })}
+          {filteredAvailable.length === 0 && (
+            <div className="figy-empty">
+              {searchQuery
+                ? "Nothing here matches that."
+                : "Everything in the repository is already installed."}
+            </div>
+          )}
+        </div>
+      ) : (
+        !loading && (
+          <div className="figy-empty">
+            Nothing fetched yet — load the list to see what the repository has.
+          </div>
+        )
+      )}
     </div>
   );
 }
