@@ -1288,13 +1288,7 @@ export function EditorModal({
     };
   }, []);
 
-  /**
-   * First open: establish a root, then put back the tabs from last time.
-   *
-   * The root is whatever was open before, else the focused pane's directory,
-   * else home — so opening the editor from a shell sitting in a project lands
-   * on that project.
-   */
+  /** First open: establish a root, then put back the tabs from last time. */
   useEffect(() => {
     if (!visible || initStarted.current) return;
     initStarted.current = true;
@@ -1385,18 +1379,26 @@ export function EditorModal({
   }, [visible, root, cwd, applyRoot, openPath, setRestoring]);
 
   /**
-   * Opening the editor adopts the focused pane's folder as the workspace.
+   * Opening the editor with no folder adopts the focused pane's.
    *
    * Only on the transition to visible, never while it's open: a long-running
    * command that `cd`s the shell must not pull the workspace out from under
    * someone mid-edit. `pendingAdopt` carries the folder across the wait for
    * the root to be registered, which on a first open has not happened yet.
+   *
+   * And only with no folder open, because minimize is a put-away rather than
+   * a close — the editor stays mounted with its buffers, and restoring it
+   * from the dock arrives here as another open. Adopting on that transition
+   * meant a shell in one project silently replaced a workspace deliberately
+   * opened on another, tabs and all, every time the window was put down and
+   * picked back up. Following the shell on purpose is the folder button in
+   * the status bar, which is already labelled with where the shell is.
    */
   useEffect(() => {
     const opening = visible && !wasVisible.current;
     wasVisible.current = visible;
-    if (opening && cwd) pendingAdopt.current = cwd;
-  }, [visible, cwd]);
+    if (opening && cwd && !root) pendingAdopt.current = cwd;
+  }, [visible, cwd, root]);
 
   useEffect(() => {
     if (!visible || !rootReady || !root) return;
