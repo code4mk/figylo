@@ -7931,7 +7931,6 @@
 .claude-chip.pending:focus-visible,
 .claude-chip.add:focus-visible,
 .claude-resume:focus-visible,
-.claude-disclosure:focus-visible,
 .claude-nav-new:focus-visible,
 .claude-nav-section:focus-visible,
 .claude-nav-head-toggle:focus-visible,
@@ -8283,6 +8282,24 @@
   font-size: 10px;
   font-weight: 600;
   letter-spacing: 0.01em;
+}
+
+/*
+  The Earlier heading, and the search beside it.
+
+  The magnifier comes up with the pointer, the way a project's ✕ does: a
+  column with a second glyph on every row is a column nobody scans, and this
+  one is the deepest thing in the tree. Keyboard focus brings it back, or it
+  would be a control only a mouse could find.
+*/
+.claude-nav-section-row .claude-iconbtn {
+  opacity: 0;
+  transition: opacity 0.12s ease, color 0.12s ease, background 0.12s ease;
+}
+
+.claude-nav-section-row:hover .claude-iconbtn,
+.claude-nav-section-row .claude-iconbtn:focus-visible {
+  opacity: 1;
 }
 
 .claude-nav-section-caret {
@@ -8713,49 +8730,23 @@
 
 /* ─── Setup dialog ──────────────────────────────────────────────────────── */
 
-.claude-field-label {
-  font-size: 10px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--ft-text-muted);
-}
+/*
+  The one thing a form in a 520px dialog has to say for itself.
 
-.claude-field-hint {
-  font-size: 10px;
-  line-height: 1.5;
-  color: var(--ft-text-muted);
-}
-
-.claude-input {
-  background: var(--ft-bg);
-  border: 1px solid var(--ft-border);
-  color: var(--ft-text);
-  outline: none;
-  transition: border-color 0.12s ease, box-shadow 0.12s ease;
-}
-
-.claude-input:focus {
-  border-color: var(--ft-accent);
-  box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.14);
+  Everything else here is `figy-field` and `figy-input`, shared with the two
+  settings screens — the labels, the box, the hint under it and the ⓘ beside
+  the name. What does not travel is the rail's width: 150px is the measure a
+  940px settings dialog needs, and in this one it would leave a text box
+  narrower than the paths that go in it.
+*/
+.claude-form {
+  --figy-label-col: 100px;
 }
 
 .claude-folder-row {
   background: rgba(255, 255, 255, 0.03);
   border: 1px solid var(--ft-border-subtle);
   color: var(--ft-text-secondary);
-}
-
-.claude-disclosure {
-  background: none;
-  border: none;
-  padding: 0;
-  color: var(--ft-text-secondary);
-  cursor: pointer;
-}
-
-.claude-disclosure:hover {
-  color: var(--ft-text);
 }
 
 /* The icon on a question that stops work if answered yes. */
@@ -8770,6 +8761,68 @@
 .claude-branch {
   color: var(--ft-text-muted);
   min-width: 0;
+}
+
+/* ─── A search over what was said ───────────────────────────────────────── */
+
+/*
+  The line a search matched, under the conversation it was said in.
+
+  Drawn as speech rather than as another field of the row: it is a quotation
+  out of a conversation, and the row above it is a title. The left rule is what
+  says so without a pair of quotation marks that would have to survive a
+  snippet already elided at both ends.
+*/
+.claude-snippet {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  margin-top: 3px;
+  padding-left: 7px;
+  border-left: 2px solid var(--ft-border);
+  color: var(--ft-text-secondary);
+  font-size: 10.5px;
+  line-height: 1.45;
+}
+
+/* Who said it. Two words wide, so it cannot be mistaken for the quotation. */
+.claude-snippet-who {
+  flex-shrink: 0;
+  color: var(--ft-text-muted);
+  font-size: 9px;
+  font-weight: 650;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+/*
+  How many times the query came up — the difference between the conversation
+  that mentioned a thing once and the one that was about it. Shaped like the
+  navigator's count, because it is the same kind of figure.
+*/
+.claude-mentions {
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  font-size: 9px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--ft-text-muted);
+}
+
+/*
+  The folder is being read.
+
+  A word rather than a spinner: the rows underneath are already the title
+  matches, so nothing is blocked and nothing is missing — what is still coming
+  is the conversations that match on what was said in them.
+*/
+.claude-searching {
+  color: var(--ft-text-muted);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: lowercase;
 }
 
 /* ─── Light theme ───────────────────────────────────────────────────────────
@@ -8850,7 +8903,8 @@
   background: rgba(15, 23, 42, 0.1);
 }
 
-.light .claude-nav-count {
+.light .claude-nav-count,
+.light .claude-mentions {
   background: rgba(15, 23, 42, 0.06);
 }
 
@@ -8937,8 +8991,9 @@
 .light .claude-nav-new,
 .light .claude-nav-section,
 .light .claude-kbd,
-.light .claude-field-hint,
-.light .claude-field-label,
+.light .claude-mentions,
+.light .claude-snippet-who,
+.light .claude-searching,
 .light .claude-branch,
 .light .claude-sent-note,
 .light .claude-locator-conv.idle,

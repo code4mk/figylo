@@ -1,6 +1,22 @@
-import { useEffect, useState } from "react";
-import { GitBranch, History, X } from "lucide-react";
-import { PastConversation, pastConversations } from "../../services/claude";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { GitBranch, History, Search, X } from "lucide-react";
+import { ClaudeDialog, KeyHint } from "./ClaudeDialog";
+import {
+  ConversationHit,
+  PastConversation,
+  pastConversations,
+  searchConversations,
+} from "../../services/claude";
+import { scrollIntoViewWithin } from "../../services/scroll";
+
+/**
+ * The shortest query worth reading a folder of transcripts for.
+ *
+ * One letter matches everything and answers nothing, and it would do it while
+ * somebody is still typing the second one. Under this, the dialog filters the
+ * rows it already has and nothing is read. The backend keeps the same floor.
+ */
+const SEARCH_CHARS = 2;
 
 /**
  * Conversations this folder already has, that Figylo never started.
@@ -10,11 +26,12 @@ import { PastConversation, pastConversations } from "../../services/claude";
  * in another editor, or before the project existed here. All of it resumes by
  * id, which Figylo has because the id *is* the transcript's filename.
  *
- * Two ways in, sharing one list. Inline under the empty state, where it is the
- * obvious thing to want — you opened a project with nothing running, and what
- * you did here last time is the answer more often than a blank conversation is.
- * And as a modal from the toolbar, for when something *is* open and you are
- * going looking.
+ * Two ways in, sharing one reader. In the navigator, under the project it
+ * belongs to, where it is one line a row in a column a fifth the width. And as
+ * a dialog, which is the one that gets the filter and the arrow keys — a folder
+ * worked in for a year has a hundred of these, and a list that long with no way
+ * through it but the scrollbar is the shape the other two pickers in this
+ * window were redesigned out of.
  */
 
 export function useFolderHistory(root: string | null, known: string[]) {
@@ -52,72 +69,46 @@ function when(epochMillis: number): string {
   return new Date(epochMillis).toLocaleDateString();
 }
 
-interface HistoryListProps {
+function conversationLabel(row: PastConversation): string {
+  return row.title || "Untitled conversation";
+}
+
+/**
+ * Where a row matched, for the rows that came from a search.
+ *
+ * The list and the search answer with the same conversations and differ by
+ * three fields, so the rows are drawn by one piece of markup and this is what
+ * tells them apart — rather than a `searching` flag read six lines further
+ * down, which would be the same question asked of the wrong object.
+ */
+function hitOf(row: PastConversation | ConversationHit): ConversationHit | null {
+  return "snippet" in row ? row : null;
+}
+
+/**
+ * The navigator's list: one line a row, in 236 pixels.
+ *
+ * What the column gives up is the second line — at that width a branch name and
+ * a date cannot both be read, and the date is the one that sorts the list in
+ * your head.
+ */
+export function HistoryList({
+  rows,
+  onPick,
+  emptyLabel,
+}: {
   rows: PastConversation[] | null;
   onPick: (sessionId: string, title: string | null) => void;
   /** Shown when the folder has no history at all. */
   emptyLabel?: string;
-  /**
-   * The navigator's version: one line per row, in a column a fifth the width.
-   *
-   * The same rows and the same component, because they answer the same question
-   * and two of these would drift. What the sidebar gives up is the second line —
-   * at 236px a branch name and a date cannot both be read, and the branch is the
-   * one that tells two conversations apart.
-   */
-  compact?: boolean;
-}
-
-/** The scrollable list itself, with no chrome of its own. */
-export function HistoryList({ rows, onPick, emptyLabel, compact }: HistoryListProps) {
-  if (rows === null) {
-    return (
-      <div
-        className={
-          compact
-            ? "claude-nav-note"
-            : "editor-workspace-empty px-3.5 py-6 text-center text-[11px]"
-        }
-      >
-        Reading this folder’s history…
-      </div>
-    );
-  }
+}) {
+  if (rows === null) return <div className="claude-nav-note">Reading this folder’s history…</div>;
 
   if (rows.length === 0) {
     return (
-      <div
-        className={
-          compact
-            ? "claude-nav-note"
-            : "editor-workspace-empty px-3.5 py-6 text-center text-[11px]"
-        }
-      >
+      <div className="claude-nav-note">
         {emptyLabel ?? "Nothing else on disk for this folder."}
       </div>
-    );
-  }
-
-  if (compact) {
-    return (
-      <>
-        {rows.map((row) => (
-          <button
-            key={row.sessionId}
-            className="claude-nav-hist flex items-center gap-2 w-full text-left"
-            onClick={() => onPick(row.sessionId, row.title)}
-            title={`${row.title || "Untitled conversation"}${
-              row.branch ? ` — ${row.branch}` : ""
-            } · ${when(row.updatedAt)}\nResume with its full history`}
-          >
-            <span className="claude-dot shrink-0" />
-            <span className="claude-nav-hist-title truncate flex-1 min-w-0">
-              {row.title || "Untitled conversation"}
-            </span>
-            <span className="claude-nav-hist-when shrink-0">{when(row.updatedAt)}</span>
-          </button>
-        ))}
-      </>
     );
   }
 
@@ -126,36 +117,17 @@ export function HistoryList({ rows, onPick, emptyLabel, compact }: HistoryListPr
       {rows.map((row) => (
         <button
           key={row.sessionId}
-          className="editor-workspace-item flex items-center gap-2.5 px-3.5 py-2 w-full text-left"
+          className="claude-nav-hist flex items-center gap-2 w-full text-left"
           onClick={() => onPick(row.sessionId, row.title)}
-          title={`Resume ${row.sessionId}`}
+          title={`${conversationLabel(row)}${row.branch ? ` — ${row.branch}` : ""} · ${when(
+            row.updatedAt
+          )}\nResume with its full history`}
         >
           <span className="claude-dot shrink-0" />
-          <span className="flex flex-col min-w-0 flex-1">
-            <span className="text-[12px] truncate">{row.title || "Untitled conversation"}</span>
-            <span className="flex items-center gap-1.5 min-w-0">
-              {/*
-                The branch it was on, where there was one. Two conversations
-                about the same repository are told apart by this more often
-                than by their opening line — and a session id tells nobody
-                anything, so it gives up its place when a branch exists.
-              */}
-              {row.branch ? (
-                <span
-                  className="claude-branch flex items-center gap-1 text-[10px] shrink-0"
-                  title={`Started on ${row.branch}`}
-                >
-                  <GitBranch size={9} />
-                  <span className="truncate max-w-[160px]">{row.branch}</span>
-                </span>
-              ) : (
-                <span className="editor-workspace-path text-[10px] truncate">
-                  {row.sessionId}
-                </span>
-              )}
-            </span>
+          <span className="claude-nav-hist-title truncate flex-1 min-w-0">
+            {conversationLabel(row)}
           </span>
-          <span className="claude-field-hint shrink-0">{when(row.updatedAt)}</span>
+          <span className="claude-nav-hist-when shrink-0">{when(row.updatedAt)}</span>
         </button>
       ))}
     </>
@@ -171,57 +143,253 @@ interface HistoryPickerProps {
 }
 
 export function HistoryPicker({ root, known, onResume, onClose }: HistoryPickerProps) {
-  const rows = useFolderHistory(root, known);
+  const found = useFolderHistory(root, known);
+  const [filter, setFilter] = useState("");
+  const [selected, setSelected] = useState(0);
+  const listRef = useRef<HTMLDivElement>(null);
+
+  const query = filter.trim();
+  const searchable = query.length >= SEARCH_CHARS;
+
+  /**
+   * What the folder answered, and to which query.
+   *
+   * Kept with its query rather than as bare rows, because the answer arrives
+   * after two more letters have been typed as often as not — and a list that
+   * is the reply to a question nobody is asking any more is worse than the
+   * one it replaced.
+   */
+  const [hits, setHits] = useState<{ query: string; rows: ConversationHit[] } | null>(null);
+  const knownKey = known.join(",");
+
+  useEffect(() => {
+    if (!searchable) {
+      setHits(null);
+      return;
+    }
+    /*
+      Debounced, because every keystroke is a walk over a folder of
+      transcripts. 200ms is the pause between words rather than between
+      letters, which is where the typing actually stops.
+    */
+    let live = true;
+    const timer = window.setTimeout(() => {
+      void searchConversations(root, query, knownKey ? knownKey.split(",") : []).then(
+        (rows) => {
+          if (live) setHits({ query, rows });
+        }
+      );
+    }, 200);
+    return () => {
+      live = false;
+      window.clearTimeout(timer);
+    };
+  }, [root, query, searchable, knownKey]);
+
+  /** A query is out and what came back is not its answer. */
+  const searching = searchable && hits?.query !== query;
+
+  /**
+   * The rows on screen: what the folder said, or what is already in hand.
+   *
+   * A search crosses to Rust and reads files, so there is a moment where the
+   * answer is not back yet. The list filters itself on titles and branches in
+   * the meantime — instantly, out of rows it already has — and the fuller
+   * answer replaces it when it arrives. Nothing goes blank while a search is
+   * in flight, which is the whole difference between this feeling instant and
+   * feeling slow.
+   */
+  const rows = useMemo(() => {
+    // The answer first, before anything that depends on the directory
+    // listing: a search can come back while the listing is still in flight,
+    // and rows that have arrived are not worth hiding behind rows that have
+    // not.
+    if (query && hits?.query === query) return hits.rows;
+    if (!found) return [];
+    if (!query) return found;
+    // The branch counts as part of the row: "the one on the release branch" is
+    // how these are remembered at least as often as by their opening line.
+    const needle = query.toLowerCase();
+    return found.filter((row) =>
+      `${row.title ?? ""} ${row.branch ?? ""}`.toLowerCase().includes(needle)
+    );
+  }, [found, query, hits]);
+
+  useEffect(() => setSelected(0), [filter, hits]);
+
+  useEffect(() => {
+    const row = listRef.current?.querySelector<HTMLElement>(`[data-row="${selected}"]`);
+    scrollIntoViewWithin(listRef.current, row);
+  }, [selected]);
+
+  const choose = (row: PastConversation) => {
+    onResume(row.sessionId, row.title);
+    onClose();
+  };
+
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    switch (e.key) {
+      case "ArrowDown":
+        e.preventDefault();
+        setSelected((i) => Math.min(i + 1, rows.length - 1));
+        break;
+      case "ArrowUp":
+        e.preventDefault();
+        setSelected((i) => Math.max(i - 1, 0));
+        break;
+      case "Enter":
+        e.preventDefault();
+        if (rows[selected]) choose(rows[selected]);
+        break;
+    }
+  };
 
   return (
-    <div
-      className="editor-dialog-backdrop absolute inset-0 z-[20] flex items-start justify-center pt-[8vh]"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-      onKeyDown={(e) => {
-        e.stopPropagation();
-        if (e.key === "Escape") onClose();
-      }}
-    >
-      <div
-        className="editor-workspace-modal w-[520px] max-w-[92vw] max-h-[70vh] rounded-xl flex flex-col overflow-hidden"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Earlier conversations"
-        onMouseDown={(e) => e.stopPropagation()}
-      >
-        <div className="editor-workspace-header flex items-center gap-2 px-3.5 py-2.5 shrink-0">
-          <History size={12} className="editor-palette-icon" />
-          <span className="editor-dialog-title text-[13px] font-semibold flex-1">
-            Earlier conversations
-          </span>
-          <button
-            className="editor-icon-btn p-1 rounded"
-            onClick={onClose}
-            title="Close"
-            aria-label="Close"
-          >
-            <X size={13} />
-          </button>
-        </div>
-
-        <div className="flex-1 min-h-0 overflow-y-auto py-1">
-          <HistoryList
-            rows={rows}
-            onPick={(sessionId, title) => {
-              onResume(sessionId, title);
-              onClose();
-            }}
-          />
-        </div>
-
-        <div className="editor-workspace-footer flex items-center gap-2 px-3.5 py-2.5 shrink-0">
+    <ClaudeDialog
+      title="Earlier conversations"
+      mark={<History size={12} className="editor-palette-icon" />}
+      shape="list"
+      onClose={onClose}
+      onKeyDown={onKeyDown}
+      footer={
+        <>
           <span className="editor-workspace-hint text-[10px]">
             Opening one resumes it with its full history
           </span>
+          <div className="flex-1 min-w-[8px]" />
+          <KeyHint keys={["↑", "↓"]}>choose</KeyHint>
+          <KeyHint keys={["↵"]}>resume</KeyHint>
+        </>
+      }
+    >
+      <div className="editor-workspace-bar flex items-center gap-1.5 px-3.5 py-2.5 shrink-0">
+        <div className="editor-workspace-find flex items-center gap-1.5 flex-1 min-w-0">
+          <Search size={11} className="shrink-0" />
+          <input
+            autoFocus
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+            onPaste={(e) => e.stopPropagation()}
+            placeholder="Search what was said, a title, or a branch…"
+            spellCheck={false}
+            role="combobox"
+            aria-expanded
+            aria-controls="claude-history-list"
+            aria-activedescendant={rows[selected] ? `claude-history-row-${selected}` : undefined}
+            aria-label="Search this folder’s conversations"
+            className="editor-workspace-find-input flex-1 min-w-0"
+          />
+          {/* The folder is being read. Said rather than spun: the rows under
+              it are the title matches, which are already right — what is
+              still coming is the ones that match on what was said. */}
+          {searching && <span className="claude-searching shrink-0">searching…</span>}
+          {filter && (
+            <button
+              className="editor-workspace-find-clear shrink-0"
+              onClick={() => setFilter("")}
+              title="Clear the filter"
+              aria-label="Clear the filter"
+            >
+              <X size={10} />
+            </button>
+          )}
         </div>
       </div>
-    </div>
+
+      <div
+        ref={listRef}
+        id="claude-history-list"
+        role="listbox"
+        aria-label="Earlier conversations"
+        className="flex-1 min-h-0 overflow-y-auto py-1"
+      >
+        {rows.map((row, index) => {
+          const match = hitOf(row);
+          return (
+            <div
+              key={row.sessionId}
+              id={`claude-history-row-${index}`}
+              data-row={index}
+              role="option"
+              aria-selected={index === selected}
+              className={`editor-workspace-item flex items-start gap-2.5 px-3.5 py-2 ${
+                index === selected ? "selected" : ""
+              }`}
+              onMouseEnter={() => setSelected(index)}
+            >
+            <button
+              className="flex items-start gap-2.5 flex-1 min-w-0 text-left"
+              onClick={() => choose(row)}
+              title={`${row.sessionId}\nResume with its full history`}
+            >
+              <span className="w-3.5 shrink-0 flex items-center justify-center h-[17px]">
+                <span className="claude-dot" />
+              </span>
+              <span className="flex flex-col min-w-0 flex-1">
+                <span className="text-[12px] truncate">{conversationLabel(row)}</span>
+                <span className="flex items-center gap-2 min-w-0">
+                  {/*
+                    The branch it was on, where there was one. Two conversations
+                    about the same repository are told apart by this more often
+                    than by their opening line — and a session id tells nobody
+                    anything, so it gives up its place when a branch exists.
+                  */}
+                  {row.branch ? (
+                    <span
+                      className="claude-branch flex items-center gap-1 text-[10px] min-w-0"
+                      title={`Started on ${row.branch}`}
+                    >
+                      <GitBranch size={9} className="shrink-0" />
+                      <span className="truncate">{row.branch}</span>
+                    </span>
+                  ) : (
+                    <span className="editor-workspace-path text-[10px] truncate">
+                      {row.sessionId}
+                    </span>
+                  )}
+                  {/* How often it came up, which is the difference between the
+                      conversation that mentioned a thing and the one that was
+                      about it. Absent at one, where the snippet says it all. */}
+                  {(match?.matches ?? 0) > 1 && (
+                    <span className="claude-mentions shrink-0">
+                      {match?.matches} mentions
+                    </span>
+                  )}
+                </span>
+                {/*
+                  Where it came up, in the words it came up in — and who said
+                  it, because "you asked about this" and "Claude mentioned
+                  this" are different answers to the same search.
+                */}
+                {match?.snippet && (
+                  <span className="claude-snippet truncate">
+                    <span className="claude-snippet-who">
+                      {match.speaker === "claude" ? "Claude" : "you"}
+                    </span>
+                    {match.snippet}
+                  </span>
+                )}
+              </span>
+            </button>
+              <span className="editor-workspace-path text-[10px] shrink-0">
+                {when(row.updatedAt)}
+              </span>
+            </div>
+          );
+        })}
+
+        {rows.length === 0 && (
+          <div className="editor-workspace-empty px-3.5 py-6 text-center text-[11px]">
+            {found === null
+              ? "Reading this folder’s history…"
+              : searching
+                ? "Searching this folder…"
+                : query
+                  ? `Nothing here mentions “${query}”.`
+                  : "Nothing else on disk for this folder."}
+          </div>
+        )}
+      </div>
+    </ClaudeDialog>
   );
 }

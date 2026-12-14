@@ -55,9 +55,20 @@ function components(dir: string): string[] {
  * adds a few of its own — and it is outside `FigyCode/`, which is
  * exactly the kind of file a guard scoped to one folder stops covering
  * without saying so.
+ *
+ * The Claude Code window is the third, and it arrived the day its New
+ * Project form stopped being a design of its own: the label rail, the
+ * box and the hint under it are `figy-` figures now, drawn by the same
+ * components the two settings screens draw. A guard that still looked
+ * at two folders would have gone on passing while a third window's
+ * form lost its rules.
  */
 function everywhere(): string[] {
-  return [...components("src/components/FigyCode"), ...components("src/components/Editor")];
+  return [
+    ...components("src/components/FigyCode"),
+    ...components("src/components/Editor"),
+    ...components("src/components/Claude"),
+  ];
 }
 
 /**

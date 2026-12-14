@@ -1,4 +1,4 @@
-import { ChevronRight, FolderOpen, History, Plus, X } from "lucide-react";
+import { ChevronRight, FolderOpen, History, Plus, Search, X } from "lucide-react";
 import { ClaudeProject, Conversation, conversationTitle, projectName } from "../../services/claude-project";
 import { PastConversation } from "../../services/claude";
 import { collapseHome } from "../../services/recent-dirs";
@@ -50,6 +50,10 @@ interface ClaudeNavigatorProps {
   history: PastConversation[] | null;
   historyOpen: boolean;
   onToggleHistory: () => void;
+  /** Opens the dialog, which is where the folder can be searched. */
+  onSearchHistory: () => void;
+  /** How this platform spells the chord that does the same thing. */
+  searchChord: string;
   onAdopt: (sessionId: string, title: string | null) => void;
 
   onOpenProject: (id: string) => void;
@@ -77,6 +81,8 @@ export function ClaudeNavigator({
   history,
   historyOpen,
   onToggleHistory,
+  onSearchHistory,
+  searchChord,
   onAdopt,
   onOpenProject,
   onCloseProject,
@@ -322,27 +328,46 @@ export function ClaudeNavigator({
                     */}
                     {isActive && (
                       <>
-                        <button
-                          className="claude-nav-section flex items-center gap-1.5 w-full text-left"
-                          onClick={onToggleHistory}
-                          aria-expanded={historyOpen}
-                          title="Conversations already in this folder that this project doesn’t list"
-                        >
-                          <ChevronRight
-                            size={10}
-                            className={`claude-nav-section-caret shrink-0 ${
-                              historyOpen ? "open" : ""
-                            }`}
-                          />
-                          <History size={10} className="shrink-0" />
-                          <span className="flex-1 truncate">Earlier</span>
-                          {history !== null && history.length > 0 && (
-                            <span className="claude-nav-count shrink-0">{history.length}</span>
-                          )}
-                        </button>
+                        {/*
+                          The section's own row, with the way into the search
+                          beside the way into the list.
+
+                          Two controls, so two buttons — the heading above this
+                          one is built the same way, for the same reason: a
+                          button inside a button is not markup, and the search
+                          has to be reachable from here or it is reachable only
+                          from the screen you see when nothing is open.
+                        */}
+                        <div className="claude-nav-section-row flex items-center">
+                          <button
+                            className="claude-nav-section flex items-center gap-1.5 flex-1 min-w-0 text-left"
+                            onClick={onToggleHistory}
+                            aria-expanded={historyOpen}
+                            title="Conversations already in this folder that this project doesn’t list"
+                          >
+                            <ChevronRight
+                              size={10}
+                              className={`claude-nav-section-caret shrink-0 ${
+                                historyOpen ? "open" : ""
+                              }`}
+                            />
+                            <History size={10} className="shrink-0" />
+                            <span className="flex-1 truncate">Earlier</span>
+                            {history !== null && history.length > 0 && (
+                              <span className="claude-nav-count shrink-0">{history.length}</span>
+                            )}
+                          </button>
+                          <button
+                            className="claude-iconbtn sm"
+                            onClick={onSearchHistory}
+                            title={`Search what was said in this folder’s conversations (${searchChord})`}
+                            aria-label="Search earlier conversations"
+                          >
+                            <Search size={11} />
+                          </button>
+                        </div>
                         {historyOpen && (
                           <HistoryList
-                            compact
                             rows={history}
                             onPick={onAdopt}
                             emptyLabel="Nothing earlier in this folder."

@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { open as openFolderDialog } from "@tauri-apps/plugin-dialog";
 import { FolderOpen, FolderPlus, X } from "lucide-react";
+import { Row, Select, type Choice } from "../FigyCode/FigyFields";
+import { ClaudeDialog, KeyHint } from "./ClaudeDialog";
 import {
   lastSegment,
   normalizeFolder,
@@ -20,20 +22,29 @@ import { collapseHome } from "../../services/recent-dirs";
  * rule elsewhere: nothing has been granted yet, so this is undoing a click
  * rather than revoking access. Once the project exists, its folder set only
  * grows.
+ *
+ * **Four rows against one label rail**, built from the same `Row` and `Select`
+ * the harness's settings are built from. It had label-above-box fields and its
+ * own two native `<select>`s, which paint the operating system's menu in the
+ * system's font — the one control in a window that cannot be made to match the
+ * rest of it. Model and permissions were also folded away behind a *Model and
+ * permissions…* link, which is the right trade when a field costs a labelled
+ * block and the wrong one when it costs a row against a rail that is already
+ * there: a launch option you cannot see is one nobody sets.
  */
 
-const MODES: { value: PermissionMode | ""; label: string }[] = [
-  { value: "", label: "Default" },
-  { value: "manual", label: "Ask every time" },
-  { value: "acceptEdits", label: "Accept edits" },
-  { value: "plan", label: "Plan first" },
+const MODES: Choice<PermissionMode | "">[] = [
+  { value: "", label: "Default", hint: "whatever the CLI is set to" },
+  { value: "manual", label: "Ask every time", hint: "every edit and command" },
+  { value: "acceptEdits", label: "Accept edits", hint: "files yes, commands asked" },
+  { value: "plan", label: "Plan first", hint: "a plan before anything runs" },
 ];
 
-const MODELS: { value: string; label: string }[] = [
-  { value: "", label: "Default" },
-  { value: "opus", label: "Opus" },
-  { value: "sonnet", label: "Sonnet" },
-  { value: "haiku", label: "Haiku" },
+const MODELS: Choice<string>[] = [
+  { value: "", label: "Default", hint: "whatever the CLI is set to" },
+  { value: "opus", label: "Opus", hint: "the most capable" },
+  { value: "sonnet", label: "Sonnet", hint: "the everyday one" },
+  { value: "haiku", label: "Haiku", hint: "the quickest" },
 ];
 
 interface ClaudeSetupProps {
@@ -53,7 +64,6 @@ export function ClaudeSetup({ suggestedRoot, onCancel, onCreate }: ClaudeSetupPr
   const [extraDirs, setExtraDirs] = useState<string[]>([]);
   const [model, setModel] = useState("");
   const [permissionMode, setPermissionMode] = useState<PermissionMode | "">("");
-  const [showOptions, setShowOptions] = useState(false);
 
   // The pane's cwd moves while the dialog is closed, and a stale suggestion is
   // worse than none — but only until the user has made this field theirs.
@@ -99,172 +109,156 @@ export function ClaudeSetup({ suggestedRoot, onCancel, onCreate }: ClaudeSetupPr
   const name = lastSegment(normalizeFolder(root));
 
   return (
-    <div
-      className="editor-dialog-backdrop absolute inset-0 z-[20] flex items-start justify-center pt-[8vh]"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onCancel();
-      }}
+    <ClaudeDialog
+      title="New project"
+      shape="form"
+      onClose={onCancel}
+      // ⌘↵ from anywhere in the form, since the folder field is the only thing
+      // most people touch.
       onKeyDown={(e) => {
-        e.stopPropagation();
-        if (e.key === "Escape") onCancel();
-        // ⌘↵ / Ctrl+↵ from anywhere in the form, since the folder field is the
-        // only thing most people touch.
         if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) submit();
       }}
-    >
-      <div
-        className="editor-workspace-modal w-[520px] max-w-[92vw] rounded-xl flex flex-col overflow-hidden"
-        role="dialog"
-        aria-modal="true"
-        aria-label="New Claude project"
-        onMouseDown={(e) => e.stopPropagation()}
-      >
-        <div className="editor-workspace-header flex items-center gap-2 px-3.5 py-2.5 shrink-0">
-          <span className="editor-dialog-title text-[13px] font-semibold flex-1">
-            New Claude project
-          </span>
+      footer={
+        <>
+          <KeyHint keys={["⌘", "↵"]}>start</KeyHint>
+          <div className="flex-1 min-w-[8px]" />
           <button
-            className="editor-icon-btn p-1 rounded"
-            onClick={onCancel}
-            title="Close"
-            aria-label="Close"
-          >
-            <X size={13} />
-          </button>
-        </div>
-
-        <div className="px-3.5 py-3 flex flex-col gap-3">
-          <label className="flex flex-col gap-1.5">
-            <span className="claude-field-label">Folder</span>
-            <div className="flex items-center gap-2">
-              <input
-                autoFocus
-                value={root}
-                onChange={(e) => {
-                  setTouched(true);
-                  setRoot(e.target.value);
-                }}
-                onPaste={(e) => e.stopPropagation()}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.metaKey && !e.ctrlKey) {
-                    e.preventDefault();
-                    submit();
-                  }
-                }}
-                spellCheck={false}
-                placeholder="~/code/my-project"
-                className="claude-input flex-1 min-w-0 text-[12px] px-2 py-1.5 rounded-md"
-              />
-              <button
-                className="editor-dialog-btn flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-[11px]"
-                onClick={() => void browse("root")}
-              >
-                <FolderOpen size={12} />
-                Browse
-              </button>
-            </div>
-            <span className="claude-field-hint">
-              {name
-                ? `Claude runs here, and the project is called “${name}”.`
-                : "Claude runs here. The project takes this folder's name."}
-            </span>
-          </label>
-
-          <div className="flex flex-col gap-1.5">
-            <span className="claude-field-label">Additional folders</span>
-            {extraDirs.length > 0 && (
-              <div className="flex flex-col gap-1">
-                {extraDirs.map((dir) => (
-                  <div key={dir} className="claude-folder-row flex items-center gap-2 px-2 py-1.5 rounded-md">
-                    <span className="text-[11px] truncate flex-1" title={dir}>
-                      {collapseHome(dir)}
-                    </span>
-                    <button
-                      className="editor-icon-btn p-0.5 rounded shrink-0"
-                      onClick={() => setExtraDirs((dirs) => dirs.filter((d) => d !== dir))}
-                      title="Remove from this new project"
-                      aria-label={`Remove ${dir}`}
-                    >
-                      <X size={11} />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-            <button
-              className="editor-dialog-btn flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-[11px] self-start"
-              onClick={() => void browse("extra")}
-            >
-              <FolderPlus size={12} />
-              Add folder…
-            </button>
-            <span className="claude-field-hint">
-              Folders outside the project that Claude may also read and edit.
-              They can be added later, but not removed — a narrower set is a new
-              project.
-            </span>
-          </div>
-
-          <div className="flex flex-col gap-1.5">
-            <button
-              className="claude-disclosure text-[11px] self-start"
-              onClick={() => setShowOptions((open) => !open)}
-              aria-expanded={showOptions}
-            >
-              {showOptions ? "Hide options" : "Model and permissions…"}
-            </button>
-            {showOptions && (
-              <div className="flex items-center gap-4">
-                <label className="flex items-center gap-2">
-                  <span className="claude-field-label">Model</span>
-                  <select
-                    className="claude-input text-[11px] px-2 py-1 rounded-md"
-                    value={model}
-                    onChange={(e) => setModel(e.target.value)}
-                  >
-                    {MODELS.map((option) => (
-                      <option key={option.value} value={option.value}>
-                        {option.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="flex items-center gap-2">
-                  <span className="claude-field-label">Permissions</span>
-                  <select
-                    className="claude-input text-[11px] px-2 py-1 rounded-md"
-                    value={permissionMode}
-                    onChange={(e) => setPermissionMode(e.target.value as PermissionMode | "")}
-                  >
-                    {MODES.map((option) => (
-                      <option key={option.value} value={option.value}>
-                        {option.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-            )}
-          </div>
-        </div>
-
-        <div className="editor-workspace-footer flex items-center gap-2 px-3.5 py-2.5 shrink-0">
-          <div className="flex-1" />
-          <button
-            className="editor-dialog-btn px-3 py-1.5 rounded-md text-[11px] font-medium"
+            className="editor-dialog-btn px-3 py-1.5 rounded-md text-[11px] font-medium shrink-0"
             onClick={onCancel}
           >
             Cancel
           </button>
           <button
-            className="editor-dialog-btn primary px-3 py-1.5 rounded-md text-[11px] font-medium"
+            className="editor-dialog-btn primary px-3 py-1.5 rounded-md text-[11px] font-medium shrink-0"
             onClick={submit}
             disabled={!root.trim()}
           >
             Start
           </button>
-        </div>
+        </>
+      }
+    >
+      <div className="claude-form figy-form px-3.5 py-3.5">
+        <Row
+          label="Folder"
+          note={
+            name
+              ? `Claude runs here, and the project is called “${name}”.`
+              : "Claude runs here. The project takes this folder’s name."
+          }
+          hint={
+            <>
+              The project’s primary folder, and the only one it has to have. It
+              is what <strong>claude</strong> is started in, so it is also the
+              folder every relative path in the conversation is read against.
+            </>
+          }
+        >
+          <span className="figy-field-actions">
+            <input
+              autoFocus
+              value={root}
+              onChange={(e) => {
+                setTouched(true);
+                setRoot(e.target.value);
+              }}
+              onPaste={(e) => e.stopPropagation()}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.metaKey && !e.ctrlKey) {
+                  e.preventDefault();
+                  submit();
+                }
+              }}
+              spellCheck={false}
+              placeholder="~/code/my-project"
+              aria-label="Project folder"
+              className="figy-input"
+            />
+            <button
+              className="editor-dialog-btn flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-[11px] shrink-0"
+              onClick={() => void browse("root")}
+            >
+              <FolderOpen size={12} />
+              Browse
+            </button>
+          </span>
+        </Row>
+
+        <Row
+          label="Also reachable"
+          note="They can be added later, but not removed — a narrower set is a new project."
+          hint={
+            <>
+              Folders outside the project that Claude may also read and edit,
+              passed as <strong>--add-dir</strong>. A shared library beside the
+              checkout is the usual one.
+            </>
+          }
+        >
+          {extraDirs.map((dir) => (
+            <span
+              key={dir}
+              className="claude-folder-row flex items-center gap-2 px-2 py-1.5 rounded-md"
+            >
+              <span className="text-[11px] truncate flex-1" title={dir}>
+                {collapseHome(dir)}
+              </span>
+              <button
+                className="editor-icon-btn p-0.5 rounded shrink-0"
+                onClick={() => setExtraDirs((dirs) => dirs.filter((d) => d !== dir))}
+                title="Remove from this new project"
+                aria-label={`Remove ${dir}`}
+              >
+                <X size={11} />
+              </button>
+            </span>
+          ))}
+          <button
+            className="editor-dialog-btn flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-[11px] self-start"
+            onClick={() => void browse("extra")}
+          >
+            <FolderPlus size={12} />
+            Add folder…
+          </button>
+        </Row>
+
+        <Row
+          label="Model"
+          hint={
+            <>
+              Passed as <strong>--model</strong> at launch, and a property of the
+              project rather than of one conversation. Every conversation started
+              here uses it; <strong>/model</strong> inside a conversation still
+              changes that conversation.
+            </>
+          }
+        >
+          <Select
+            value={model}
+            options={MODELS}
+            onChange={setModel}
+            ariaLabel="Model"
+          />
+        </Row>
+
+        <Row
+          label="Permissions"
+          hint={
+            <>
+              Passed as <strong>--permission-mode</strong>. It decides what Claude
+              may do without asking you first, and the CLI's own{" "}
+              <strong>/permissions</strong> is where it is changed afterwards.
+            </>
+          }
+        >
+          <Select
+            value={permissionMode}
+            options={MODES}
+            onChange={setPermissionMode}
+            ariaLabel="Permission mode"
+          />
+        </Row>
       </div>
-    </div>
+    </ClaudeDialog>
   );
 }

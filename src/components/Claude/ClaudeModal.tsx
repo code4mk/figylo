@@ -362,6 +362,7 @@ export function ClaudeModal({
   /* How this platform spells the chords the window's tooltips quote. */
   const modKey = isMac ? "⌘" : "Ctrl+";
   const navChord = isMac ? "⌘B" : "Ctrl+Shift+B";
+  const searchChord = isMac ? "⌘F" : "Ctrl+Shift+F";
 
   /**
    * Whether there is a surface on screen right now.
@@ -1031,6 +1032,18 @@ export function ClaudeModal({
       */
       take();
       toggleNav();
+    } else if (mod && e.key.toLowerCase() === "f" && e.shiftKey === !isMac) {
+      /*
+        Search what was said in this folder's conversations.
+
+        Shifted off macOS for the reason ⌘B is: `mod` is Ctrl there, and a bare
+        Ctrl+F is a key the CLI's own prompt editor uses. Ctrl+Shift+F is the
+        editor's project-wide search, which means the same thing one window
+        over — and shadowing it while this window has the keyboard costs
+        nothing.
+      */
+      take();
+      if (project) setHistoryOpen(true);
     } else if (mod && !e.shiftKey && e.key >= "1" && e.key <= "9") {
       // The nth conversation of this project, which is the only way to switch
       // while the navigator is hidden — in picture-in-picture, above all.
@@ -1227,6 +1240,8 @@ export function ClaudeModal({
                   history={history}
                   historyOpen={historySectionOpen}
                   onToggleHistory={() => setHistorySectionOpen((open) => !open)}
+                  onSearchHistory={() => setHistoryOpen(true)}
+                  searchChord={searchChord}
                   onAdopt={adoptConversation}
                   onOpenProject={openProject}
                   onCloseProject={closeWorkingProject}

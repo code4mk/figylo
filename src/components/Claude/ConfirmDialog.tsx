@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { AlertTriangle } from "lucide-react";
+import { ClaudeDialog } from "./ClaudeDialog";
 
 /**
  * A question the window asks before doing something it can't undo for you.
@@ -42,39 +43,14 @@ export function ConfirmDialog({
   useEffect(() => confirmRef.current?.focus(), []);
 
   return (
-    <div
-      className="editor-dialog-backdrop absolute inset-0 z-[25] flex items-start justify-center pt-[14vh]"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onCancel();
-      }}
-      onKeyDown={(e) => {
-        e.stopPropagation();
-        if (e.key === "Escape") onCancel();
-      }}
-      onKeyUp={(e) => e.stopPropagation()}
-    >
-      <div
-        className="editor-workspace-modal w-[420px] max-w-[92vw] rounded-xl flex flex-col overflow-hidden"
-        role="alertdialog"
-        aria-modal="true"
-        aria-label={question}
-        onMouseDown={(e) => e.stopPropagation()}
-      >
-        {/* Who is asking, matching the window's own header. */}
-        <div className="editor-workspace-header flex items-center gap-2 px-4 py-2.5 shrink-0">
-          <img src="/claude-code.png" alt="" className="claude-logo shrink-0" />
-          <span className="editor-dialog-title text-[12px] font-semibold">Claude Code</span>
-        </div>
-
-        <div className="flex items-start gap-3 px-4 pt-3.5 pb-3">
-          <AlertTriangle size={15} className="claude-warn shrink-0 mt-0.5" />
-          <div className="flex flex-col gap-1.5 min-w-0">
-            <span className="text-[12px] font-semibold">{question}</span>
-            <span className="text-[11px] claude-muted">{body}</span>
-          </div>
-        </div>
-
-        <div className="editor-workspace-footer flex items-center gap-2 px-4 py-2.5 shrink-0">
+    <ClaudeDialog
+      title="Claude Code"
+      mark={<img src="/claude-code.png" alt="" className="claude-logo shrink-0" />}
+      shape="question"
+      ariaLabel={question}
+      onClose={onCancel}
+      footer={
+        <>
           <div className="flex-1" />
           <button
             className="editor-dialog-btn px-3 py-1.5 rounded-md text-[11px] font-medium"
@@ -89,8 +65,16 @@ export function ConfirmDialog({
           >
             {confirmLabel}
           </button>
+        </>
+      }
+    >
+      <div className="flex items-start gap-3 px-4 pt-3.5 pb-3">
+        <AlertTriangle size={15} className="claude-warn shrink-0 mt-0.5" />
+        <div className="flex flex-col gap-1.5 min-w-0">
+          <span className="text-[12px] font-semibold">{question}</span>
+          <span className="text-[11px] claude-muted">{body}</span>
         </div>
       </div>
-    </div>
+    </ClaudeDialog>
   );
 }
