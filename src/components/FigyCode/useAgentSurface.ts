@@ -22,13 +22,14 @@
  * component. The rule is that this file never decides how anything
  * looks; it decides what happens.
  *
- * ## Per surface, not per window
+ * ## Per lane, not per window
  *
- * Every backend call here carries `surface`, including the event
+ * Every backend call here carries `lane`, including the event
  * subscription. The editor is a modal inside the *same* Tauri window
- * as FigyCode, so both trees hear the same emitter — the surface in
- * the channel's name is what keeps the panel from drawing the
- * window's tool rows.
+ * as FigyCode, and FigyCode itself holds a conversation per open
+ * project — so every one of those trees hears the same emitter, and
+ * the lane in the channel's name is what keeps each of them from
+ * drawing the others' tool rows.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -84,7 +85,7 @@ import {
   type Conversation,
   type ProjectRules,
   type BackgroundJob,
-  type Surface,
+  type Lane,
   type ToolInfo,
   type Totals,
 } from "../../services/figycode-agent";
@@ -120,7 +121,8 @@ export const NOTHING_YET: AgentStatus = {
 };
 
 export interface AgentSurfaceOptions {
-  surface: Surface;
+  /** Which conversation this is. See `agent/lane.rs`. */
+  lane: Lane;
   /**
    * The preamble. Frozen per surface: order on the wire is
    * `tools → system → messages` and caching is a prefix match, so a
@@ -130,7 +132,8 @@ export interface AgentSurfaceOptions {
   system: string;
   /** The folder every tool resolves against. */
   root: string | null;
-  /** Nothing is fetched while the surface is off screen. */
+  /** Nothing is fetched while the conversation is put away. A lane behind
+   *  another open project is still active: it is running. */
   active: boolean;
   /**
    * Whether `!` puts the box in shell mode.
@@ -187,7 +190,7 @@ export interface Completion {
 const LOG_LINES = 400;
 
 export function useAgentSurface(options: AgentSurfaceOptions) {
-  const { surface, system, root, active, shell: shellAllowed = false, onCommand } = options;
+  const { lane, system, root, active, shell: shellAllowed = false, onCommand } = options;
   const inputRef = useRef<ComposerHandle>(null);
 
   /* ─── The conversation ─────────────────────────────────────────────────── */
@@ -291,7 +294,7 @@ export function useAgentSurface(options: AgentSurfaceOptions) {
     What a card needs that its own event does not carry.
 
     Refs rather than dependencies: the event subscription below is set
-    up once for the surface's whole life, and anything it closes over
+    up once for the lane's whole life, and anything it closes over
     has to be readable at the moment an event lands rather than at the
     moment it was subscribed. `jobs` is filled in further down — until
     it is, a `bash_kill` card names the job by its id, which is what it
@@ -302,7 +305,7 @@ export function useAgentSurface(options: AgentSurfaceOptions) {
   rootRef.current = root;
 
   /*
-    One subscription for the surface's whole life.
+    One subscription for the lane's whole life.
 
     Not per turn: a listener added on send and removed on finish would
     miss the events of a turn still arriving when the next one starts.
@@ -318,7 +321,7 @@ export function useAgentSurface(options: AgentSurfaceOptions) {
       mid-turn, which is the bug the comment above this effect is about.
       A ref is current without being a dependency.
     */
-    onAgentEvent(surface, (event) =>
+    onAgentEvent(lane, (event) =>
       setSession((state) =>
         applyEvent(state, event, {
           root: rootRef.current ?? undefined,
@@ -335,7 +338,7 @@ export function useAgentSurface(options: AgentSurfaceOptions) {
       alive = false;
       unlisten?.();
     };
-  }, [surface]);
+  }, [lane]);
 
   /**
    * Index the folder once, when it is adopted.
@@ -351,7 +354,7 @@ export function useAgentSurface(options: AgentSurfaceOptions) {
     setIndex(null);
     setIndexError(null);
     setHits([]);
-    openProjectIndex(surface, root)
+    openProjectIndex(lane, root)
       .then((info) => {
         if (alive) setIndex(info);
       })
@@ -361,7 +364,7 @@ export function useAgentSurface(options: AgentSurfaceOptions) {
     return () => {
       alive = false;
     };
-  }, [root, surface]);
+  }, [root, lane]);
 
   /*
     Asked, not remembered. The settings live in one file owned by the
@@ -379,14 +382,14 @@ export function useAgentSurface(options: AgentSurfaceOptions) {
   /*
     What this folder was working on before.
 
-    Loaded when the surface opens on a project rather than when
+    Loaded when the lane opens on its project rather than when
     `/resume` is typed, because the count is wanted on the first
     screen: a command nobody knows about is a feature nobody has.
   */
   useEffect(() => {
     if (!active || !root) return;
     let alive = true;
-    agentConversations(surface)
+    agentConversations(lane)
       .then((conversations) => {
         if (alive) setPast(conversations);
       })
@@ -394,7 +397,7 @@ export function useAgentSurface(options: AgentSurfaceOptions) {
     // Read live rather than from the session: this says what the
     // *next* conversation will be given, and a running one keeps what
     // it started with.
-    agentRules(surface)
+    agentRules(lane)
       .then((found) => {
         if (alive) setRules(found);
       })
@@ -402,7 +405,7 @@ export function useAgentSurface(options: AgentSurfaceOptions) {
     return () => {
       alive = false;
     };
-  }, [active, root, surface]);
+  }, [active, root, lane]);
 
   /*
     A new question starts on its first option.
@@ -471,12 +474,12 @@ export function useAgentSurface(options: AgentSurfaceOptions) {
   /* ─── Commands ─────────────────────────────────────────────────────────── */
 
   const newConversation = useCallback(() => {
-    void agentCancel(surface);
-    void agentClear(surface);
+    void agentCancel(lane);
+    void agentClear(lane);
     setSession(emptySession());
     setText("");
     setShell(false);
-  }, [surface]);
+  }, [lane]);
 
   /**
    * Picks a past conversation back up.
@@ -490,7 +493,7 @@ export function useAgentSurface(options: AgentSurfaceOptions) {
    */
   const resume = useCallback(
     (sessionId: string) =>
-      agentResume(surface, sessionId)
+      agentResume(lane, sessionId)
         .then((conversation) => {
           setSession(resumeSession(conversation.messages, conversation.spentUsd));
           setText("");
@@ -503,7 +506,7 @@ export function useAgentSurface(options: AgentSurfaceOptions) {
             body: String(error),
           });
         }),
-    [notice, surface]
+    [notice, lane]
   );
 
   const forgetConversation = useCallback((sessionId: string) => {
@@ -543,13 +546,13 @@ export function useAgentSurface(options: AgentSurfaceOptions) {
   );
 
   const loadContext = useCallback(
-    () => agentContext(surface).then((breakdown) => (setContext(breakdown), breakdown)),
-    [surface]
+    () => agentContext(lane).then((breakdown) => (setContext(breakdown), breakdown)),
+    [lane]
   );
 
   const loadUsage = useCallback(
-    () => agentUsage(surface).then((found) => (setTotals(found), found)),
-    [surface]
+    () => agentUsage(lane).then((found) => (setTotals(found), found)),
+    [lane]
   );
 
   /**
@@ -561,7 +564,7 @@ export function useAgentSurface(options: AgentSurfaceOptions) {
    */
   const loadCompaction = useCallback(
     () =>
-      agentCompactPreview(surface)
+      agentCompactPreview(lane)
         .then((found) => (setCompaction(found), true))
         .catch((error: unknown) => {
           /*
@@ -576,7 +579,7 @@ export function useAgentSurface(options: AgentSurfaceOptions) {
           notice({ tone: "warn", title: "Nothing to compact just now", body: String(error) });
           return false;
         }),
-    [notice, surface]
+    [notice, lane]
   );
 
   /**
@@ -590,7 +593,7 @@ export function useAgentSurface(options: AgentSurfaceOptions) {
    */
   const compact = useCallback(
     (focus?: string) =>
-      agentCompact(surface, focus)
+      agentCompact(lane, focus)
         .then(() => true)
         .catch((error: unknown) => {
           /*
@@ -610,12 +613,12 @@ export function useAgentSurface(options: AgentSurfaceOptions) {
           });
           return false;
         }),
-    [notice, surface]
+    [notice, lane]
   );
 
   const loadPast = useCallback(
-    () => agentConversations(surface).then((found) => (setPast(found), found)),
-    [surface]
+    () => agentConversations(lane).then((found) => (setPast(found), found)),
+    [lane]
   );
 
   /**
@@ -682,7 +685,7 @@ export function useAgentSurface(options: AgentSurfaceOptions) {
       const refused: string[] = [];
       for (const path of imageMentions(text)) {
         try {
-          const image = await readImage(surface, path);
+          const image = await readImage(lane, path);
           added.push({
             id: `${path}-${Date.now()}`,
             name: image.name,
@@ -697,7 +700,7 @@ export function useAgentSurface(options: AgentSurfaceOptions) {
       }
       return { added, refused };
     },
-    [surface]
+    [lane]
   );
 
   /**
@@ -757,13 +760,13 @@ export function useAgentSurface(options: AgentSurfaceOptions) {
 
       // The promise resolves when the turn is over; everything worth
       // showing has already arrived as events by then.
-      void agentSend(prompt, mode, system, surface, sending)
+      void agentSend(prompt, mode, system, lane, sending)
         .catch(() => {
           /* The `failed` event already said so, in the transcript. */
         })
         .finally(() => void loadUsage().catch(() => {}));
     },
-    [loadUsage, mode, notice, status, surface, system]
+    [loadUsage, mode, notice, status, lane, system]
   );
 
   const send = useCallback(
@@ -837,7 +840,7 @@ export function useAgentSurface(options: AgentSurfaceOptions) {
           ],
           nextId: state.nextId + 1,
         }));
-        void agentCallTool(surface, "bash", { cmd: value })
+        void agentCallTool(lane, "bash", { cmd: value })
           .then((result) =>
             setSession((state) =>
               patchLocal(
@@ -896,7 +899,7 @@ export function useAgentSurface(options: AgentSurfaceOptions) {
         finishSend(value, [...attachments, ...added], decorate, shown);
       });
     },
-    [attachments, command, finishSend, mentionedImages, notice, options.noFolder.long, root, shell, surface]
+    [attachments, command, finishSend, mentionedImages, notice, options.noFolder.long, root, shell, lane]
   );
 
   const answer = useCallback(
@@ -921,24 +924,24 @@ export function useAgentSurface(options: AgentSurfaceOptions) {
         */
         const next = modeAfterPlan(picked);
         if (next) setMode(next);
-        void agentAnswer(live.id, picked, surface, next ?? undefined);
+        void agentAnswer(live.id, picked, lane, next ?? undefined);
       } else {
         const { allow, remember, acceptEdits } = answerOf(live, optionIndex);
         if (acceptEdits) setMode("acceptEdits");
         // The mode goes with the answer rather than with the next
         // message: "allow all edits this session" that still asks two
         // tool calls later reads as a button that did not work.
-        void agentApprove(live.id, allow, surface, remember, acceptEdits ? "acceptEdits" : undefined);
+        void agentApprove(live.id, allow, lane, remember, acceptEdits ? "acceptEdits" : undefined);
       }
       setSession((state) => ({ ...state, live: null }));
       setChoice(0);
     },
-    [session.live, surface]
+    [session.live, lane]
   );
 
   const interrupt = useCallback(() => {
-    void agentCancel(surface);
-  }, [surface]);
+    void agentCancel(lane);
+  }, [lane]);
 
   /**
    * The person saying the plan is finished, when the model did not say so.
@@ -964,7 +967,7 @@ export function useAgentSurface(options: AgentSurfaceOptions) {
    * and not worth a notice saying so.
    */
   const backgroundRunning = useCallback(() => {
-    void agentBackgroundRunning(surface)
+    void agentBackgroundRunning(lane)
       .then((id) =>
         notice({
           tone: "info",
@@ -973,7 +976,7 @@ export function useAgentSurface(options: AgentSurfaceOptions) {
         })
       )
       .catch(() => {});
-  }, [surface, notice]);
+  }, [lane, notice]);
 
   /**
    * Whatever is waiting goes the moment the turn ends.
@@ -1047,7 +1050,7 @@ export function useAgentSurface(options: AgentSurfaceOptions) {
    * spends an IPC call. The expensive loop is the one with a language
    * model in it.
    *
-   * Per window rather than per surface, because the shell is — a build
+   * Per window rather than per lane, because the shell is — a build
    * started in the FigyCode window is visible in the editor's panel,
    * which is true and is what somebody would expect of one machine.
    */
@@ -1078,17 +1081,16 @@ export function useAgentSurface(options: AgentSurfaceOptions) {
         for as long as the window stayed open.
       */
       /*
-        Every finished job is shown; only this surface's own are
-        reported. Both surfaces watch one shell, so without the second
-        filter the FigyCode window and the editor panel would each
-        spend a request telling their model about the same build — and
-        one of them never started it.
+        Every finished job is shown; only this lane's own are
+        reported. Every conversation watches one shell, so without the
+        second filter each of them would spend a request telling its
+        model about the same build — and all but one never started it.
       */
       const done = finishedSince(lastJobs.current, now);
       lastJobs.current = now;
       setJobs(now);
 
-      const ours = mine(done, surface);
+      const ours = mine(done, lane);
       if (ours.length > 0) setReports((all) => [...all, ...ours]);
 
       for (const job of done) {
@@ -1110,7 +1112,7 @@ export function useAgentSurface(options: AgentSurfaceOptions) {
       alive = false;
       window.clearInterval(timer);
     };
-  }, [active, notice, surface]);
+  }, [active, notice, lane]);
 
   /* ─── What this project has been allowed ───────────────────────────────── */
 
@@ -1126,10 +1128,10 @@ export function useAgentSurface(options: AgentSurfaceOptions) {
   const [grants, setGrants] = useState<string[]>([]);
 
   const loadGrants = useCallback(() => {
-    void agentGrants(surface)
+    void agentGrants(lane)
       .then(setGrants)
       .catch(() => setGrants([]));
-  }, [surface]);
+  }, [lane]);
 
   /*
     Reloaded when the project changes, because they belong to it.
@@ -1148,9 +1150,9 @@ export function useAgentSurface(options: AgentSurfaceOptions) {
       // Dropped here as well as there, so the row does not sit for a
       // round trip looking as though the ✕ did nothing.
       setGrants((list) => list.filter((one) => one !== grant));
-      void agentRevoke(grant, surface).catch(loadGrants);
+      void agentRevoke(grant, lane).catch(loadGrants);
     },
-    [loadGrants, surface]
+    [loadGrants, lane]
   );
 
   const stopJob = useCallback((id: string) => {
@@ -1228,7 +1230,7 @@ export function useAgentSurface(options: AgentSurfaceOptions) {
     }
     const asked = ++askedRef.current;
     const timer = window.setTimeout(() => {
-      findFiles(surface, mentionQuery, 12)
+      findFiles(lane, mentionQuery, 12)
         .then((found) => {
           if (askedRef.current === asked) setHits(found);
         })
@@ -1237,7 +1239,7 @@ export function useAgentSurface(options: AgentSurfaceOptions) {
         });
     }, 60);
     return () => window.clearTimeout(timer);
-  }, [index, mentionQuery, surface]);
+  }, [index, mentionQuery, lane]);
 
   const items: PopupItem[] = useMemo(() => {
     if (slashing) {

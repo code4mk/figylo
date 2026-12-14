@@ -18,15 +18,33 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 /**
- * Which conversation a call is about.
+ * Where a conversation is drawn: the big window, or the editor's column.
  *
- * The window and the editor panel are two sessions in one Tauri window —
- * different preamble, different tool set, different cache — so every call
- * that touches a conversation says which. `agent/ledger.rs` files the
- * rows under it too, which is how we find out whether the panel is paying
- * for itself.
+ * Still the thing `agent/ledger.rs` files its rows under, which is how
+ * we find out whether the panel is paying for itself, and still what
+ * decides which tools are offered and which list `/resume` shows.
  */
 export type Surface = "window" | "panel";
+
+/**
+ * Which conversation a call is about.
+ *
+ * The surface was the whole answer while there was one window
+ * conversation and one panel conversation. The window keeps several
+ * projects open now, each with its own session, its own root and its own
+ * turn in flight, so the address carries a slot as well — a number the
+ * window mints when it opens a project and holds while it is open.
+ *
+ * A bare surface is a lane with no slot, which is what the panel is and
+ * what every caller was before this existed. `agent/lane.rs` reads these.
+ */
+export type Lane = Surface | `window/${number}`;
+
+/** The slot's own surface, for the few things that are still about the kind
+ *  of place rather than about the conversation. */
+export function laneSurface(lane: Lane): Surface {
+  return lane.startsWith("panel") ? "panel" : "window";
+}
 
 /** What a tool does to the world, which is what a permission prompt is about. */
 export type ToolClass = "read" | "write" | "exec" | "net";
@@ -409,10 +427,10 @@ export function agentSend(
   prompt: string,
   mode: string,
   system: string,
-  surface: Surface,
+  lane: Lane,
   images: AgentImage[] = []
 ): Promise<void> {
-  return invoke("agent_send", { request: { prompt, images, mode, system, surface } });
+  return invoke("agent_send", { request: { prompt, images, mode, system, lane } });
 }
 
 /**
@@ -425,11 +443,11 @@ export function agentSend(
 export function agentAnswer(
   id: string,
   answer: string,
-  surface: Surface,
+  lane: Lane,
   /** An approved plan lifts plan mode, in the turn that proposed it. */
   mode?: string
 ): Promise<void> {
-  return invoke("agent_answer", { id, answer, surface, mode: mode ?? null });
+  return invoke("agent_answer", { id, answer, lane, mode: mode ?? null });
 }
 
 /**
@@ -443,21 +461,21 @@ export function agentAnswer(
 export function agentApprove(
   id: string,
   allow: boolean,
-  surface: Surface,
+  lane: Lane,
   remember?: string,
   mode?: string
 ): Promise<void> {
   return invoke("agent_approve", {
     id,
     allow,
-    surface,
+    lane,
     remember: remember ?? null,
     mode: mode ?? null,
   });
 }
 
-export function agentCancel(surface: Surface): Promise<void> {
-  return invoke("agent_cancel", { surface });
+export function agentCancel(lane: Lane): Promise<void> {
+  return invoke("agent_cancel", { lane });
 }
 
 /**
@@ -467,13 +485,13 @@ export function agentCancel(surface: Surface): Promise<void> {
  * repository used to be a yes in every repository and in the editor's
  * panel.
  */
-export function agentGrants(surface: Surface): Promise<string[]> {
-  return invoke<string[]>("agent_grants", { surface });
+export function agentGrants(lane: Lane): Promise<string[]> {
+  return invoke<string[]>("agent_grants", { lane });
 }
 
 /** Takes a grant back for the rest of the session. */
-export function agentRevoke(grant: string, surface: Surface): Promise<void> {
-  return invoke("agent_revoke", { grant, surface });
+export function agentRevoke(grant: string, lane: Lane): Promise<void> {
+  return invoke("agent_revoke", { grant, lane });
 }
 
 /**
@@ -487,13 +505,13 @@ export function agentRevoke(grant: string, surface: Surface): Promise<void> {
  * nothing rather than to report an error: a key pressed at the wrong
  * moment should do nothing visible.
  */
-export function agentBackgroundRunning(surface: Surface): Promise<string> {
-  return invoke<string>("agent_background_running", { surface });
+export function agentBackgroundRunning(lane: Lane): Promise<string> {
+  return invoke<string>("agent_background_running", { lane });
 }
 
 /** Forgets the conversation. The folder, the key and the model stay. */
-export function agentClear(surface: Surface): Promise<void> {
-  return invoke("agent_clear", { surface });
+export function agentClear(lane: Lane): Promise<void> {
+  return invoke("agent_clear", { lane });
 }
 
 export interface ToolResult {
@@ -513,15 +531,15 @@ export interface ToolResult {
  * of the one thing that must stay append-only.
  */
 export function agentCallTool(
-  surface: Surface,
+  lane: Lane,
   name: string,
   args: Record<string, unknown>
 ): Promise<ToolResult> {
-  return invoke<ToolResult>("agent_call_tool", { surface, name, args });
+  return invoke<ToolResult>("agent_call_tool", { lane, name, args });
 }
 
-export function agentUsage(surface: Surface): Promise<Totals> {
-  return invoke<Totals>("agent_usage", { surface });
+export function agentUsage(lane: Lane): Promise<Totals> {
+  return invoke<Totals>("agent_usage", { lane });
 }
 
 /* ─── The project's own instructions ──────────────────────────────────────── */
@@ -547,8 +565,8 @@ export interface ProjectRules {
  * A running session keeps the copy it started with: the prefix is frozen,
  * so an edit to `FIGY.md` applies after `/clear` rather than immediately.
  */
-export function agentRules(surface: Surface): Promise<ProjectRules | null> {
-  return invoke<ProjectRules | null>("agent_rules", { surface });
+export function agentRules(lane: Lane): Promise<ProjectRules | null> {
+  return invoke<ProjectRules | null>("agent_rules", { lane });
 }
 
 /* ─── Where the window is going ───────────────────────────────────────────── */
@@ -617,13 +635,13 @@ export interface RouterCheck {
  * off, bad key, and changed endpoint all look identical from the
  * outside. This is the call made on purpose, with the failure kept.
  */
-export function agentTestRouter(surface: Surface): Promise<RouterCheck> {
-  return invoke<RouterCheck>("agent_test_router", { surface });
+export function agentTestRouter(lane: Lane): Promise<RouterCheck> {
+  return invoke<RouterCheck>("agent_test_router", { lane });
 }
 
 /** `null` when this folder has no conversation yet. */
-export function agentContext(surface: Surface): Promise<ContextBreakdown | null> {
-  return invoke<ContextBreakdown | null>("agent_context", { surface });
+export function agentContext(lane: Lane): Promise<ContextBreakdown | null> {
+  return invoke<ContextBreakdown | null>("agent_context", { lane });
 }
 
 /* ─── Compaction ──────────────────────────────────────────────────────────── */
@@ -693,8 +711,8 @@ export interface CompactPreview {
 }
 
 /** `null` when this folder has no conversation yet. */
-export function agentCompactPreview(surface: Surface): Promise<CompactPreview | null> {
-  return invoke<CompactPreview | null>("agent_compact_preview", { surface });
+export function agentCompactPreview(lane: Lane): Promise<CompactPreview | null> {
+  return invoke<CompactPreview | null>("agent_compact_preview", { lane });
 }
 
 /** What a compaction did. */
@@ -710,8 +728,8 @@ export interface Compacted {
  * `focus` is the one thing they want kept in full, and empty means the
  * prompt is left exactly as it was.
  */
-export function agentCompact(surface: Surface, focus?: string): Promise<Compacted> {
-  return invoke<Compacted>("agent_compact", { surface, focus: focus?.trim() || null });
+export function agentCompact(lane: Lane, focus?: string): Promise<Compacted> {
+  return invoke<Compacted>("agent_compact", { lane, focus: focus?.trim() || null });
 }
 
 /* ─── Figy Atlas ──────────────────────────────────────────────────────────── */
@@ -887,8 +905,8 @@ export function atlasTestEmbedder(): Promise<AtlasCheck> {
 }
 
 /** `null` when no folder is open. */
-export function atlasEstimate(surface: Surface): Promise<AtlasEstimate | null> {
-  return invoke<AtlasEstimate | null>("atlas_estimate", { surface });
+export function atlasEstimate(lane: Lane): Promise<AtlasEstimate | null> {
+  return invoke<AtlasEstimate | null>("atlas_estimate", { lane });
 }
 
 /**
@@ -897,13 +915,13 @@ export function atlasEstimate(surface: Surface): Promise<AtlasEstimate | null> {
  * Answers with the status line rather than nothing, so the button that
  * started it can say what it started. Empty string: no folder is open.
  */
-export function atlasIndex(surface: Surface): Promise<string> {
-  return invoke<string>("atlas_index", { surface });
+export function atlasIndex(lane: Lane): Promise<string> {
+  return invoke<string>("atlas_index", { lane });
 }
 
 /** Where a running scan has got to, for a window watching one. */
-export function atlasStatus(surface: Surface): Promise<string> {
-  return invoke<string>("atlas_status", { surface });
+export function atlasStatus(lane: Lane): Promise<string> {
+  return invoke<string>("atlas_status", { lane });
 }
 
 /**
@@ -914,8 +932,8 @@ export function atlasStatus(surface: Surface): Promise<string> {
  * gone either way, and the vectors left behind are something the person has
  * to be told about rather than something to log.
  */
-export function atlasForget(surface: Surface): Promise<string> {
-  return invoke<string>("atlas_forget", { surface });
+export function atlasForget(lane: Lane): Promise<string> {
+  return invoke<string>("atlas_forget", { lane });
 }
 
 /** What one project has actually cost, as against what it was quoted. */
@@ -932,8 +950,8 @@ export interface AtlasSpend {
 }
 
 /** `null` when no folder is open. */
-export function atlasSpend(surface: Surface): Promise<AtlasSpend | null> {
-  return invoke<AtlasSpend | null>("atlas_spend", { surface });
+export function atlasSpend(lane: Lane): Promise<AtlasSpend | null> {
+  return invoke<AtlasSpend | null>("atlas_spend", { lane });
 }
 
 /**
@@ -944,12 +962,12 @@ export function atlasSpend(surface: Surface): Promise<AtlasSpend | null> {
  * somebody, so it owes them a way to tell a finished run from one that never
  * began. Stop it with `atlasCancelEmbedding`; what is written stays written.
  */
-export function atlasEmbed(surface: Surface): Promise<string> {
-  return invoke<string>("atlas_embed", { surface });
+export function atlasEmbed(lane: Lane): Promise<string> {
+  return invoke<string>("atlas_embed", { lane });
 }
 
-export function atlasCancelEmbedding(surface: Surface): Promise<void> {
-  return invoke<void>("atlas_cancel_embedding", { surface });
+export function atlasCancelEmbedding(lane: Lane): Promise<void> {
+  return invoke<void>("atlas_cancel_embedding", { lane });
 }
 
 /* ─── Conversations, between runs ─────────────────────────────────────────── */
@@ -1013,15 +1031,16 @@ export interface BackgroundJob {
   id: string;
   command: string;
   /**
-   * Which conversation started it — `"window"` or `"panel"`.
+   * Which conversation started it — a lane, so two projects open in one
+   * window own their own commands.
    *
-   * Both surfaces see every job, because it is one machine and one set
-   * of processes. Only the one that started a job reports its outcome
-   * to its model: otherwise two conversations each spend a request on
-   * the same finished build, and one of them never started it and has
-   * no idea what it was for.
+   * Every conversation sees every job, because it is one machine and one
+   * set of processes. Only the one that started a job reports its
+   * outcome to its model: otherwise two conversations each spend a
+   * request on the same finished build, and one of them never started it
+   * and has no idea what it was for.
    */
-  owner: Surface;
+  owner: Lane;
   finished: boolean;
   status: number | null;
   /** How long it has been going, or how long it took. */
@@ -1069,8 +1088,8 @@ export function agentBackgroundKill(id: string): Promise<void> {
 }
 
 /** What was being worked on in this folder before, newest first. */
-export function agentConversations(surface: Surface): Promise<Conversation[]> {
-  return invoke<Conversation[]>("agent_conversations", { surface });
+export function agentConversations(lane: Lane): Promise<Conversation[]> {
+  return invoke<Conversation[]>("agent_conversations", { lane });
 }
 
 /**
@@ -1081,8 +1100,8 @@ export function agentConversations(surface: Surface): Promise<Conversation[]> {
  * conversation again — which is why it is a thing you choose rather than
  * something that happens on launch.
  */
-export function agentResume(surface: Surface, sessionId: string): Promise<Resumed> {
-  return invoke<Resumed>("agent_resume", { surface, sessionId });
+export function agentResume(lane: Lane, sessionId: string): Promise<Resumed> {
+  return invoke<Resumed>("agent_resume", { lane, sessionId });
 }
 
 /**
@@ -1104,22 +1123,22 @@ export function agentForgetConversation(sessionId: string): Promise<void> {
 }
 
 /**
- * Subscribes to the turn — **for one surface**.
+ * Subscribes to the turn — **for one lane**.
  *
  * Returns the unlisten function, so it can be handed straight back from a
  * `useEffect`.
  *
- * The channel carries the surface in its name rather than in a field
- * every listener has to remember to check, and the reason is that the
- * editor panel and the Figy Code window are two React trees in *one*
- * Tauri window. A single channel is one both of them hear: the panel
- * would draw the window's tool rows and the window would draw the
- * panel's, each applying events for a conversation it is not having.
- * A name per surface is the whole fix.
+ * The channel carries the lane in its name rather than in a field every
+ * listener has to remember to check, and the reason is that every
+ * conversation in the app — the editor panel, and each project the window
+ * has open — is a React tree in *one* Tauri window. A single channel is
+ * one all of them hear: each would draw the others' tool rows, applying
+ * events for a conversation it is not having. A name per lane is the
+ * whole fix.
  */
 export function onAgentEvent(
-  surface: Surface,
+  lane: Lane,
   handler: (event: TurnEvent) => void
 ): Promise<UnlistenFn> {
-  return listen<TurnEvent>(`agent://event/${surface}`, (event) => handler(event.payload));
+  return listen<TurnEvent>(`agent://event/${lane}`, (event) => handler(event.payload));
 }

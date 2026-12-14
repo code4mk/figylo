@@ -33,7 +33,7 @@ import { Dialog, Hint } from "./FigyDialog";
 import { projectLabel, type FigyProject } from "../../services/figycode-projects";
 import { formatCost, formatTokens } from "../../services/figycode-blocks";
 import { grantInWords } from "../../services/figycode-risk";
-import type { Conversation, ProjectRules, Surface, Totals } from "../../services/figycode-agent";
+import type { Conversation, Lane, ProjectRules, Totals } from "../../services/figycode-agent";
 import { RulesEditor } from "./FigyPermissions";
 import {
   RESUME_EMPTY,
@@ -1070,13 +1070,13 @@ export function UsageDialog({ totals, onClose }: { totals: Totals; onClose: () =
 export function PermissionsDialog({
   root,
   grants,
-  surface,
+  lane,
   onRevoke,
   onClose,
 }: {
   root: string | null;
   grants: string[];
-  surface: Surface;
+  lane: Lane;
   onRevoke: (grant: string) => void;
   onClose: () => void;
 }) {
@@ -1093,7 +1093,7 @@ export function PermissionsDialog({
         */}
         <RulesEditor
           heading="Rules for this project"
-          scope={{ global: false, surface }}
+          scope={{ global: false, lane }}
           where={
             root
               ? `Applied in ${collapseHome(root)}, and kept after the window closes.`

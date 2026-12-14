@@ -4282,6 +4282,20 @@
 }
 
 /*
+  A row that cannot be opened because as many projects are open as can be.
+
+  Dimmed rather than removed: the folder is still there, and a list that
+  silently loses rows when the bench fills is a list that looks broken. The
+  cursor and the tooltip say why the click does nothing; the star and the
+  Forget button still work, because neither of them opens anything.
+*/
+.editor-workspace-item.blocked .editor-workspace-path,
+.editor-workspace-item.blocked > button:first-of-type {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/*
   The keyboard's row.
 
   `color-mix` rather than a hardcoded indigo at 16%: the accent token differs
@@ -7941,7 +7955,13 @@
 .claude-proj-main:focus-visible,
 .claude-proj-close:focus-visible,
 .claude-conv-main:focus-visible,
-.claude-conv-close:focus-visible {
+.claude-conv-close:focus-visible,
+.figy-nav-head-toggle:focus-visible,
+.figy-proj-twisty:focus-visible,
+.figy-nav-foot:focus-visible,
+.figy-nav-divider:focus-visible,
+.figy-proj-main:focus-visible,
+.figy-proj-close:focus-visible {
   outline: 2px solid var(--ft-accent);
   outline-offset: -1px;
   /* Hover-revealed controls have to appear when focus reaches them, or the
@@ -7957,20 +7977,32 @@
   drawn on the row instead, and the ✕ keeps its own for when focus is there.
 */
 .claude-conv:has(.claude-conv-main:focus-visible),
-.claude-proj:has(.claude-proj-main:focus-visible) {
+.claude-proj:has(.claude-proj-main:focus-visible),
+.figy-proj:has(.figy-proj-main:focus-visible) {
   outline: 2px solid var(--ft-accent);
   outline-offset: -1px;
   border-radius: 7px;
 }
 
 .claude-conv:has(.claude-conv-main:focus-visible) .claude-conv-main,
-.claude-proj:has(.claude-proj-main:focus-visible) .claude-proj-main {
+.claude-proj:has(.claude-proj-main:focus-visible) .claude-proj-main,
+.figy-proj:has(.figy-proj-main:focus-visible) .figy-proj-main {
   outline: none;
 }
 
 /* ─── The navigator ─────────────────────────────────────────────────────────
 
    A column of projects, each holding its conversations.
+
+   Two windows have one — the Claude Code window, where a project holds
+   several conversations, and the harness, where it holds one — and these are
+   one set of rules with two sets of selectors rather than two stylesheets.
+   The job is identical down to the pixel: a row 26px tall, a name, the folder
+   above it only where two rows read alike, a status dot in a slot of its own
+   and a ✕ that comes up under the pointer. Two copies of that would be two
+   columns that drift, and the drift would be visible — the windows sit beside
+   each other.
+
 
    This replaced a rail of pills across the top. The rail could only ever show
    one project's conversations — the one you were already in — so the fact the
@@ -7984,12 +8016,14 @@
    program, not more of ours.
    ──────────────────────────────────────────────────────────────────────────── */
 
-.claude-nav {
+.claude-nav,
+.figy-nav {
   background: var(--ft-surface);
   border-right: 1px solid var(--ft-border-subtle);
 }
 
-.claude-nav-head {
+.claude-nav-head,
+.figy-nav-head {
   height: 28px;
   padding: 0 6px 0 4px;
   border-bottom: 1px solid var(--ft-border-subtle);
@@ -8003,7 +8037,8 @@
   target is a thing you aim at twice. The `+` stays out of it: making a project
   and putting the list away are not the same wish.
 */
-.claude-nav-head-toggle {
+.claude-nav-head-toggle,
+.figy-nav-head-toggle {
   height: 22px;
   padding: 0 6px;
   border: none;
@@ -8013,30 +8048,36 @@
   transition: background 0.12s ease;
 }
 
-.claude-nav-head-toggle:hover {
+.claude-nav-head-toggle:hover,
+.figy-nav-head-toggle:hover {
   background: rgba(255, 255, 255, 0.05);
 }
 
-.claude-nav-head-toggle:hover .claude-nav-heading {
+.claude-nav-head-toggle:hover .claude-nav-heading,
+.figy-nav-head-toggle:hover .figy-nav-heading {
   color: var(--ft-text-secondary);
 }
 
-.claude-nav-head-caret {
+.claude-nav-head-caret,
+.figy-nav-head-caret {
   color: var(--ft-text-muted);
   transition: transform 0.13s ease;
 }
 
-.claude-nav-head-caret.open {
+.claude-nav-head-caret.open,
+.figy-nav-head-caret.open {
   transform: rotate(90deg);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .claude-nav-head-caret {
+  .claude-nav-head-caret,
+  .figy-nav-head-caret {
     transition: none;
   }
 }
 
-.claude-nav-heading {
+.claude-nav-heading,
+.figy-nav-heading {
   font-size: 9.5px;
   font-weight: 700;
   text-transform: uppercase;
@@ -8045,9 +8086,21 @@
   transition: color 0.12s ease;
 }
 
-.claude-nav-scroll {
+.claude-nav-scroll,
+.figy-nav-scroll {
   padding: 4px;
   scrollbar-gutter: stable;
+}
+
+/*
+  The harness's column needs more air at the top than the Claude window's,
+  and the reason is in the markup rather than in taste: there a row opens
+  into a branch, so the list reads as a tree that starts under its heading.
+  Here every row is a sibling of every other, and 4px left the first project
+  sitting against the heading's rule as though it were part of the bar.
+*/
+.figy-nav-scroll {
+  padding-top: 8px;
 }
 
 .claude-nav-children {
@@ -8066,7 +8119,8 @@
   border-left: 1px solid var(--ft-border-subtle);
 }
 
-.claude-nav-note {
+.claude-nav-note,
+.figy-nav-note {
   padding: 10px 10px 12px;
   font-size: 10.5px;
   line-height: 1.5;
@@ -8090,7 +8144,8 @@
   their content and conversations were 24px, so the rhythm changed every time a
   branch opened.
 */
-.claude-proj {
+.claude-proj,
+.figy-proj {
   height: 26px;
   border-radius: 7px;
   color: var(--ft-text-secondary);
@@ -8101,7 +8156,21 @@
   margin-top: 1px;
 }
 
-.claude-proj:hover {
+/*
+  And between the projects themselves.
+
+  The Claude window gets this from `.claude-nav-group`, the wrapper that
+  holds a project and its conversations; the harness has no wrapper because
+  it has nothing to wrap — one project is one conversation. Without it the
+  rows are flush, and a column of 26px rows with no seam between them reads
+  as one block rather than as the things you click.
+*/
+.figy-proj + .figy-proj {
+  margin-top: 2px;
+}
+
+.claude-proj:hover,
+.figy-proj:hover {
   background: rgba(255, 255, 255, 0.045);
   color: var(--ft-text);
 }
@@ -8113,7 +8182,8 @@
   row has children under it, and a fully enclosed shape would read as a closed
   box rather than as the head of a branch.
 */
-.claude-proj.active {
+.claude-proj.active,
+.figy-proj.active {
   background: rgba(99, 102, 241, 0.12);
   color: var(--ft-text);
   box-shadow: inset 2px 0 0 var(--ft-accent);
@@ -8124,7 +8194,8 @@
   One width, so every name in the column starts at the same pixel whether its
   row can be opened, is already open, or is a project you have not opened yet.
 */
-.claude-proj-twisty {
+.claude-proj-twisty,
+.figy-proj-twisty {
   display: grid;
   place-items: center;
   width: 16px;
@@ -8137,17 +8208,20 @@
   transition: transform 0.13s ease, color 0.12s ease;
 }
 
-.claude-proj-twisty.open {
+.claude-proj-twisty.open,
+.figy-proj-twisty.open {
   transform: rotate(90deg);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .claude-proj-twisty {
+  .claude-proj-twisty,
+  .figy-proj-twisty {
     transition: none;
   }
 }
 
-.claude-proj-main {
+.claude-proj-main,
+.figy-proj-main {
   height: 100%;
   padding: 0 2px;
   border: none;
@@ -8157,7 +8231,8 @@
   border-radius: 6px;
 }
 
-.claude-proj-name {
+.claude-proj-name,
+.figy-proj-name {
   font-size: 11.5px;
   font-weight: 600;
   letter-spacing: -0.01em;
@@ -8171,7 +8246,8 @@
   rows that read alike, so it has to be visible without competing with the name
   it qualifies — and it must never be the thing that squeezes the name out.
 */
-.claude-proj-where {
+.claude-proj-where,
+.figy-proj-where {
   flex: none;
   max-width: 42%;
   font-size: 9.5px;
@@ -8187,7 +8263,8 @@
   its own name when a conversation ends is the thing that made this column feel
   unfinished.
 */
-.claude-proj-slot {
+.claude-proj-slot,
+.figy-proj-slot {
   display: flex;
   align-items: center;
   justify-content: flex-end;
@@ -8196,7 +8273,8 @@
   padding-right: 2px;
 }
 
-.claude-proj-close {
+.claude-proj-close,
+.figy-proj-close {
   display: grid;
   place-items: center;
   width: 19px;
@@ -8212,11 +8290,14 @@
 }
 
 .claude-proj:hover .claude-proj-close,
-.claude-proj-close:focus-visible {
+.claude-proj-close:focus-visible,
+.figy-proj:hover .figy-proj-close,
+.figy-proj-close:focus-visible {
   opacity: 1;
 }
 
-.claude-proj-close:hover {
+.claude-proj-close:hover,
+.figy-proj-close:hover {
   color: #fca5a5;
   background: rgba(248, 113, 113, 0.13);
 }
@@ -8357,7 +8438,8 @@
   }
 }
 
-.claude-nav-count {
+.claude-nav-count,
+.figy-nav-count {
   padding: 0 5px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.07);
@@ -8399,7 +8481,8 @@
 
 /* ─── The navigator's footer ────────────────────────────────────────────── */
 
-.claude-nav-foot {
+.claude-nav-foot,
+.figy-nav-foot {
   height: 30px;
   padding: 0 10px;
   border: none;
@@ -8411,12 +8494,14 @@
   transition: background 0.12s ease, color 0.12s ease;
 }
 
-.claude-nav-foot:hover {
+.claude-nav-foot:hover,
+.figy-nav-foot:hover {
   background: rgba(255, 255, 255, 0.06);
   color: var(--ft-text);
 }
 
-.claude-kbd {
+.claude-kbd,
+.figy-kbd {
   padding: 1px 4px;
   border: 1px solid var(--ft-border-subtle);
   border-radius: 4px;
@@ -8434,7 +8519,8 @@
   is a gutter. So the element is the target and the `::after` is the line, which
   is the trick the editor's own splitters use.
 */
-.claude-nav-divider {
+.claude-nav-divider,
+.figy-nav-divider {
   position: relative;
   width: 4px;
   margin-left: -1px;
@@ -8444,7 +8530,9 @@
 }
 
 .claude-nav-divider:hover,
-.claude-nav-divider:active {
+.claude-nav-divider:active,
+.figy-nav-divider:hover,
+.figy-nav-divider:active {
   background: rgba(99, 102, 241, 0.35);
 }
 
@@ -8453,7 +8541,8 @@
   buffer is still readable and opening it resumes the conversation, so it is not
   an error state and must not look like one.
 */
-.claude-dot {
+.claude-dot,
+.figy-dot {
   width: 6px;
   height: 6px;
   flex-shrink: 0;
@@ -8461,13 +8550,15 @@
   border: 1px solid var(--ft-text-muted);
 }
 
-.claude-dot.live {
+.claude-dot.live,
+.figy-dot.live {
   background: var(--ft-success);
   border-color: var(--ft-success);
   box-shadow: 0 0 0 2px rgba(63, 185, 80, 0.16);
 }
 
-.claude-live-count {
+.claude-live-count,
+.figy-live-count {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -8485,7 +8576,9 @@
   dot that would otherwise just say "running".
 */
 .claude-dot.wants-you,
-.claude-dot.live.wants-you {
+.claude-dot.live.wants-you,
+.figy-dot.wants-you,
+.figy-dot.live.wants-you {
   background: var(--ft-warning);
   border-color: var(--ft-warning);
   box-shadow: 0 0 0 2px rgba(210, 153, 34, 0.18);
@@ -8500,7 +8593,9 @@
 /* Someone who has asked for less motion gets the colour and no pulse. */
 @media (prefers-reduced-motion: reduce) {
   .claude-dot.wants-you,
-  .claude-dot.live.wants-you {
+  .claude-dot.live.wants-you,
+  .figy-dot.wants-you,
+  .figy-dot.live.wants-you {
     animation: none;
   }
 }
@@ -8544,7 +8639,8 @@
   The medallion. An empty screen needs somewhere for the eye to land before it
   reads anything, and a framed icon does that without shouting.
 */
-.claude-medallion {
+.claude-medallion,
+.figy-medallion {
   display: grid;
   place-items: center;
   width: 44px;
@@ -8570,14 +8666,16 @@
   background: linear-gradient(160deg, rgba(210, 153, 34, 0.16), rgba(210, 153, 34, 0.04));
 }
 
-.claude-empty-title {
+.claude-empty-title,
+.figy-nothing-title {
   font-size: 14px;
   font-weight: 650;
   letter-spacing: -0.015em;
   color: var(--ft-text);
 }
 
-.claude-empty-body {
+.claude-empty-body,
+.figy-nothing-body {
   font-size: 11.5px;
   line-height: 1.6;
   color: var(--ft-text-secondary);
@@ -8932,7 +9030,8 @@
 
 /* `:not(.warn)`, or this would flatten the warning medallion's amber fill. */
 .light .claude-mark,
-.light .claude-medallion:not(.warn) {
+.light .claude-medallion:not(.warn),
+.light .figy-medallion {
   background: linear-gradient(160deg, #ffffff, #eef1f6);
 }
 
@@ -8951,7 +9050,9 @@
 .light .claude-nav-new:hover,
 .light .claude-nav-section:hover,
 .light .claude-nav-head-toggle:hover,
-.light .claude-nav-hist:hover {
+.light .claude-nav-hist:hover,
+.light .figy-proj:hover,
+.light .figy-nav-head-toggle:hover {
   background: rgba(15, 23, 42, 0.06);
 }
 
@@ -8961,7 +9062,8 @@
 }
 
 .light .claude-iconbtn.danger:hover:not(:disabled),
-.light .claude-proj-close:hover {
+.light .claude-proj-close:hover,
+.light .figy-proj-close:hover {
   /* The pale reds above are a dark-theme tint: on white they read as pink and
      vanish into their own hover wash. */
   color: var(--ft-error);
@@ -8970,11 +9072,13 @@
 
 /* ─── The navigator, in light ───────────────────────────────────────────── */
 
-.light .claude-nav {
+.light .claude-nav,
+.light .figy-nav {
   background: #ffffff;
 }
 
-.light .claude-proj.active {
+.light .claude-proj.active,
+.light .figy-proj.active {
   background: rgba(79, 70, 229, 0.09);
   box-shadow: inset 2px 0 0 var(--ft-accent);
 }
@@ -8988,21 +9092,26 @@
 }
 
 .light .claude-nav-count,
-.light .claude-mentions {
+.light .claude-mentions,
+.light .figy-nav-count {
   background: rgba(15, 23, 42, 0.06);
 }
 
 .light .claude-nav-foot,
-.light .claude-folders {
+.light .claude-folders,
+.light .figy-nav-foot {
   background: rgba(15, 23, 42, 0.022);
 }
 
-.light .claude-nav-foot:hover {
+.light .claude-nav-foot:hover,
+.light .figy-nav-foot:hover {
   background: rgba(15, 23, 42, 0.06);
 }
 
 .light .claude-nav-divider:hover,
-.light .claude-nav-divider:active {
+.light .claude-nav-divider:active,
+.light .figy-nav-divider:hover,
+.light .figy-nav-divider:active {
   background: rgba(79, 70, 229, 0.4);
 }
 
@@ -9082,7 +9191,12 @@
 .light .claude-branch,
 .light .claude-sent-note,
 .light .claude-locator-conv.idle,
-.light .claude-chip.pending {
+.light .claude-chip.pending,
+.light .figy-proj-where,
+.light .figy-nav-heading,
+.light .figy-nav-note,
+.light .figy-nav-count,
+.light .figy-kbd {
   color: var(--ft-text-secondary);
 }
 
@@ -13188,7 +13302,7 @@ body > .cm-api-completions .cm-completionDetail {
   background: var(--ft-border-subtle);
 }
 
-/* The locator: folder › conversation, read as a breadcrumb. A label is
+/* The locator: project › conversation, read as a breadcrumb. A label is
    allowed to be quiet, so it takes no background and only the half that
    does something lifts under the pointer. */
 .figy-locator {
@@ -13308,6 +13422,24 @@ body > .cm-api-completions .cm-completionDetail {
   the previous turn's rows slide past above the header that is
   supposed to be covering them.
 */
+/*
+  One project's conversation.
+
+  Hidden rather than unmounted when another project is on screen: a lane
+  behind this one is still running its turn, and unmounting is what ends a
+  conversation. The attribute is the honest spelling of that — and it needs
+  the second rule, because a `display` of its own beats the one the
+  attribute carries.
+*/
+.figy-lane {
+  display: flex;
+  flex-direction: column;
+}
+
+.figy-lane[hidden] {
+  display: none;
+}
+
 .figy-body {
   isolation: isolate;
   overflow-y: auto;

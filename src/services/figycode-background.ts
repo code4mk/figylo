@@ -18,7 +18,7 @@
  *    job that merely disappeared is an outcome nobody was told.
  */
 
-import type { BackgroundJob } from "./figycode-agent";
+import type { BackgroundJob, Lane } from "./figycode-agent";
 
 /**
  * The jobs that have finished since the last look.
@@ -50,18 +50,18 @@ export function finishedSince(
 /**
  * Of those, the ones this surface should tell its model about.
  *
- * Both surfaces watch the same shell — one machine, one set of
- * processes — so both see every job finish. Only the conversation that
- * *started* one has any business reporting it: the other never ran it,
- * has no idea what it was for, and would be spending a request to say
- * so.
+ * Every conversation watches the same shell — one machine, one set of
+ * processes — so all of them see every job finish. Only the one that
+ * *started* a job has any business reporting it: the others never ran
+ * it, have no idea what it was for, and would each be spending a
+ * request to say so.
  *
  * A job with no owner is nobody's. That happens for a shell that does
  * not track owners, which is every fake in a test, and the safe
  * reading of "nobody started this" is "do not speak for it".
  */
-export function mine(jobs: BackgroundJob[], surface: string): BackgroundJob[] {
-  return jobs.filter((job) => job.owner === surface);
+export function mine(jobs: BackgroundJob[], lane: Lane): BackgroundJob[] {
+  return jobs.filter((job) => job.owner === lane);
 }
 
 /** Only the ones still going, which is what a chip counts. */

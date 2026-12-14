@@ -91,8 +91,8 @@ import {
   UsageDialog,
 } from "../FigyCode/FigyScreens";
 
-/** This is the `panel` surface; the FigyCode window is the other. */
-const SURFACE = "panel" as const;
+/** This is the `panel` lane; the FigyCode window has one per open project. */
+const LANE = "panel" as const;
 
 export interface AgentPanelProps {
   /** The project. Null means no folder is open, and the panel says so. */
@@ -215,7 +215,7 @@ export function AgentPanel({ root, look, mention, onOpenFile, onClose }: AgentPa
     forgetConversation,
     renameConversation,
   } = useAgentSurface({
-    surface: SURFACE,
+    lane: LANE,
     system: PANEL_SYSTEM,
     root,
     // The panel is only mounted while the column is in agent mode, so
@@ -769,9 +769,9 @@ export function AgentPanel({ root, look, mention, onOpenFile, onClose }: AgentPa
                was on screen last time. */
             key={`${status.models.length}|${status.active ?? ""}|${status.model}`}
             status={status}
-            surface={SURFACE}
+            lane={LANE}
             onSave={(next: AgentSettings) => saveSettings(next, true)}
-            onTest={() => agentTestRouter(SURFACE)}
+            onTest={() => agentTestRouter(LANE)}
             onClose={() => setSheet(null)}
           />
         )}
@@ -820,7 +820,7 @@ export function AgentPanel({ root, look, mention, onOpenFile, onClose }: AgentPa
           <PermissionsDialog
             root={root}
             grants={grants}
-            surface={SURFACE}
+            lane={LANE}
             onRevoke={revokeGrant}
             onClose={() => setSheet(null)}
           />

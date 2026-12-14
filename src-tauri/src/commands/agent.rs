@@ -35,7 +35,8 @@ use crate::agent::atlas::settings::{AtlasSettings, Estimate};
 use crate::secrets::{self, Credential, ATLAS_ACCOUNT};
 use crate::agent::code::{Ask, Bridge, Lsp};
 use crate::agent::delegate::{Delegate, SubAgent};
-use crate::agent::ledger::{Ledger, Price, Surface, Totals};
+use crate::agent::lane::Lane;
+use crate::agent::ledger::{Ledger, Price, Totals};
 use crate::agent::message::{Image, ToolCall, Usage};
 use crate::agent::permissions;
 use crate::agent::policy::{Mode, ModeCell};
@@ -63,8 +64,8 @@ use crate::agent::workspace::Workspace;
 /// conversation it is not having. A name per surface is the whole
 /// fix, and it is cheaper than a field every listener has to
 /// remember to check.
-pub fn agent_event(surface: Surface) -> String {
-    format!("agent://event/{}", surface.as_str())
+pub fn agent_event(lane: Lane) -> String {
+    format!("agent://event/{}", lane.wire())
 }
 
 /// A question for the window's language-server client. See `agent/code.rs`
@@ -288,25 +289,6 @@ impl LegacySettings {
     }
 }
 
-/// What a session — and a workspace root, and a file index — is
-/// filed under.
-///
-/// The window label alone was enough right up until the panel existed.
-/// The editor is a modal in the *same* Tauri window as FigyCode, so both
-/// surfaces would have been reading and writing one conversation — and
-/// the symptom would have been the window answering a question typed into
-/// the sidebar, which is a confusing thing to debug and an easy thing to
-/// prevent.
-pub fn key(label: &str, surface: Surface) -> String {
-    format!(
-        "{label}/{}",
-        match surface {
-            Surface::Window => "window",
-            Surface::Panel => "panel",
-        }
-    )
-}
-
 #[derive(Default)]
 pub struct AgentState {
     settings: Mutex<Option<AgentSettings>>,
@@ -325,13 +307,22 @@ pub struct AgentState {
     /// Cleared by `atlas_save`, which is the only thing that can change
     /// the answer.
     keys: Mutex<Option<(bool, bool, Option<String>)>>,
-    /// Per window *and surface* — see `key`. Two windows are two
-    /// conversations, and so are the window and the panel inside one.
+    /// Per window *and lane* — see `Lane::key`. Two windows are two
+    /// conversations, and so are the window and the panel inside one,
+    /// and so are two projects open side by side in the window.
     sessions: Mutex<HashMap<String, Session>>,
     /// The turn in flight, so Escape can reach it. Keyed the same way:
-    /// interrupting the panel must not stop the window's turn.
+    /// interrupting the panel, or the project you are not looking at,
+    /// must not stop this one's turn.
     running: Mutex<HashMap<String, oneshot::Sender<()>>>,
-    /// Permission questions waiting on an answer, by tool-call id.
+    /// Permission questions waiting on an answer, by `lane key|tool-call id`.
+    ///
+    /// The lane is in the key and not only the call's id, which looks
+    /// redundant — the ids are unique — and is what makes cancelling
+    /// safe. Escape in one conversation drains the questions belonging
+    /// to *that* conversation; keyed by id alone, the only way to drain
+    /// it was to drain the map, and a turn interrupted in one project
+    /// answered "no" to a card another project was still showing.
     pending: Mutex<HashMap<String, oneshot::Sender<bool>>>,
     /// The mode of each turn in flight, reachable while it runs.
     ///
@@ -498,11 +489,11 @@ pub fn agent_call_tool(
     window: Window,
     state: State<AgentState>,
     workspace: State<Workspace>,
-    surface: Surface,
+    lane: Lane,
     name: String,
     args: Value,
 ) -> Result<ToolResult, String> {
-    let session_key = key(window.label(), surface);
+    let session_key = lane.key(window.label());
     let root = workspace
         .root(&session_key)
         .ok_or_else(|| "No folder is open in Figy Harness".to_string())?;
@@ -520,7 +511,7 @@ pub fn agent_call_tool(
 
     let ctx = ToolContext::new(root)
         .with_extra(extra)
-        .with_surface(surface.as_str())
+        .with_surface(&lane.wire())
         .with_shell(shell);
     let out = tools::call(&ctx, &name, &args)?;
     let text = out.text();
@@ -962,7 +953,7 @@ pub async fn atlas_test_milvus(
 pub fn agent_background_running(
     window: tauri::Window,
     state: State<AgentState>,
-    surface: Surface,
+    lane: Lane,
 ) -> Result<String, String> {
     let shell = {
         let shells = state.shells.lock().map_err(|e| e.to_string())?;
@@ -970,7 +961,7 @@ pub fn agent_background_running(
     }
     .ok_or_else(|| "Nothing has run in this window yet".to_string())?;
 
-    shell.detach(surface.as_str())
+    shell.detach(&lane.wire())
 }
 
 /// Whether the model is being offered `atlas_search`, and if not, why not.
@@ -1096,10 +1087,10 @@ pub async fn atlas_estimate(
     state: State<'_, AgentState>,
     window: Window,
     workspace: State<'_, Workspace>,
-    surface: Surface,
+    lane: Lane,
 ) -> Result<Option<Estimate>, String> {
     let settings = current(&app, &state)?.unwrap_or_default().atlas;
-    let Some(root) = workspace.root(&key(window.label(), surface)) else {
+    let Some(root) = workspace.root(&lane.key(window.label())) else {
         return Ok(None);
     };
     Ok(atlas(&app, &state, &root).map(|indexer| indexer.estimate(&settings)))
@@ -1129,9 +1120,9 @@ pub async fn atlas_spend(
     state: State<'_, AgentState>,
     window: Window,
     workspace: State<'_, Workspace>,
-    surface: Surface,
+    lane: Lane,
 ) -> Result<Option<AtlasSpend>, String> {
-    let Some(root) = workspace.root(&key(window.label(), surface)) else {
+    let Some(root) = workspace.root(&lane.key(window.label())) else {
         return Ok(None);
     };
     let Some(indexer) = atlas(&app, &state, &root) else {
@@ -1170,7 +1161,7 @@ pub async fn atlas_embed(
     state: State<'_, AgentState>,
     window: Window,
     workspace: State<'_, Workspace>,
-    surface: Surface,
+    lane: Lane,
 ) -> Result<String, String> {
     let settings = current(&app, &state)?.unwrap_or_default().atlas;
     if !settings.enabled {
@@ -1179,7 +1170,7 @@ pub async fn atlas_embed(
         );
     }
 
-    let Some(root) = workspace.root(&key(window.label(), surface)) else {
+    let Some(root) = workspace.root(&lane.key(window.label())) else {
         return Err("no folder is open".to_string());
     };
     let Some(indexer) = atlas(&app, &state, &root) else {
@@ -1231,9 +1222,9 @@ pub async fn atlas_cancel_embedding(
     state: State<'_, AgentState>,
     window: Window,
     workspace: State<'_, Workspace>,
-    surface: Surface,
+    lane: Lane,
 ) -> Result<(), String> {
-    let Some(root) = workspace.root(&key(window.label(), surface)) else {
+    let Some(root) = workspace.root(&lane.key(window.label())) else {
         return Ok(());
     };
     if let Some(indexer) = atlas(&app, &state, &root) {
@@ -1258,9 +1249,9 @@ pub async fn atlas_index(
     state: State<'_, AgentState>,
     window: Window,
     workspace: State<'_, Workspace>,
-    surface: Surface,
+    lane: Lane,
 ) -> Result<String, String> {
-    let Some(root) = workspace.root(&key(window.label(), surface)) else {
+    let Some(root) = workspace.root(&lane.key(window.label())) else {
         return Ok(String::new());
     };
     match atlas(&app, &state, &root) {
@@ -1279,9 +1270,9 @@ pub async fn atlas_status(
     state: State<'_, AgentState>,
     window: Window,
     workspace: State<'_, Workspace>,
-    surface: Surface,
+    lane: Lane,
 ) -> Result<String, String> {
-    let Some(root) = workspace.root(&key(window.label(), surface)) else {
+    let Some(root) = workspace.root(&lane.key(window.label())) else {
         return Ok(String::new());
     };
     Ok(atlas(&app, &state, &root)
@@ -1302,9 +1293,9 @@ pub async fn atlas_forget(
     state: State<'_, AgentState>,
     window: Window,
     workspace: State<'_, Workspace>,
-    surface: Surface,
+    lane: Lane,
 ) -> Result<String, String> {
-    let Some(root) = workspace.root(&key(window.label(), surface)) else {
+    let Some(root) = workspace.root(&lane.key(window.label())) else {
         return Ok(String::new());
     };
     let Some(indexer) = atlas(&app, &state, &root) else {
@@ -1330,6 +1321,11 @@ pub async fn atlas_forget(
 
 /* ─── A turn ─────────────────────────────────────────────────────────────── */
 
+/// What a question waiting on an answer is filed under.
+fn pending_key(session_key: &str, id: &str) -> String {
+    format!("{session_key}|{id}")
+}
+
 /// Asks the window, and waits for the person.
 ///
 /// The question went out as a `NeedsApproval` event before this is called;
@@ -1338,6 +1334,9 @@ pub async fn atlas_forget(
 /// reads as a no, which is the right way round.
 struct WindowApprover<'a> {
     state: &'a AgentState,
+    /// Which conversation is asking, so the answer and the interrupt
+    /// both reach this card and no other. See `AgentState::pending`.
+    session_key: String,
     /// Which project's grants apply. See `AgentState::remembered`.
     root: PathBuf,
     /// The standing rules, read once when the turn starts.
@@ -1372,7 +1371,7 @@ impl Approver for WindowApprover<'_> {
         let (tx, rx) = oneshot::channel();
         match self.state.pending.lock() {
             Ok(mut pending) => {
-                pending.insert(call.id.clone(), tx);
+                pending.insert(pending_key(&self.session_key, &call.id), tx);
             }
             Err(_) => return false,
         }
@@ -1423,10 +1422,10 @@ pub fn agent_approve(
     allow: bool,
     remember: Option<String>,
     mode: Option<Mode>,
-    surface: Option<Surface>,
+    lane: Option<Lane>,
 ) -> Result<(), String> {
     if let Some(mode) = mode {
-        set_mode(&state, &key(window.label(), surface.unwrap_or(Surface::Window)), mode);
+        set_mode(&state, &lane.unwrap_or_default().key(window.label()), mode);
     }
     if allow {
         if let Some(granted) = remember.filter(|k| !k.is_empty()) {
@@ -1440,8 +1439,7 @@ pub fn agent_approve(
               grant with nowhere to belong must not become a grant
               that belongs everywhere.
             */
-            let surface = surface.unwrap_or(Surface::Window);
-            if let Some(root) = workspace.root(&key(window.label(), surface)) {
+            if let Some(root) = workspace.root(&lane.unwrap_or_default().key(window.label())) {
                 if let Ok(mut all) = state.remembered.lock() {
                     let list = all.entry(root).or_default();
                     if !list.contains(&granted) {
@@ -1455,7 +1453,7 @@ pub fn agent_approve(
         .pending
         .lock()
         .map_err(|e| e.to_string())?
-        .remove(&id);
+        .remove(&pending_key(&lane.unwrap_or_default().key(window.label()), &id));
     match sender {
         Some(sender) => {
             let _ = sender.send(allow);
@@ -1478,14 +1476,14 @@ pub fn agent_approve(
 fn scope_of(
     window: &Window,
     workspace: &Workspace,
-    surface: Option<Surface>,
+    lane: Option<Lane>,
     global: bool,
 ) -> Result<String, String> {
     if global {
         return Ok(permissions::GLOBAL.to_string());
     }
     workspace
-        .root(&key(window.label(), surface.unwrap_or(Surface::Window)))
+        .root(&lane.unwrap_or_default().key(window.label()))
         .map(|root| root.to_string_lossy().to_string())
         .ok_or_else(|| {
             "No folder is open, and a project rule has to belong to one. Open a \
@@ -1501,12 +1499,12 @@ pub fn agent_permissions(
     window: Window,
     state: State<AgentState>,
     workspace: State<Workspace>,
-    surface: Option<Surface>,
+    lane: Option<Lane>,
     global: bool,
 ) -> Result<Vec<permissions::Rule>, String> {
     // An empty list rather than an error when no folder is open: the dialog
     // draws the empty state, which already says grants belong to a project.
-    let Ok(scope) = scope_of(&window, &workspace, surface, global) else {
+    let Ok(scope) = scope_of(&window, &workspace, lane, global) else {
         return Ok(Vec::new());
     };
     rules(&app, &state)
@@ -1521,11 +1519,11 @@ pub fn agent_permission_add(
     window: Window,
     state: State<AgentState>,
     workspace: State<Workspace>,
-    surface: Option<Surface>,
+    lane: Option<Lane>,
     global: bool,
     rule: permissions::Rule,
 ) -> Result<Vec<permissions::Rule>, String> {
-    let scope = scope_of(&window, &workspace, surface, global)?;
+    let scope = scope_of(&window, &workspace, lane, global)?;
     let store = rules(&app, &state)
         .ok_or_else(|| "The permission rules could not be opened.".to_string())?;
     store.add(&scope, &rule)?;
@@ -1541,11 +1539,11 @@ pub fn agent_permission_remove(
     window: Window,
     state: State<AgentState>,
     workspace: State<Workspace>,
-    surface: Option<Surface>,
+    lane: Option<Lane>,
     global: bool,
     id: i64,
 ) -> Result<Vec<permissions::Rule>, String> {
-    let scope = scope_of(&window, &workspace, surface, global)?;
+    let scope = scope_of(&window, &workspace, lane, global)?;
     let store = rules(&app, &state)
         .ok_or_else(|| "The permission rules could not be opened.".to_string())?;
     store.remove(id)?;
@@ -1563,10 +1561,10 @@ pub fn agent_grants(
     window: Window,
     state: State<AgentState>,
     workspace: State<Workspace>,
-    surface: Option<Surface>,
+    lane: Option<Lane>,
 ) -> Vec<String> {
-    let surface = surface.unwrap_or(Surface::Window);
-    let Some(root) = workspace.root(&key(window.label(), surface)) else {
+    let lane = lane.unwrap_or_default();
+    let Some(root) = workspace.root(&lane.key(window.label())) else {
         return Vec::new();
     };
     state
@@ -1587,10 +1585,10 @@ pub fn agent_revoke(
     state: State<AgentState>,
     workspace: State<Workspace>,
     grant: String,
-    surface: Option<Surface>,
+    lane: Option<Lane>,
 ) -> Result<(), String> {
-    let surface = surface.unwrap_or(Surface::Window);
-    let Some(root) = workspace.root(&key(window.label(), surface)) else {
+    let lane = lane.unwrap_or_default();
+    let Some(root) = workspace.root(&lane.key(window.label())) else {
         return Ok(());
     };
     if let Ok(mut all) = state.remembered.lock() {
@@ -1642,13 +1640,13 @@ pub fn agent_lsp_reply(
 pub fn agent_clear(
     window: Window,
     state: State<AgentState>,
-    surface: Surface,
+    lane: Lane,
 ) -> Result<(), String> {
     state
         .sessions
         .lock()
         .map_err(|e| e.to_string())?
-        .remove(&key(window.label(), surface));
+        .remove(&lane.key(window.label()));
     Ok(())
 }
 
@@ -1657,20 +1655,31 @@ pub fn agent_clear(
 pub fn agent_cancel(
     window: Window,
     state: State<AgentState>,
-    surface: Surface,
+    lane: Lane,
 ) -> Result<(), String> {
     if let Some(sender) = state
         .running
         .lock()
         .map_err(|e| e.to_string())?
-        .remove(&key(window.label(), surface))
+        .remove(&lane.key(window.label()))
     {
         let _ = sender.send(());
     }
-    // Any question still on screen is answered no, so nothing is left
-    // waiting on a person who has already pressed Escape.
+    /*
+      Any question still on screen in *this* conversation is answered no,
+      so nothing is left waiting on a person who has already pressed
+      Escape.
+
+      This conversation's and no other's. It used to drain the map, which
+      was harmless while there was one window conversation and one panel
+      conversation that were rarely both mid-question — and is not now
+      that the window runs a project per lane: interrupting one would
+      have answered "no" to a card another project was showing, with
+      nothing on screen to say why.
+    */
+    let mine = format!("{}|", lane.key(window.label()));
     if let Ok(mut pending) = state.pending.lock() {
-        for (_, sender) in pending.drain() {
+        for (_, sender) in pending.extract_if(|key, _| key.starts_with(&mine)) {
             let _ = sender.send(false);
         }
     }
@@ -1685,7 +1694,7 @@ pub fn agent_cancel(
         .desks
         .lock()
         .map_err(|e| e.to_string())?
-        .get(window.label())
+        .get(&lane.key(window.label()))
         .cloned();
     if let Some(desk) = desk {
         desk.abandon();
@@ -1707,16 +1716,16 @@ pub fn agent_answer(
     answer: String,
     // An approved plan lifts plan mode, in the turn that proposed it.
     mode: Option<Mode>,
-    surface: Option<Surface>,
+    lane: Option<Lane>,
 ) -> Result<(), String> {
     if let Some(mode) = mode {
-        set_mode(&state, &key(window.label(), surface.unwrap_or(Surface::Window)), mode);
+        set_mode(&state, &lane.unwrap_or_default().key(window.label()), mode);
     }
     let desk = state
         .desks
         .lock()
         .map_err(|e| e.to_string())?
-        .get(window.label())
+        .get(&lane.unwrap_or_default().key(window.label()))
         .cloned();
     if let Some(desk) = desk {
         desk.answer(&id, answer);
@@ -1753,7 +1762,9 @@ pub struct SendRequest {
     /// different cache prefix, so the window's and the panel's must not
     /// be shared.
     pub system: String,
-    pub surface: Surface,
+    /// Which conversation this is: the surface it is drawn on, and which
+    /// of the window's open projects. See `agent/lane.rs`.
+    pub lane: Lane,
 }
 
 /// One user message, carried to the end of whatever it sets off.
@@ -1774,10 +1785,10 @@ pub async fn agent_send(
         images,
         mode,
         system,
-        surface,
+        lane,
     } = request;
     let label = window.label().to_string();
-    let session_key = key(&label, surface);
+    let session_key = lane.key(&label);
 
     /*
       One turn at a time, per conversation.
@@ -1843,7 +1854,7 @@ pub async fn agent_send(
         Ok(ready) => ready,
         Err(error) => {
             let _ = window.emit(
-                &agent_event(surface),
+                &agent_event(lane),
                 &TurnEvent::Failed {
                     error: error.clone(),
                 },
@@ -1974,7 +1985,7 @@ pub async fn agent_send(
             Session::new(
                 SessionConfig {
                     session_id: format!("{session_key}:{}", now_ms()),
-                    surface,
+                    surface: lane.surface,
                     model: chosen.model.clone(),
                     price,
                     mode,
@@ -2024,7 +2035,7 @@ pub async fn agent_send(
 
     let (events_tx, mut events_rx) = tokio::sync::mpsc::unbounded_channel::<TurnEvent>();
     let emitter = window.clone();
-    let channel = agent_event(surface);
+    let channel = agent_event(lane);
     let pump = tokio::spawn(async move {
         while let Some(event) = events_rx.recv().await {
             let _ = emitter.emit(&channel, &event);
@@ -2082,7 +2093,7 @@ pub async fn agent_send(
         let mut desks = state.desks.lock().map_err(|e| e.to_string())?;
         Arc::clone(desks.entry(session_key.clone()).or_insert_with(|| {
             let emitter = window.clone();
-            let asking = agent_event(surface);
+            let asking = agent_event(lane);
             Arc::new(Desk::new(move |question: &Question| {
                 emitter
                     .emit(
@@ -2167,7 +2178,7 @@ pub async fn agent_send(
         .flatten()
         .filter(|key| !key.trim().is_empty())
         .map(|key| {
-            Jev::new(key, surface)
+            Jev::new(key, lane.surface)
                 .with_model(settings.router_model.clone())
                 .with_price(settings.router_price)
         });
@@ -2194,7 +2205,7 @@ pub async fn agent_send(
             tokio::runtime::Handle::current(),
             Arc::new(OpenAiProvider::new(settings_for_provider)),
             session.id().to_string(),
-            surface,
+            lane.surface,
             chosen.model.clone(),
             price,
             root.clone(),
@@ -2203,7 +2214,7 @@ pub async fn agent_send(
         .with_ledger(ledger.clone())
         .with_lsp(Arc::clone(&lsp)),
     );
-    let everything = OfferEverything(surface);
+    let everything = OfferEverything(lane.surface);
     let picker: &dyn Picker = match &router {
         Some(jev) => jev,
         None => &everything,
@@ -2233,6 +2244,7 @@ pub async fn agent_send(
                     let (project_rules, global_rules) = rules_for(&app, &state, &root);
                     WindowApprover {
                         state: &state,
+                        session_key: session_key.clone(),
                         root: root.clone(),
                         project_rules,
                         global_rules,
@@ -2241,7 +2253,7 @@ pub async fn agent_send(
                 ctx: &{
                     let ctx = ToolContext::new(root.clone())
                         .with_extra(extra)
-                        .with_surface(surface.as_str())
+                        .with_surface(&lane.wire())
                         .with_shell(shell)
                         .with_lsp(lsp)
                         .with_asker(asker)
@@ -2281,7 +2293,7 @@ pub async fn agent_send(
                 String::new()
             }
         );
-        let _ = window.emit(&agent_event(surface), &TurnEvent::Failed { error: error.clone() });
+        let _ = window.emit(&agent_event(lane), &TurnEvent::Failed { error: error.clone() });
         Err(error)
     });
 
@@ -2496,9 +2508,9 @@ pub struct ProjectRules {
 pub fn agent_rules(
     window: Window,
     workspace: State<Workspace>,
-    surface: Surface,
+    lane: Lane,
 ) -> Result<Option<ProjectRules>, String> {
-    let Some(root) = workspace.root(&key(window.label(), surface)) else {
+    let Some(root) = workspace.root(&lane.key(window.label())) else {
         return Ok(None);
     };
     Ok(rules::read(&root).map(|rules| ProjectRules {
@@ -2540,10 +2552,10 @@ pub struct RouterCheck {
 pub async fn agent_test_router(
     app: AppHandle,
     state: State<'_, AgentState>,
-    surface: Surface,
+    lane: Lane,
 ) -> Result<RouterCheck, String> {
     let settings = current(&app, &state)?.unwrap_or_default();
-    let total = tools::specs_for(surface).len();
+    let total = tools::specs_for(lane.surface).len();
 
     let Some(key) = settings
         .router_key
@@ -2559,7 +2571,7 @@ pub async fn agent_test_router(
         });
     };
 
-    let jev = Jev::new(key, surface)
+    let jev = Jev::new(key, lane.surface)
         .with_model(settings.router_model.clone())
         .with_price(settings.router_price);
 
@@ -2668,15 +2680,15 @@ fn price_of(model: &ProviderModel) -> Price {
 pub fn agent_context(
     window: Window,
     state: State<AgentState>,
-    surface: Surface,
+    lane: Lane,
 ) -> Result<Option<Breakdown>, String> {
-    let tools = tools::openai_tools_for(surface);
+    let tools = tools::openai_tools_for(lane.surface);
     let tool_tokens = tools::output::approx_tokens(&tools.to_string());
     Ok(state
         .sessions
         .lock()
         .map_err(|e| e.to_string())?
-        .get(&key(window.label(), surface))
+        .get(&lane.key(window.label()))
         .map(|session| session.breakdown(tool_tokens)))
 }
 
@@ -2779,9 +2791,9 @@ pub fn agent_compact_preview(
     app: AppHandle,
     window: Window,
     state: State<AgentState>,
-    surface: Surface,
+    lane: Lane,
 ) -> Result<Option<CompactPreview>, String> {
-    let session_key = key(window.label(), surface);
+    let session_key = lane.key(window.label());
     not_while_running(&state, &session_key)?;
 
     let settings = current(&app, &state)?.unwrap_or_default();
@@ -2814,10 +2826,10 @@ pub async fn agent_compact(
     window: Window,
     state: State<'_, AgentState>,
     workspace: State<'_, Workspace>,
-    surface: Surface,
+    lane: Lane,
     focus: Option<String>,
 ) -> Result<Compacted, String> {
-    let session_key = key(window.label(), surface);
+    let session_key = lane.key(window.label());
     not_while_running(&state, &session_key)?;
 
     let settings = current(&app, &state)?.unwrap_or_default();
@@ -2845,7 +2857,7 @@ pub async fn agent_compact(
 
     let outcome = match taken {
         Some(mut session) => {
-            let channel = agent_event(surface);
+            let channel = agent_event(lane);
             let _ = window.emit(&channel, &TurnEvent::Compacting);
 
             let done = session.compact(&provider, focus.as_deref()).await;
@@ -2921,16 +2933,16 @@ pub fn agent_conversations(
     window: Window,
     state: State<AgentState>,
     workspace: State<Workspace>,
-    surface: Surface,
+    lane: Lane,
 ) -> Result<Vec<Conversation>, String> {
     let (Some(root), Some(store)) =
-        (workspace.root(&key(window.label(), surface)), store(&app, &state))
+        (workspace.root(&lane.key(window.label())), store(&app, &state))
     else {
         // No folder open, or no store yet. Nothing to offer is not an
         // error: it is a window that has not been used.
         return Ok(Vec::new());
     };
-    store.list(&root.to_string_lossy(), surface, RESUME_LIST)
+    store.list(&root.to_string_lossy(), lane.surface, RESUME_LIST)
 }
 
 /// One message of a conversation being put back on screen.
@@ -2995,7 +3007,7 @@ pub fn agent_resume(
     window: Window,
     state: State<AgentState>,
     workspace: State<Workspace>,
-    surface: Surface,
+    lane: Lane,
     session_id: String,
 ) -> Result<Resumed, String> {
     let store = store(&app, &state).ok_or_else(|| "No conversations are stored.".to_string())?;
@@ -3012,7 +3024,7 @@ pub fn agent_resume(
       hand the model forty turns of confident, wrong context.
     */
     let root = workspace
-        .root(&key(window.label(), surface))
+        .root(&lane.key(window.label()))
         .ok_or_else(|| "No folder is open in Figy Harness.".to_string())?;
     if root.to_string_lossy() != snapshot.root {
         return Err(format!(
@@ -3035,7 +3047,7 @@ pub fn agent_resume(
     let session = Session::resume(
         SessionConfig {
             session_id: snapshot.session_id.clone(),
-            surface,
+            surface: lane.surface,
             model: chosen.model.clone(),
             price: price_of(&chosen),
             // The window sends the mode with every message now, so this
@@ -3052,7 +3064,7 @@ pub fn agent_resume(
         .sessions
         .lock()
         .map_err(|e| e.to_string())?
-        .insert(key(window.label(), surface), session);
+        .insert(lane.key(window.label()), session);
 
     Ok(resumed)
 }
@@ -3132,13 +3144,13 @@ pub fn agent_usage(
     app: AppHandle,
     window: Window,
     state: State<AgentState>,
-    surface: Surface,
+    lane: Lane,
 ) -> Result<Totals, String> {
     let session_id = state
         .sessions
         .lock()
         .map_err(|e| e.to_string())?
-        .get(&key(window.label(), surface))
+        .get(&lane.key(window.label()))
         .map(|session| session.id().to_string());
     let (Some(session_id), Some(ledger)) = (session_id, ledger(&app, &state)) else {
         // Nothing has been asked yet, which is zero rather than an error.
@@ -3285,6 +3297,7 @@ fn now_ms() -> u128 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agent::ledger::Surface;
     use crate::agent::session::Blocked;
 
     fn model(id: &str, host: &str, name: &str) -> ProviderModel {
@@ -3499,12 +3512,17 @@ mod tests {
     /* ─── Closing a window ────────────────────────────────────────────── */
 
     #[test]
-    fn a_turn_is_narrated_on_its_own_surface_and_not_the_other() {
-        // One Tauri window holds both trees, so a single channel is one
-        // both of them hear: the panel drawing the window's tool rows
-        // and the window drawing the panel's.
-        assert_ne!(agent_event(Surface::Window), agent_event(Surface::Panel));
-        assert!(agent_event(Surface::Panel).ends_with("/panel"));
+    fn a_turn_is_narrated_on_its_own_lane_and_not_the_others() {
+        // One Tauri window holds every tree, so a single channel is one
+        // all of them hear: the panel drawing the window's tool rows,
+        // and one project drawing another project's.
+        assert_ne!(agent_event(Lane::window()), agent_event(Lane::panel()));
+        assert!(agent_event(Lane::panel()).ends_with("/panel"));
+        assert_ne!(
+            agent_event(Lane::slot(Surface::Window, 1)),
+            agent_event(Lane::slot(Surface::Window, 2)),
+            "two projects open at once must not share a stream"
+        );
     }
 
     #[test]
@@ -3518,9 +3536,9 @@ mod tests {
           itself back over the other's whole history.
 
           The guard is a lookup in `running`, so what it has to get
-          right is the *key*: busy on one surface must not mean busy on
-          the other, or opening the editor's agent during a long window
-          turn would refuse to work.
+          right is the *key*: busy in one lane must not mean busy in
+          another, or opening the editor's agent — or a second project —
+          during a long turn would refuse to work.
         */
         let state = AgentState::default();
         let (tx, _rx) = oneshot::channel();
@@ -3528,42 +3546,80 @@ mod tests {
             .running
             .lock()
             .unwrap()
-            .insert(key("main", Surface::Window), tx);
+            .insert(Lane::window().key("main"), tx);
 
         let running = state.running.lock().unwrap();
-        assert!(running.contains_key(&key("main", Surface::Window)), "the window is busy");
+        assert!(running.contains_key(&Lane::window().key("main")), "the window is busy");
         assert!(
-            !running.contains_key(&key("main", Surface::Panel)),
+            !running.contains_key(&Lane::panel().key("main")),
             "the panel in the same window is a different conversation"
         );
         assert!(
-            !running.contains_key(&key("other", Surface::Window)),
+            !running.contains_key(&Lane::slot(Surface::Window, 2).key("main")),
+            "a second project in the same window is a different conversation"
+        );
+        assert!(
+            !running.contains_key(&Lane::window().key("other")),
             "another window is another conversation"
         );
     }
 
     #[test]
-    fn closing_a_window_frees_the_person_waiting_at_every_surface_of_it() {
+    fn interrupting_one_project_leaves_another_project_s_card_alone() {
         /*
-          The desks are keyed by window *and* surface, and the teardown
+          Escape answers "no" to whatever this conversation is asking.
+          Keyed by the call's id alone it could only do that by draining
+          the map — and with a project per lane, that is one project's
+          Escape deciding another project's permission question with
+          nothing on screen to say it happened.
+        */
+        let state = AgentState::default();
+        let one = Lane::slot(Surface::Window, 1).key("main");
+        let two = Lane::slot(Surface::Window, 2).key("main");
+        let (mine, _mine_rx) = oneshot::channel();
+        let (theirs, theirs_rx) = oneshot::channel();
+        {
+            let mut pending = state.pending.lock().unwrap();
+            pending.insert(pending_key(&one, "call-a"), mine);
+            pending.insert(pending_key(&two, "call-b"), theirs);
+        }
+
+        let sweep = format!("{one}|");
+        let drained: Vec<String> = state
+            .pending
+            .lock()
+            .unwrap()
+            .extract_if(|key, _| key.starts_with(&sweep))
+            .map(|(key, _)| key)
+            .collect();
+
+        assert_eq!(drained, vec![pending_key(&one, "call-a")]);
+        assert!(!theirs_rx.is_terminated(), "the other project is still being asked");
+        assert_eq!(state.pending.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn closing_a_window_frees_the_person_waiting_at_every_lane_of_it() {
+        /*
+          The desks are keyed by window *and* lane, and the teardown
           used to `remove` by window alone — which found nothing, left
-          both desks alive after their window was gone, and left
+          every desk alive after their window was gone, and left
           anybody's `ask_user` waiting on a card that no longer exists
           until it timed out half an hour later.
         */
         let state = AgentState::default();
         {
             let mut desks = state.desks.lock().unwrap();
-            for surface in [Surface::Window, Surface::Panel] {
-                desks.insert(key("main", surface), Arc::new(Desk::new(|_| Ok(()))));
+            for lane in [Lane::window(), Lane::panel(), Lane::slot(Surface::Window, 4)] {
+                desks.insert(lane.key("main"), Arc::new(Desk::new(|_| Ok(()))));
             }
-            desks.insert(key("other", Surface::Window), Arc::new(Desk::new(|_| Ok(()))));
+            desks.insert(Lane::window().key("other"), Arc::new(Desk::new(|_| Ok(()))));
         }
 
         forget_window(&state, "main");
 
         let left: Vec<String> = state.desks.lock().unwrap().keys().cloned().collect();
-        assert_eq!(left, vec![key("other", Surface::Window)]);
+        assert_eq!(left, vec![Lane::window().key("other")]);
     }
 
     /* ─── Figy Atlas ──────────────────────────────────────────────────── */

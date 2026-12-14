@@ -92,7 +92,7 @@ import {
   type AtlasView,
   type ProviderModel,
   type RouterCheck,
-  type Surface,
+  type Lane,
 } from "../../services/figycode-agent";
 
 /* ─── The pages ───────────────────────────────────────────────────────────── */
@@ -337,7 +337,7 @@ function compactionNote(percent: number | null, model?: ProviderModel): string {
  * answered a freshly typed Zilliz URI with *"No Milvus URI is set."* — a
  * sentence that reads as a broken account rather than as an unsaved form.
  */
-function AtlasPanel({ surface, flash }: { surface: Surface; flash: string | null }) {
+function AtlasPanel({ lane, flash }: { lane: Lane; flash: string | null }) {
   const [view, setView] = useState<AtlasView | null>(null);
   const [milvusToken, setMilvusToken] = useState("");
   const [embeddingKey, setEmbeddingKey] = useState("");
@@ -366,13 +366,13 @@ function AtlasPanel({ surface, flash }: { surface: Surface; flash: string | null
       .catch((error) => alive && setFailure(String(error)));
     const look = () => {
       if (!alive) return;
-      void atlasEstimate(surface)
+      void atlasEstimate(lane)
         .then((found) => alive && setEstimate(found))
         .catch(() => {});
-      void atlasStatus(surface)
+      void atlasStatus(lane)
         .then((line) => alive && setProgress(line))
         .catch(() => {});
-      void atlasSpend(surface)
+      void atlasSpend(lane)
         .then((found) => alive && setSpend(found))
         .catch(() => {});
       void atlasOffered()
@@ -388,7 +388,7 @@ function AtlasPanel({ surface, flash }: { surface: Surface; flash: string | null
       alive = false;
       window.clearInterval(timer);
     };
-  }, [surface]);
+  }, [lane]);
 
   if (failure) {
     return <Callout tone="warn">Atlas settings could not be read: {failure}</Callout>;
@@ -461,10 +461,10 @@ function AtlasPanel({ surface, flash }: { surface: Surface; flash: string | null
   };
 
   const forget = async () => {
-    setSaid(await atlasForget(surface));
-    setEstimate(await atlasEstimate(surface));
-    setProgress(await atlasStatus(surface));
-    setSpend(await atlasSpend(surface));
+    setSaid(await atlasForget(lane));
+    setEstimate(await atlasEstimate(lane));
+    setProgress(await atlasStatus(lane));
+    setSpend(await atlasSpend(lane));
   };
 
   /** The only button here that spends money. It waits for the run rather
@@ -475,17 +475,17 @@ function AtlasPanel({ surface, flash }: { surface: Surface; flash: string | null
     setBusy("run");
     setSaid(null);
     try {
-      setSaid(await atlasEmbed(surface));
+      setSaid(await atlasEmbed(lane));
     } catch (error) {
       setSaid(String(error));
     } finally {
       setBusy(null);
-      setSpend(await atlasSpend(surface).catch(() => null));
+      setSpend(await atlasSpend(lane).catch(() => null));
     }
   };
 
   const index = async () => {
-    setProgress(await atlasIndex(surface));
+    setProgress(await atlasIndex(lane));
   };
 
   const text = (
@@ -738,7 +738,7 @@ function AtlasPanel({ surface, flash }: { surface: Surface; flash: string | null
                 <button
                   type="button"
                   className="figy-button"
-                  onClick={() => void atlasCancelEmbedding(surface)}
+                  onClick={() => void atlasCancelEmbedding(lane)}
                 >
                   Stop
                 </button>
@@ -799,12 +799,12 @@ export function SettingsDialog({
   onSave,
   onTest,
   onClose,
-  surface,
+  lane,
 }: {
   /** What the backend says is stored. The only source there is. */
   status: AgentStatus;
   /** Which window's project the Atlas page reports on. */
-  surface: Surface;
+  lane: Lane;
   onSave: (settings: AgentSettings) => void | Promise<unknown>;
   /** One real call to the tool picker, for the button that asks. */
   onTest: () => Promise<RouterCheck>;
@@ -1637,12 +1637,12 @@ export function SettingsDialog({
           {tab === "picker" && pickerPanel}
           {tab === "web" && webPanel}
           {/* Its own component, because it loads and saves itself. */}
-          {tab === "atlas" && <AtlasPanel surface={surface} flash={flash} />}
+          {tab === "atlas" && <AtlasPanel lane={lane} flash={flash} />}
           {/* Its own component too, and the same one `/permissions` draws:
               a global rule and a project rule differ by a boolean. */}
           {tab === "permissions" && (
             <RulesEditor
-              scope={{ global: true, surface }}
+              scope={{ global: true, lane }}
               anchor="permissions.rules"
               where="Applied in every project, unless that project has a rule of its own about the same thing — a project's list wins, so one repository can be looser than this and not only stricter."
             />

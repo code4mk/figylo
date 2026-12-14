@@ -17,13 +17,18 @@
  * once the terminal's history has made this list long. A pin outlives the
  * project it was put on, so a favourite can be here without being a project;
  * opening it makes it one.
+ *
+ * A row can be open *and* not be the one on screen, now that the window keeps
+ * several projects running. The tick stays on the one you are looking at and
+ * the others wear a quieter mark: both are facts about where a click lands —
+ * one switches to a conversation that already exists, the other starts one.
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { open as openFolderDialog } from "@tauri-apps/plugin-dialog";
 import { Check, Clock, Folder, FolderOpen, Search, Star, Trash2, X } from "lucide-react";
 import { PickerTab } from "../Shared/PickerTab";
-import { collapseHome } from "../../services/recent-dirs";
+import { collapseHome, normalizeDir } from "../../services/recent-dirs";
 import { scrollIntoViewWithin } from "../../services/scroll";
 import {
   filterRows,
@@ -41,6 +46,11 @@ interface FigyProjectsProps {
   /** The focused pane's working directory — the likeliest answer. */
   cwd?: string;
   activeRoot: string | null;
+  /** Every folder with a conversation open, the one on screen included. */
+  openRoots: string[];
+  /** The bench is full, so a folder that is not already on it cannot be
+   *  opened. Said on the row rather than by ignoring the click. */
+  full: boolean;
   onOpen: (root: string) => void;
   onForget: (root: string) => void;
   onToggleFavorite: (root: string) => void;
@@ -53,6 +63,8 @@ export function FigyProjects({
   favorites,
   cwd,
   activeRoot,
+  openRoots,
+  full,
   onOpen,
   onForget,
   onToggleFavorite,
@@ -64,6 +76,7 @@ export function FigyProjects({
   const listRef = useRef<HTMLDivElement>(null);
 
   const pinned = useMemo(() => new Set(favorites), [favorites]);
+  const open = useMemo(() => new Set(openRoots), [openRoots]);
 
   const all = useMemo(
     () => pickerRows(projects, recent, cwd, favorites),
@@ -89,12 +102,16 @@ export function FigyProjects({
   }, [selected]);
 
   const choose = (root: string) => {
+    // A folder already on the bench is a switch, so the ceiling does not
+    // apply to it — see `canOpen`, which the window asks the same question.
+    if (full && !open.has(normalizeDir(root.trim()))) return;
     onOpen(root);
     onClose();
   };
 
   /** The OS dialog, which is the only way to reach a folder nothing knows. */
   const browse = async () => {
+    if (full) return;
     const picked = await openFolderDialog({
       directory: true,
       multiple: false,
@@ -223,6 +240,8 @@ export function FigyProjects({
         >
           {rows.map((row, index) => {
             const isCurrent = row.root === activeRoot;
+            const isOpen = open.has(row.root);
+            const blocked = full && !isOpen;
             return (
               <div
                 key={row.root}
@@ -232,13 +251,19 @@ export function FigyProjects({
                 aria-selected={index === selected}
                 className={`editor-workspace-item group flex items-center gap-2.5 px-3.5 py-2 ${
                   index === selected ? "selected" : ""
-                } ${isCurrent ? "current" : ""}`}
+                } ${isCurrent ? "current" : ""} ${blocked ? "blocked" : ""}`}
                 onMouseEnter={() => setSelected(index)}
               >
                 <button
                   className="flex items-center gap-2.5 flex-1 min-w-0 text-left"
                   onClick={() => choose(row.root)}
-                  title={row.root}
+                  title={
+                    blocked
+                      ? `${row.root}\nAs many projects are open as can be — close one first`
+                      : isOpen && !isCurrent
+                        ? `${row.root}\nAlready open — this switches to it`
+                        : row.root
+                  }
                 >
                   {/* A folder for every row, a tick on the one in use: the
                       gutter held the tick alone, so every other row opened
@@ -247,7 +272,7 @@ export function FigyProjects({
                     className="w-3.5 shrink-0 flex items-center"
                     title={
                       isCurrent
-                        ? "The folder in use — it cannot be forgotten while it is open"
+                        ? "The folder on screen — it cannot be forgotten while it is open"
                         : undefined
                     }
                   >
@@ -263,6 +288,11 @@ export function FigyProjects({
                       {/* A suggestion says so once, quietly, and only here. A
                           pin whose project has been forgotten is not one: the
                           terminal never offered it, somebody kept it. */}
+                      {isOpen && !isCurrent && (
+                        <span className="figy-suggestion" title="Already open in this window">
+                          open
+                        </span>
+                      )}
                       {row.suggested && (
                         <span
                           className="figy-suggestion"
@@ -302,7 +332,7 @@ export function FigyProjects({
                 {/* A slot, so the rows that cannot be forgotten — the one in
                     use, and every suggestion — end where the others do. */}
                 <span className="editor-workspace-slot forget">
-                  {row.known && !isCurrent && (
+                  {row.known && !isOpen && (
                     <button
                       className="editor-workspace-remove p-1 rounded"
                       onClick={() => onForget(row.root)}
@@ -333,6 +363,8 @@ export function FigyProjects({
           <button
             className="editor-dialog-btn primary flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[11px] font-medium"
             onClick={() => void browse()}
+            disabled={full}
+            title={full ? "As many projects are open as can be — close one first" : undefined}
           >
             <FolderOpen size={12} />
             Browse…

@@ -88,17 +88,17 @@ export function RulesEditor({
   const [effect, setEffect] = useState<Effect>("deny");
   const [busy, setBusy] = useState(false);
 
-  const { global, surface } = scope;
+  const { global, lane } = scope;
 
   useEffect(() => {
     let alive = true;
-    listRules({ global, surface })
+    listRules({ global, lane })
       .then((found) => alive && setRules(found))
       .catch((error) => alive && setFailure(String(error)));
     return () => {
       alive = false;
     };
-  }, [global, surface]);
+  }, [global, lane]);
 
   /* Both writes answer with the list, so both land the same way. */
   const apply = useCallback(async (write: () => Promise<Rule[]>) => {
@@ -119,7 +119,7 @@ export function RulesEditor({
   const add = async () => {
     if (problem) return;
     await apply(() =>
-      addRule({ global, surface }, { id: 0, tool, pattern: pattern.trim(), effect }),
+      addRule({ global, lane }, { id: 0, tool, pattern: pattern.trim(), effect }),
     );
     setPattern("");
   };
@@ -193,7 +193,7 @@ export function RulesEditor({
                     type="button"
                     className="figy-iconbtn danger"
                     disabled={busy}
-                    onClick={() => void apply(() => removeRule({ global, surface }, rule.id))}
+                    onClick={() => void apply(() => removeRule({ global, lane }, rule.id))}
                     title="Remove this rule"
                     aria-label={`Remove rule: ${rule.effect} ${rule.tool} ${rule.pattern}`}
                   >

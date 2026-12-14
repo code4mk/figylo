@@ -13,7 +13,7 @@
  */
 
 import { invoke } from "@tauri-apps/api/core";
-import type { Surface } from "./figycode-agent";
+import type { Lane } from "./figycode-agent";
 
 export type Effect = "allow" | "ask" | "deny";
 
@@ -36,10 +36,10 @@ export interface Rule {
  * has open, Settings passes `true` and works on the list that applies
  * everywhere.
  */
-export type RuleScope = { global: boolean; surface: Surface };
+export type RuleScope = { global: boolean; lane: Lane };
 
-export function listRules({ global, surface }: RuleScope): Promise<Rule[]> {
-  return invoke<Rule[]>("agent_permissions", { global, surface });
+export function listRules({ global, lane }: RuleScope): Promise<Rule[]> {
+  return invoke<Rule[]>("agent_permissions", { global, lane });
 }
 
 /** Writes a rule, or changes the one already written for that pattern. */

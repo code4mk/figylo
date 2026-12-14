@@ -43,9 +43,8 @@ use tauri::{State, Window};
   this module asks: the `@` index and the tools are looking at the same tree
   by construction rather than by convention.
 */
-use crate::agent::ledger::Surface;
+use crate::agent::lane::Lane;
 use crate::agent::workspace::Workspace;
-use crate::commands::agent::key as agent_key;
 use crate::commands::fs::{canonicalize, expand_home};
 
 /// Where the index stops.
@@ -92,11 +91,12 @@ struct Index {
     built: Instant,
 }
 
-/// Per window **and surface**, like the workspace root and the
+/// Per window **and lane**, like the workspace root and the
 /// sessions. Two windows can be open on two projects and an index
 /// keyed globally would answer each with the other's files — and
-/// the editor panel is a third asker inside one of those windows,
-/// which is why the key is the session's rather than the window's.
+/// the editor panel, and every project the window has open beside
+/// this one, are more askers inside one of those windows, which is
+/// why the key is the session's rather than the window's.
 #[derive(Default)]
 pub struct FigyState {
     indexes: Mutex<HashMap<String, Index>>,
@@ -104,7 +104,7 @@ pub struct FigyState {
 
 /// Drops the index a window had built. Called when the window goes away.
 pub fn forget_window(state: &FigyState, label: &str) {
-    // Every surface of it: the key carries both now.
+    // Every lane of it: the key carries them all now.
     let mine = format!("{label}/");
     if let Ok(mut indexes) = state.indexes.lock() {
         indexes.retain(|key, _| key != label && !key.starts_with(&mine));
@@ -350,20 +350,20 @@ pub fn figy_open_project(
     window: Window,
     state: State<FigyState>,
     workspace: State<Workspace>,
-    surface: Surface,
+    lane: Lane,
     path: String,
 ) -> Result<ProjectInfo, String> {
     /*
-      Filed under the window *and* the surface.
+      Filed under the window *and* the lane.
 
-      The editor is a modal in the same Tauri window as FigyCode, so
-      a root keyed by the window alone is one root between two
-      agents — harmless until the panel exists, and then whichever
-      spoke last decides where the other one's `edit` lands. The
-      index goes the same way for the same reason: `@` in the panel
-      should offer the panel's folder.
+      The editor is a modal in the same Tauri window as FigyCode, and
+      the window itself holds several projects open, so a root keyed
+      by the window alone is one root between several agents — and
+      whichever spoke last decides where the others' `edit` lands.
+      The index goes the same way for the same reason: `@` in the
+      panel should offer the panel's folder.
     */
-    let scope = agent_key(window.label(), surface);
+    let scope = lane.key(window.label());
     let root = workspace.open(&scope, &path)?;
 
     let index = build_index(&root);
@@ -399,10 +399,10 @@ pub fn figy_open_project(
 pub fn figy_read_image(
     window: Window,
     workspace: State<Workspace>,
-    surface: Surface,
+    lane: Lane,
     path: String,
 ) -> Result<ReadImage, String> {
-    let resolved = workspace.resolve(&agent_key(window.label(), surface), &path)?;
+    let resolved = workspace.resolve(&lane.key(window.label()), &path)?;
     let mime = match resolved
         .extension()
         .and_then(|e| e.to_str())
@@ -476,11 +476,11 @@ pub struct ReadImage {
 pub fn figy_set_extra_dirs(
     window: Window,
     workspace: State<Workspace>,
-    surface: Surface,
+    lane: Lane,
     dirs: Vec<String>,
 ) -> Result<Vec<String>, String> {
     Ok(workspace
-        .set_extra(&agent_key(window.label(), surface), &dirs)
+        .set_extra(&lane.key(window.label()), &dirs)
         .iter()
         .map(|dir| dir.to_string_lossy().to_string())
         .collect())
@@ -534,11 +534,11 @@ pub struct DirCount {
 pub fn figy_find_files(
     window: Window,
     state: State<FigyState>,
-    surface: Surface,
+    lane: Lane,
     query: String,
     limit: usize,
 ) -> Result<Vec<FileHit>, String> {
-    let label = agent_key(window.label(), surface);
+    let label = lane.key(window.label());
 
     // The root is read, and the lock released, before the walk: rebuilding
     // while holding it would block the other window's searches behind this

@@ -37,6 +37,8 @@
 //!   running, which is the one thing a CLI agent cannot have.
 //! - [`ask`] — the same shape with a person on the other end: a question
 //!   the run stops on, answered with a number rather than a paragraph.
+//! - [`lane`] — which conversation a call is about, now that the window
+//!   keeps several projects open at once.
 //! - [`delegate`] — a whole conversation inside one tool call, whose
 //!   context is thrown away and whose answer is a paragraph.
 //! - [`picker`] — an optional router that narrows the tool list before
@@ -58,6 +60,7 @@ pub mod ask;
 pub mod atlas;
 pub mod code;
 pub mod delegate;
+pub mod lane;
 pub mod ledger;
 pub mod message;
 pub mod permissions;
