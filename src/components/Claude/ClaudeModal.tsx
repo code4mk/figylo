@@ -263,6 +263,8 @@ export function ClaudeModal({
     onDragStart,
     onResizeStart,
     place,
+    expand,
+    collapse,
     reset,
   } = useDraggableModal({
     defaultSize: DEFAULT_SIZE,
@@ -856,13 +858,12 @@ export function ClaudeModal({
   const toggleFullscreen = useCallback(() => {
     if (fullscreen) {
       setFullscreen(false);
-      reset();
+      collapse();
       return;
     }
     setFullscreen(true);
-    const rect = fullscreenRect();
-    place({ x: rect.x, y: rect.y }, { w: rect.w, h: rect.h });
-  }, [fullscreen, place, reset]);
+    expand(fullscreenRect());
+  }, [fullscreen, expand, collapse]);
 
   useEffect(() => {
     if (!fullscreen) return;

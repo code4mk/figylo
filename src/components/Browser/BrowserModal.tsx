@@ -86,6 +86,20 @@ export function BrowserModal({
   const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
   const [size, setSize] = useState<{ w: number; h: number }>(DEFAULT_SIZE);
 
+  /**
+   * Where the window was before it was maximized.
+   *
+   * `useDraggableModal` keeps this for the other six windows; the browser
+   * holds its own geometry, for the reason given where it is pinned to the
+   * base slot, so it holds this too. Without it, maximizing was one-way: the
+   * restore button put back the centred default rather than the size the
+   * window had been given.
+   */
+  const beforeFullscreen = useRef<{
+    pos: { x: number; y: number } | null;
+    size: { w: number; h: number };
+  } | null>(null);
+
   const modalRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const addressRef = useRef<HTMLInputElement>(null);
@@ -157,6 +171,9 @@ export function BrowserModal({
       if (!wasDocked.current) return;
       wasDocked.current = false;
       setFullscreen(false);
+      // Dropped rather than restored, for the reason `reset` gives in
+      // `useDraggableModal`: the default is where a demoted window belongs.
+      beforeFullscreen.current = null;
       setPos(null);
       setSize(DEFAULT_SIZE);
       return;
@@ -478,18 +495,19 @@ export function BrowserModal({
    * editor's exactly.
    */
   const toggleFullscreen = useCallback(() => {
-    setFullscreen((prev) => {
-      if (prev) {
-        setPos(null);
-        setSize(DEFAULT_SIZE);
-      } else {
-        const rect = fullscreenRect();
-        setSize({ w: rect.w, h: rect.h });
-        setPos({ x: rect.x, y: rect.y });
-      }
-      return !prev;
-    });
-  }, []);
+    if (fullscreen) {
+      const back = beforeFullscreen.current;
+      beforeFullscreen.current = null;
+      setPos(back ? back.pos : null);
+      setSize(back ? back.size : DEFAULT_SIZE);
+    } else {
+      beforeFullscreen.current = { pos, size };
+      const rect = fullscreenRect();
+      setSize({ w: rect.w, h: rect.h });
+      setPos({ x: rect.x, y: rect.y });
+    }
+    setFullscreen(!fullscreen);
+  }, [fullscreen, pos, size]);
 
   /** Keeps a fullscreen modal the size of the window it's filling. */
   useEffect(() => {

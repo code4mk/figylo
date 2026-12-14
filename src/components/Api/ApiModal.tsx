@@ -273,12 +273,13 @@ export function ApiModal({
     kind: "test",
   });
 
-  const { style, onDragStart, onResizeStart, place, reset } = useDraggableModal({
-    defaultSize: DEFAULT_SIZE,
-    minSize: MIN_SIZE,
-    maxSize: MAX_SIZE,
-    elementRef: modalRef,
-  });
+  const { style, onDragStart, onResizeStart, place, expand, collapse, reset } =
+    useDraggableModal({
+      defaultSize: DEFAULT_SIZE,
+      minSize: MIN_SIZE,
+      maxSize: MAX_SIZE,
+      elementRef: modalRef,
+    });
 
   // ─── Stacking ────────────────────────────────────────────────────────────
 
@@ -446,15 +447,11 @@ export function ApiModal({
 
   const toggleFullscreen = useCallback(() => {
     setFullscreen((prev) => {
-      if (prev) {
-        reset();
-      } else {
-        const rect = fullscreenRect();
-        place({ x: rect.x, y: rect.y }, { w: rect.w, h: rect.h });
-      }
+      if (prev) collapse();
+      else expand(fullscreenRect());
       return !prev;
     });
-  }, [place, reset]);
+  }, [expand, collapse]);
 
   useEffect(() => {
     if (!fullscreen) return;

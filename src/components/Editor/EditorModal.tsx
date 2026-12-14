@@ -839,6 +839,9 @@ export function EditorModal({
     onDragStart,
     onResizeStart,
     place,
+    // Aliased: the store's `collapse` on a tree node is already in scope here.
+    expand: expandWindow,
+    collapse: collapseWindow,
     reset,
   } = useDraggableModal({
     defaultSize: DEFAULT_SIZE,
@@ -2022,15 +2025,11 @@ export function EditorModal({
 
   const toggleFullscreen = useCallback(() => {
     setFullscreen((prev) => {
-      if (prev) {
-        reset();
-      } else {
-        const rect = fullscreenRect();
-        place({ x: rect.x, y: rect.y }, { w: rect.w, h: rect.h });
-      }
+      if (prev) collapseWindow();
+      else expandWindow(fullscreenRect());
       return !prev;
     });
-  }, [place, reset]);
+  }, [expandWindow, collapseWindow]);
 
   /**
    * Picture-in-picture: a small, always-on-top editor with no backdrop.

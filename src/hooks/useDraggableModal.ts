@@ -53,6 +53,10 @@ export interface DraggableModal {
   onResizeStart: (e: React.PointerEvent, edge?: ResizeEdge) => void;
   /** Put the modal somewhere specific — maximize, dock, restore. */
   place: (pos: ModalPos | null, size: ModalSize) => void;
+  /** Take a rectangle, remembering the one being left for `collapse`. */
+  expand: (rect: ModalPos & ModalSize) => void;
+  /** Back to the rectangle `expand` left, or the default if there wasn't one. */
+  collapse: () => void;
   /** Back to the layout's own placement at the default size. */
   reset: () => void;
 }
@@ -225,7 +229,44 @@ export function useDraggableModal({
     setSize(nextSize);
   }, []);
 
+  /**
+   * Where the window was before it was maximized.
+   *
+   * Maximizing used to be one-way: every window took the screen by `place`ing
+   * itself at the full rect and came back by `reset`ing to the centred
+   * default, so a window you had sized to suit the work lost that size the
+   * first time you maximized it, and the restore button put back a window you
+   * had never asked for. The rect has to be kept somewhere, and keeping it
+   * here is what stops seven windows keeping it seven ways.
+   *
+   * A ref, not state: nothing renders differently for having it, and it is
+   * written in the same breath as the `pos` and `size` that do.
+   */
+  const before = useRef<{ pos: ModalPos | null; size: ModalSize } | null>(null);
+
+  const expand = useCallback(
+    (rect: ModalPos & ModalSize) => {
+      // Only the first one counts, so the resize-follow that keeps a maximized
+      // window filling the screen cannot overwrite the way back.
+      if (!before.current) before.current = { pos, size };
+      setPos({ x: rect.x, y: rect.y });
+      setSize({ w: rect.w, h: rect.h });
+    },
+    [pos, size]
+  );
+
+  const collapse = useCallback(() => {
+    const back = before.current;
+    before.current = null;
+    setPos(back ? back.pos : null);
+    setSize(back ? back.size : defaultSize);
+  }, [defaultSize]);
+
   const reset = useCallback(() => {
+    // Dropped, not restored: a window demoted out of the base slot is being
+    // sent back to the default on purpose, and a rect remembered before some
+    // earlier maximize is not where it should land.
+    before.current = null;
     setPos(null);
     setSize(defaultSize);
   }, [defaultSize]);
@@ -234,5 +275,16 @@ export function useDraggableModal({
     ? { position: "fixed", left: pos.x, top: pos.y, width: size.w, height: size.h }
     : { width: size.w, height: size.h };
 
-  return { pos, size, interacting, style, onDragStart, onResizeStart, place, reset };
+  return {
+    pos,
+    size,
+    interacting,
+    style,
+    onDragStart,
+    onResizeStart,
+    place,
+    expand,
+    collapse,
+    reset,
+  };
 }
