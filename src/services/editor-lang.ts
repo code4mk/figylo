@@ -54,6 +54,11 @@ const LOADERS: Record<string, Loader> = {
   java: async () => (await import("@codemirror/lang-java")).java(),
   cpp: async () => (await import("@codemirror/lang-cpp")).cpp(),
   go: async () => (await import("@codemirror/lang-go")).go(),
+  // The one grammar here from outside the CodeMirror org. HCL has no official
+  // `lang-` package and no legacy mode, and this is a real Lezer parser with
+  // the same three CodeMirror packages behind it that everything else here
+  // already pulls in.
+  hcl: async () => (await import("codemirror-lang-hcl")).hcl(),
   shell: async () => stream((await import("@codemirror/legacy-modes/mode/shell")).shell),
   toml: async () => stream((await import("@codemirror/legacy-modes/mode/toml")).toml),
   ruby: async () => stream((await import("@codemirror/legacy-modes/mode/ruby")).ruby),
@@ -85,6 +90,7 @@ const LABELS: Record<string, string> = {
   java: "Java",
   cpp: "C/C++",
   go: "Go",
+  hcl: "Terraform/HCL",
   shell: "Shell",
   toml: "TOML",
   ruby: "Ruby",
@@ -150,6 +156,11 @@ const BY_EXTENSION: Record<string, string> = {
   kts: "cpp",
   scala: "cpp",
   go: "go",
+  // One grammar for all three: Terraform is HCL, and so are the Packer,
+  // Consul, Nomad and Vault files that use the extension directly.
+  tf: "hcl",
+  tfvars: "hcl",
+  hcl: "hcl",
   sh: "shell",
   bash: "shell",
   zsh: "shell",
