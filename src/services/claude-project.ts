@@ -88,6 +88,40 @@ export function projectName(project: Pick<ClaudeProject, "root">): string {
   return lastSegment(project.root) || project.root;
 }
 
+/**
+ * The folder a project sits in, named rather than spelled out.
+ *
+ * `~/GitHub/mostafa50/fig-alternative` gives `mostafa50`. Empty for a folder
+ * with nothing above it, which is the only case the sidebar has to draw
+ * differently rather than wrongly.
+ */
+export function parentSegment(path: string): string {
+  const trimmed = path.replace(/[\\/]+$/, "");
+  const cut = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
+  if (cut <= 0) return "";
+  return lastSegment(trimmed.slice(0, cut));
+}
+
+/**
+ * The names more than one of these projects answers to.
+ *
+ * Two checkouts of one repository are both called `api`, and a column of rows
+ * that says `api` twice is a column you cannot act on. The sidebar's answer is
+ * to print the folder above the name — but only on the rows that need it,
+ * because a path under every row is the noise that treatment was invented to
+ * avoid.
+ */
+export function ambiguousNames(projects: Pick<ClaudeProject, "root">[]): Set<string> {
+  const seen = new Set<string>();
+  const twice = new Set<string>();
+  for (const project of projects) {
+    const name = projectName(project);
+    if (seen.has(name)) twice.add(name);
+    seen.add(name);
+  }
+  return twice;
+}
+
 /** Trailing separators removed, so two spellings of one folder are one folder. */
 export function normalizeFolder(path: string): string {
   const trimmed = path.trim().replace(/[\\/]+$/, "");

@@ -8055,8 +8055,13 @@
     The spine. Indentation alone stopped being legible past one level, and a
     hairline down the children is how every file tree worth copying says "these
     belong to the row above".
+
+    8px is the caret's own centre — half of `claude-proj-twisty` — so the line
+    descends out of the control that opened it rather than from five pixels to
+    its right, which is the difference between a tree and a stack of indented
+    rows.
   */
-  margin: 1px 0 3px 13px;
+  margin: 1px 0 3px 8px;
   padding-left: 7px;
   border-left: 1px solid var(--ft-border-subtle);
 }
@@ -8070,10 +8075,30 @@
 
 /* ─── Project rows ──────────────────────────────────────────────────────── */
 
+/*
+  One line, one height, one shape.
+
+  The row used to be a name over its path — two lines, the second of them 9.5px
+  of a truncated absolute path in a column 236px wide, which is where a path
+  stops being information and becomes texture. What the path was there for is
+  real: two checkouts of one repository are both called `api`. So the row keeps
+  that job and drops the rest of it, printing the folder *above* the name only
+  on the rows that share a name with another (`claude-proj-where`). Everything
+  else is in the tooltip, where a full path belongs.
+
+  A fixed height is what the column was missing most: projects were padded to
+  their content and conversations were 24px, so the rhythm changed every time a
+  branch opened.
+*/
 .claude-proj {
+  height: 26px;
   border-radius: 7px;
   color: var(--ft-text-secondary);
   transition: background 0.12s ease, color 0.12s ease;
+}
+
+.claude-nav-group + .claude-nav-group {
+  margin-top: 1px;
 }
 
 .claude-proj:hover {
@@ -8094,11 +8119,17 @@
   box-shadow: inset 2px 0 0 var(--ft-accent);
 }
 
+/*
+  The caret's column, which is also the folder's on a row with no caret.
+  One width, so every name in the column starts at the same pixel whether its
+  row can be opened, is already open, or is a project you have not opened yet.
+*/
 .claude-proj-twisty {
   display: grid;
   place-items: center;
   width: 16px;
   height: 24px;
+  flex: none;
   border: none;
   background: none;
   color: var(--ft-text-muted);
@@ -8110,11 +8141,6 @@
   transform: rotate(90deg);
 }
 
-.claude-proj-twisty:disabled {
-  cursor: default;
-  opacity: 0.45;
-}
-
 @media (prefers-reduced-motion: reduce) {
   .claude-proj-twisty {
     transition: none;
@@ -8122,28 +8148,13 @@
 }
 
 .claude-proj-main {
-  padding: 4px 2px 4px 2px;
+  height: 100%;
+  padding: 0 2px;
   border: none;
   background: none;
   color: inherit;
   cursor: pointer;
   border-radius: 6px;
-}
-
-/* In the bench's empty state these are the whole list, so they carry a gutter. */
-.claude-proj-main.recent {
-  padding: 5px 8px;
-  color: var(--ft-text-secondary);
-  transition: background 0.12s ease, color 0.12s ease;
-}
-
-.claude-proj-main.recent:hover {
-  background: rgba(255, 255, 255, 0.045);
-  color: var(--ft-text);
-}
-
-.claude-proj-icon {
-  color: var(--ft-text-muted);
 }
 
 .claude-proj-name {
@@ -8153,9 +8164,36 @@
   color: var(--ft-text);
 }
 
-.claude-proj-path {
+/*
+  The folder above this one, on the rows that need it.
+
+  Beside the name rather than under it, and capped: it is there to separate two
+  rows that read alike, so it has to be visible without competing with the name
+  it qualifies — and it must never be the thing that squeezes the name out.
+*/
+.claude-proj-where {
+  flex: none;
+  max-width: 42%;
   font-size: 9.5px;
   color: var(--ft-text-muted);
+}
+
+/*
+  What a project is doing, in a column of its own.
+
+  Running conversations, or — when its branch is shut — an amber dot saying one
+  of them is waiting for you. A width whether or not there is anything in it:
+  the count comes and goes as work starts and stops, and a row that re-truncates
+  its own name when a conversation ends is the thing that made this column feel
+  unfinished.
+*/
+.claude-proj-slot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex: none;
+  min-width: 20px;
+  padding-right: 2px;
 }
 
 .claude-proj-close {
@@ -8173,7 +8211,8 @@
   transition: opacity 0.12s ease, color 0.12s ease, background 0.12s ease;
 }
 
-.claude-proj:hover .claude-proj-close {
+.claude-proj:hover .claude-proj-close,
+.claude-proj-close:focus-visible {
   opacity: 1;
 }
 
@@ -8260,7 +8299,9 @@
 .claude-nav-new,
 .claude-nav-section {
   height: 24px;
-  padding: 0 7px;
+  /* The glyph lands on the dots' column above it rather than a few pixels
+     outside it, which is the whole of why these read as part of the branch. */
+  padding: 0 7px 0 4px;
   border: none;
   border-radius: 6px;
   background: none;
@@ -8862,7 +8903,6 @@
 .light .claude-iconbtn:hover:not(:disabled),
 .light .claude-locator-project:hover,
 .light .claude-proj:hover,
-.light .claude-proj-main.recent:hover,
 .light .claude-conv:hover,
 .light .claude-nav-new:hover,
 .light .claude-nav-section:hover,
@@ -8983,7 +9023,7 @@
   tone here. Icons are left muted — a glyph carries its meaning by shape, not by
   weight, and lifting those too would make the chrome shouty.
 */
-.light .claude-proj-path,
+.light .claude-proj-where,
 .light .claude-nav-heading,
 .light .claude-nav-note,
 .light .claude-nav-count,

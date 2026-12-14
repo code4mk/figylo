@@ -8,10 +8,12 @@ import assert from "node:assert/strict";
 import {
   addDirCommand,
   alreadyCovered,
+  ambiguousNames,
   claudeArgs,
   ClaudeProject,
   conversationTitle,
   lastSegment,
+  parentSegment,
   projectName,
   ungrantedDirs,
 } from "./claude-project";
@@ -38,6 +40,33 @@ assert.equal(lastSegment("api"), "api", "a bare name is its own last segment");
 
 assert.equal(projectName(project()), "nexus-re");
 assert.equal(projectName(project({ root: "/" })), "/", "no project may be nameless");
+
+// ─── Telling two projects of one name apart ─────────────────────────────────
+
+assert.equal(parentSegment("/Users/me/GitHub/nexus-re"), "GitHub");
+assert.equal(parentSegment("/Users/me/GitHub/nexus-re/"), "GitHub", "trailing slash");
+assert.equal(parentSegment("C:\\Users\\me\\api"), "me", "windows separators");
+assert.equal(parentSegment("/api"), "", "nothing above it is nothing to show");
+assert.equal(parentSegment("/"), "", "the root has no parent");
+assert.equal(parentSegment("api"), "", "a bare name has nowhere to sit");
+
+assert.deepEqual(
+  [...ambiguousNames([project({ root: "/a/api" }), project({ root: "/b/web" })])],
+  [],
+  "two names, two projects: nothing to disambiguate"
+);
+
+assert.deepEqual(
+  [...ambiguousNames([project({ root: "/a/api" }), project({ root: "/b/api" })])],
+  ["api"],
+  "the same name twice is what earns a parent on the row"
+);
+
+assert.deepEqual(
+  [...ambiguousNames([project({ root: "/a/api" }), project({ root: "/a/api/" })])],
+  ["api"],
+  "a trailing slash is not a second project, but it is the same name"
+);
 
 // ─── Argv ───────────────────────────────────────────────────────────────────
 

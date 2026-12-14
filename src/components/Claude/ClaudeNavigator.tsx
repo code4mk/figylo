@@ -1,7 +1,14 @@
-import { ChevronRight, FolderOpen, History, Plus, Search, X } from "lucide-react";
-import { ClaudeProject, Conversation, conversationTitle, projectName } from "../../services/claude-project";
+import { useMemo } from "react";
+import { ChevronRight, Folder, FolderOpen, History, Plus, Search, X } from "lucide-react";
+import {
+  ambiguousNames,
+  ClaudeProject,
+  Conversation,
+  conversationTitle,
+  parentSegment,
+  projectName,
+} from "../../services/claude-project";
 import { PastConversation } from "../../services/claude";
-import { collapseHome } from "../../services/recent-dirs";
 import { HistoryList } from "./HistoryPicker";
 
 /**
@@ -96,6 +103,10 @@ export function ClaudeNavigator({
   /** What the header counts when it is collapsed: whichever list it holds. */
   const rowCount = empty ? recentProjects.length : workingProjects.length;
 
+  /** The names that need the folder above them to be told apart. */
+  const workingAmbiguous = useMemo(() => ambiguousNames(workingProjects), [workingProjects]);
+  const recentAmbiguous = useMemo(() => ambiguousNames(recentProjects), [recentProjects]);
+
   return (
     <nav
       className="claude-nav flex flex-col shrink-0 min-h-0"
@@ -175,20 +186,33 @@ export function ClaudeNavigator({
             <div className="claude-nav-note">No projects yet.</div>
           )}
 
+          {/*
+            The same row as a project on the bench, down to the gutter and the
+            slot at the end: these two lists are never on screen together, and
+            a second shape for "a project, in a column" is how the two of them
+            drift. A folder stands where the caret would be — there is nothing
+            under one of these yet to open.
+          */}
           {empty &&
             recentProjects.map((project) => (
-              <button
-                key={project.id}
-                className="claude-proj-main recent flex items-center gap-2 w-full text-left"
-                onClick={() => onOpenProject(project.id)}
-                title={project.root}
-              >
-                <FolderOpen size={11} className="claude-proj-icon shrink-0" />
-                <span className="flex flex-col min-w-0 flex-1 gap-px">
-                  <span className="claude-proj-name truncate">{projectName(project)}</span>
-                  <span className="claude-proj-path truncate">{collapseHome(project.root)}</span>
+              <div key={project.id} className="claude-proj flex items-center">
+                <span className="claude-proj-twisty shrink-0" aria-hidden="true">
+                  <Folder size={11} />
                 </span>
-              </button>
+                <button
+                  className="claude-proj-main flex items-center gap-1.5 flex-1 min-w-0 text-left"
+                  onClick={() => onOpenProject(project.id)}
+                  title={`${project.root}\nOpen it`}
+                >
+                  <span className="claude-proj-name truncate">{projectName(project)}</span>
+                  {recentAmbiguous.has(projectName(project)) && (
+                    <span className="claude-proj-where truncate">
+                      {parentSegment(project.root)}
+                    </span>
+                  )}
+                </button>
+                <span className="claude-proj-slot" />
+              </div>
             ))}
 
           {workingProjects.map((project) => {
@@ -198,49 +222,87 @@ export function ClaudeNavigator({
             const open = isActive || expanded[project.id] === true;
             const live = liveCounts[project.id] ?? 0;
             const currentSessionId = activeConversation[project.id] ?? null;
+            const name = projectName(project);
+            /*
+              A conversation in this project is waiting for an answer, and its
+              own row is not on screen to say so. Rolled up to the project
+              rather than drawn in both places: with the children showing, the
+              row that wants you is right there with its own amber dot, and two
+              marks for one fact is how a sidebar teaches people to ignore it.
+            */
+            const waiting =
+              !open && project.conversations.some((c) => attention[c.sessionId] === true);
 
             return (
               <div key={project.id} className="claude-nav-group">
                 <div className={`claude-proj group flex items-center ${isActive ? "active" : ""}`}>
-                  <button
-                    className={`claude-proj-twisty shrink-0 ${open ? "open" : ""}`}
-                    onClick={() => onToggleExpanded(project.id)}
-                    // The active project's twisty is held open rather than
-                    // removed: a row that loses its control when selected makes
-                    // the whole column jump by 14px on every switch.
-                    disabled={isActive}
-                    title={open ? "Hide conversations" : "Show conversations"}
-                    aria-label={`${open ? "Hide" : "Show"} conversations in ${projectName(
-                      project
-                    )}`}
-                    aria-expanded={open}
-                  >
-                    <ChevronRight size={11} />
-                  </button>
+                  {/*
+                    The project on screen keeps its caret open and inert — a
+                    control that disappears when a row is selected makes the
+                    whole column jump sideways on every switch, and one that
+                    greys out looks broken. It is a state mark there, and it is
+                    drawn as one: no button, nothing to aim at.
+                  */}
+                  {isActive ? (
+                    <span className="claude-proj-twisty open shrink-0" aria-hidden="true">
+                      <ChevronRight size={11} />
+                    </span>
+                  ) : (
+                    <button
+                      className={`claude-proj-twisty shrink-0 ${open ? "open" : ""}`}
+                      onClick={() => onToggleExpanded(project.id)}
+                      title={open ? "Hide conversations" : "Show conversations"}
+                      aria-label={`${open ? "Hide" : "Show"} conversations in ${name}`}
+                      aria-expanded={open}
+                    >
+                      <ChevronRight size={11} />
+                    </button>
+                  )}
 
+                  {/*
+                    One line, and the folder above it only where two projects
+                    answer to one name. A path under every row is 9px of
+                    truncated noise on the heaviest row in the column; a parent
+                    on the two rows that need one is the whole of what the path
+                    was there for.
+                  */}
                   <button
-                    className="claude-proj-main flex items-center gap-2 flex-1 min-w-0 text-left"
+                    className="claude-proj-main flex items-center gap-1.5 flex-1 min-w-0 text-left"
                     onClick={() => onOpenProject(project.id)}
                     title={project.root}
                     aria-current={isActive}
                   >
-                    <span className="flex flex-col min-w-0 flex-1 gap-px">
-                      <span className="claude-proj-name truncate">{projectName(project)}</span>
-                      <span className="claude-proj-path truncate">
-                        {collapseHome(project.root)}
+                    <span className="claude-proj-name truncate">{name}</span>
+                    {workingAmbiguous.has(name) && (
+                      <span className="claude-proj-where truncate">
+                        {parentSegment(project.root)}
                       </span>
-                    </span>
+                    )}
                   </button>
 
-                  {live > 0 && (
-                    <span
-                      className="claude-live-count shrink-0"
-                      title={`${live} running ${live === 1 ? "conversation" : "conversations"}`}
-                    >
-                      <span className="claude-dot live" />
-                      {live}
-                    </span>
-                  )}
+                  {/*
+                    A slot each, so the right edge holds still.
+
+                    The count is absent on a quiet project and the ✕ only comes
+                    up under the pointer, so without widths of their own every
+                    name re-truncated as the pointer went down the column.
+                  */}
+                  <span className="claude-proj-slot">
+                    {waiting ? (
+                      <span
+                        className="claude-dot wants-you"
+                        title="A conversation in here is waiting for you"
+                      />
+                    ) : live > 0 ? (
+                      <span
+                        className="claude-live-count"
+                        title={`${live} running ${live === 1 ? "conversation" : "conversations"}`}
+                      >
+                        <span className="claude-dot live" />
+                        {live}
+                      </span>
+                    ) : null}
+                  </span>
 
                   {/*
                     Closes the project — takes it off the bench and keeps it. Not
@@ -256,7 +318,7 @@ export function ClaudeNavigator({
                           }. The project is kept.`
                         : "Close — the project is kept in Projects"
                     }
-                    aria-label={`Close ${projectName(project)}`}
+                    aria-label={`Close ${name}`}
                   >
                     <X size={11} />
                   </button>
