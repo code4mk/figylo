@@ -87,6 +87,51 @@ export async function pastConversations(
   }
 }
 
+export interface ConversationHit extends PastConversation {
+  /**
+   * How many times the query was said in this conversation.
+   *
+   * Zero for a row that is here because its title or its branch matched, which
+   * is why the figure is drawn only when there is one.
+   */
+  matches: number;
+  /** The first line that matched, elided around the match. */
+  snippet: string | null;
+  /** Who said it. */
+  speaker: "you" | "claude" | null;
+}
+
+/**
+ * The conversations in a folder that said something.
+ *
+ * The list is what you ask when you want *what was I doing here*; this is for
+ * *where did I discuss this*, which a title cannot answer — a title is the
+ * first thing somebody typed, and the subject of an hour's work is rarely in
+ * its opening sentence.
+ *
+ * Every transcript this reads is on disk and can be megabytes of tool output,
+ * so the reading happens in Rust and only the rows that matched cross back. A
+ * query under two characters is answered with nothing rather than with the
+ * whole folder; the window does not send one, and the backend refuses it too.
+ */
+export async function searchConversations(
+  root: string,
+  query: string,
+  exclude: string[],
+  limit = 20
+): Promise<ConversationHit[]> {
+  try {
+    return await invoke<ConversationHit[]>("claude_search_conversations", {
+      root,
+      query,
+      exclude,
+      limit,
+    });
+  } catch {
+    return [];
+  }
+}
+
 /**
  * Whether this conversation already exists on disk.
  *

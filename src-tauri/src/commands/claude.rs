@@ -1,8 +1,8 @@
-//! Two things the Claude window needs from the host, and nothing else.
+//! The few things the Claude window needs from the host, and nothing else.
 //!
 //! Deliberately thin. The window runs the `claude` CLI in a pty like any other
 //! program, so there is no protocol here, no process management and no state —
-//! `commands/terminal.rs` already owns all of that. What is left is the pair of
+//! `commands/terminal.rs` already owns all of that. What is left is the
 //! questions TypeScript cannot answer for itself:
 //!
 //! 1. **Is Claude Code installed, and where?** Answered through `spawn.rs`,
@@ -13,6 +13,11 @@
 //! 2. **What was this conversation about?** Answered by reading the first user
 //!    message out of the transcript the CLI writes. Decoration, and treated as
 //!    such: every failure path returns `None`.
+//! 3. **Which conversation was that in?** The same transcripts, read for a
+//!    word rather than for their opening line. It is here rather than in the
+//!    window because the files are on disk and can be large: a search is one
+//!    bounded pass over them in Rust, and what crosses to TypeScript is the
+//!    handful of rows that matched.
 
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
@@ -40,6 +45,27 @@ const TRANSCRIPT_SCAN_LINES: usize = 40;
 
 /// A tab title is a title, not a paragraph.
 const TITLE_CHARS: usize = 80;
+
+/// How much of one transcript a search will read.
+///
+/// A conversation that ran for a day with a large codebase in it is tens of
+/// megabytes, nearly all of it tool output nobody is searching for. The cap is
+/// what keeps a folder of them from turning one keystroke into a disk scan;
+/// what is past it is the end of a long conversation, and the window says the
+/// list is the best twenty rather than claiming to be exhaustive.
+const SEARCH_BYTES: usize = 4 * 1024 * 1024;
+
+/// How many transcripts one search will open, newest first.
+const SEARCH_FILES: usize = 200;
+
+/// A snippet is one line of what was said, not a paragraph of it.
+const SNIPPET_CHARS: usize = 150;
+
+/// The shortest query worth reading a folder for.
+///
+/// One character matches everything and answers nothing, and it would do it
+/// while somebody is still typing the second one.
+const MIN_QUERY_CHARS: usize = 2;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -208,10 +234,117 @@ pub fn claude_past_conversations(
     exclude: Vec<String>,
     limit: usize,
 ) -> Vec<PastConversation> {
-    let known: std::collections::HashSet<String> = exclude.into_iter().collect();
-    let mut found: Vec<PastConversation> = Vec::new();
+    transcript_entries(&root, exclude)
+        .into_iter()
+        .take(limit)
+        .map(|entry| {
+            let head = scan_head(&entry.path);
+            PastConversation {
+                session_id: entry.session_id,
+                title: head.title,
+                branch: head.branch,
+                updated_at: entry.updated_at,
+            }
+        })
+        .collect()
+}
 
-    for dir in transcript_dirs(&root) {
+/// One conversation this folder has, and where the query turned up in it.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConversationHit {
+    pub session_id: String,
+    pub title: Option<String>,
+    pub branch: Option<String>,
+    pub updated_at: u64,
+    /// How many times the query was said in this conversation. Zero for a row
+    /// that is here because its title or its branch matched, which is why the
+    /// count is drawn only when there is one.
+    pub matches: usize,
+    /// The first line that matched, elided around the match.
+    pub snippet: Option<String>,
+    /// Who said it: `you` or `claude`.
+    pub speaker: Option<String>,
+}
+
+/// Conversations in this folder that said something.
+///
+/// The list beside it answers *what was I doing here*; this answers *where did
+/// I discuss this*, which is the question a title cannot take — a title is the
+/// first thing somebody typed, and the subject of an hour's work is rarely in
+/// its opening sentence.
+///
+/// Newest first, and it stops as soon as it has `limit` of them: the scan is
+/// in mtime order, so stopping early drops the oldest rather than an arbitrary
+/// set. A query under [`MIN_QUERY_CHARS`] is refused rather than answered with
+/// the whole folder.
+#[tauri::command(async)]
+pub fn claude_search_conversations(
+    root: String,
+    query: String,
+    exclude: Vec<String>,
+    limit: usize,
+) -> Vec<ConversationHit> {
+    let needle = query.trim().to_ascii_lowercase();
+    if needle.chars().count() < MIN_QUERY_CHARS {
+        return Vec::new();
+    }
+
+    let mut hits: Vec<ConversationHit> = Vec::new();
+
+    for entry in transcript_entries(&root, exclude)
+        .into_iter()
+        .take(SEARCH_FILES)
+    {
+        if hits.len() >= limit {
+            break;
+        }
+
+        let scan = scan_transcript(&entry.path, Some(&needle));
+
+        // A title or a branch that matches is a hit with nothing said in it:
+        // the row belongs in the list, and `matches` says honestly that the
+        // query was not in the conversation itself.
+        let in_head = [scan.head.title.as_deref(), scan.head.branch.as_deref()]
+            .into_iter()
+            .flatten()
+            .any(|text| count_matches(text, &needle) > 0);
+
+        if scan.matches == 0 && !in_head {
+            continue;
+        }
+
+        hits.push(ConversationHit {
+            session_id: entry.session_id,
+            title: scan.head.title,
+            branch: scan.head.branch,
+            updated_at: entry.updated_at,
+            matches: scan.matches,
+            snippet: scan.snippet,
+            speaker: scan.speaker.map(|who| who.as_str().to_string()),
+        });
+    }
+
+    hits
+}
+
+/// A transcript on disk: where it is, whose it is, and when it was last
+/// spoken to.
+struct TranscriptEntry {
+    path: PathBuf,
+    session_id: String,
+    updated_at: u64,
+}
+
+/// Every transcript this folder has, newest first.
+///
+/// `exclude` is the set Figylo already tracks, which would otherwise appear
+/// twice. An unreadable directory is an empty list, not an error.
+fn transcript_entries(root: &str, exclude: Vec<String>) -> Vec<TranscriptEntry> {
+    let known: std::collections::HashSet<String> = exclude.into_iter().collect();
+    let mut found: Vec<TranscriptEntry> = Vec::new();
+
+    for dir in transcript_dirs(root) {
         let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
         };
@@ -236,11 +369,9 @@ pub fn claude_past_conversations(
                 .map(|since| since.as_millis() as u64)
                 .unwrap_or(0);
 
-            let head = scan_head(&path);
-            found.push(PastConversation {
+            found.push(TranscriptEntry {
                 session_id: session_id.to_string(),
-                title: head.title,
-                branch: head.branch,
+                path,
                 updated_at,
             });
         }
@@ -253,7 +384,6 @@ pub fn claude_past_conversations(
     }
 
     found.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
-    found.truncate(limit);
     found
 }
 
@@ -312,76 +442,214 @@ fn transcript_paths(root: &str, session_id: &str) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Scans the head of a transcript for the things worth showing about it.
+/// Scans a transcript for the things worth showing about it, and — when there
+/// is a query — for the query.
 ///
 /// The transcript is JSON Lines, one entry per line, and the shape has changed
 /// before — so this is written to *look* for what it wants rather than to parse
 /// what is there, and gives up quietly on anything it doesn't recognise.
 ///
-/// One pass for both fields: the title and the branch live on different
-/// entries, and reading the file twice to collect them separately would be two
-/// syscalls for one answer.
-fn scan_head(path: &PathBuf) -> TranscriptHead {
-    let mut head = TranscriptHead::default();
+/// One pass for all of it: the title, the branch and the matches live on
+/// different entries, and reading the file once per question would be three
+/// walks over a file that can be megabytes.
+///
+/// Without a query it stops at the head — the title and the branch are in the
+/// opening entries, so a transcript of any size costs the same. With one it
+/// reads on, to `SEARCH_BYTES`.
+fn scan_transcript(path: &PathBuf, needle: Option<&str>) -> TranscriptScan {
+    let mut scan = TranscriptScan::default();
 
     let Ok(file) = std::fs::File::open(path) else {
-        return head;
+        return scan;
     };
-    let reader = BufReader::new(file);
 
-    for line in reader.lines().take(TRANSCRIPT_SCAN_LINES) {
+    let mut read = 0usize;
+    for (index, line) in BufReader::new(file).lines().enumerate() {
         let Ok(line) = line else { continue };
+
+        match needle {
+            None if index >= TRANSCRIPT_SCAN_LINES => break,
+            Some(_) => {
+                read += line.len();
+                if read > SEARCH_BYTES {
+                    break;
+                }
+            }
+            None => {}
+        }
+
         let Ok(value) = serde_json::from_str::<serde_json::Value>(&line) else {
             continue;
         };
 
-        if head.branch.is_none() {
+        if scan.head.branch.is_none() {
             if let Some(branch) = value.get("gitBranch").and_then(|b| b.as_str()) {
                 // Present but empty is what a folder outside a repository
                 // records, and an empty chip is worse than no chip.
                 if !branch.trim().is_empty() {
-                    head.branch = Some(branch.trim().to_string());
+                    scan.head.branch = Some(branch.trim().to_string());
                 }
             }
         }
 
-        if head.title.is_none() {
-            if let Some(title) = user_message(&value) {
-                head.title = Some(title);
+        let said = message_text(&value);
+
+        if scan.head.title.is_none() {
+            if let Some((Speaker::You, text)) = said.as_ref() {
+                let title = summarize(text);
+                if !title.is_empty() {
+                    scan.head.title = Some(title);
+                }
             }
         }
 
-        if head.title.is_some() && head.branch.is_some() {
-            break;
+        let Some(needle) = needle else {
+            if scan.head.title.is_some() && scan.head.branch.is_some() {
+                break;
+            }
+            continue;
+        };
+
+        if let Some((speaker, text)) = said {
+            let hits = count_matches(&text, needle);
+            if hits == 0 {
+                continue;
+            }
+            scan.matches += hits;
+            // The *first* thing said that matched, not the last: a search is
+            // read top down, and where a subject comes up is more use than
+            // where it was last mentioned.
+            if scan.snippet.is_none() {
+                scan.snippet = snippet_for(&text, needle);
+                scan.speaker = Some(speaker);
+            }
         }
     }
 
-    head
+    scan
 }
 
-/// The text of a user entry, if this value is one and it has any.
-fn user_message(value: &serde_json::Value) -> Option<String> {
-    if value.get("type").and_then(|t| t.as_str()) != Some("user") {
-        return None;
+/// The head alone, for a tab's title and a row's branch.
+fn scan_head(path: &PathBuf) -> TranscriptHead {
+    scan_transcript(path, None).head
+}
+
+/// Who said a thing. The transcript's own two roles, under the names the
+/// window uses for them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Speaker {
+    You,
+    Claude,
+}
+
+impl Speaker {
+    fn as_str(self) -> &'static str {
+        match self {
+            Speaker::You => "you",
+            Speaker::Claude => "claude",
+        }
     }
+}
 
-    let content = value.get("message").and_then(|m| m.get("content"))?;
+/// What one pass over a transcript found.
+#[derive(Debug, Default)]
+struct TranscriptScan {
+    head: TranscriptHead,
+    matches: usize,
+    snippet: Option<String>,
+    speaker: Option<Speaker>,
+}
 
-    // Either a bare string or the content-block array; a block array whose
-    // first text block is a tool result is not something the user typed.
-    let text = match content {
-        serde_json::Value::String(text) => text.clone(),
-        serde_json::Value::Array(blocks) => blocks
-            .iter()
-            .find(|block| block.get("type").and_then(|t| t.as_str()) == Some("text"))
-            .and_then(|block| block.get("text"))
-            .and_then(|text| text.as_str())
-            .map(str::to_string)?,
+/// What was said in an entry, and who said it.
+///
+/// Only what a person would recognise as a message: the text blocks of a user
+/// or assistant entry. A tool result arrives as a `user` entry whose blocks are
+/// `tool_result`, and a file the agent read is not something anybody said — so
+/// neither is searched, which is also what keeps a search over a long
+/// conversation from matching its own `grep` output.
+fn message_text(value: &serde_json::Value) -> Option<(Speaker, String)> {
+    let speaker = match value.get("type").and_then(|t| t.as_str()) {
+        Some("user") => Speaker::You,
+        Some("assistant") => Speaker::Claude,
         _ => return None,
     };
 
-    let title = summarize(&text);
-    (!title.is_empty()).then_some(title)
+    let content = value.get("message").and_then(|m| m.get("content"))?;
+
+    let text = match content {
+        serde_json::Value::String(text) => text.clone(),
+        serde_json::Value::Array(blocks) => {
+            let said: Vec<&str> = blocks
+                .iter()
+                .filter(|block| block.get("type").and_then(|t| t.as_str()) == Some("text"))
+                .filter_map(|block| block.get("text").and_then(|text| text.as_str()))
+                .collect();
+            if said.is_empty() {
+                return None;
+            }
+            said.join("\n")
+        }
+        _ => return None,
+    };
+
+    (!text.trim().is_empty()).then_some((speaker, text))
+}
+
+/// How many times a query appears in a piece of text.
+///
+/// **ASCII case folding, deliberately.** `to_lowercase` can change a string's
+/// length — `İ` becomes two characters — which would put every byte offset
+/// after it out by one and make the snippet below slice through a character.
+/// `to_ascii_lowercase` is byte-for-byte, so the offsets stay true, and a
+/// script with no case of its own is matched exactly either way.
+fn count_matches(text: &str, needle_lower: &str) -> usize {
+    if needle_lower.is_empty() {
+        return 0;
+    }
+    text.to_ascii_lowercase()
+        .match_indices(needle_lower)
+        .count()
+}
+
+/// The first line that matched, elided around the match.
+///
+/// A whole paragraph under a row is a row nobody can scan past, and the first
+/// 150 characters of a long message is usually the part *before* the word that
+/// was searched for — so the window is centred on the hit rather than taken
+/// from the start.
+fn snippet_for(text: &str, needle_lower: &str) -> Option<String> {
+    if needle_lower.is_empty() {
+        return None;
+    }
+    let hay = text.to_ascii_lowercase();
+    let at = hay.find(needle_lower)?;
+
+    let start = hay[..at].rfind('\n').map(|i| i + 1).unwrap_or(0);
+    let end = hay[at..]
+        .find('\n')
+        .map(|offset| at + offset)
+        .unwrap_or(text.len());
+
+    let line = text[start..end].trim();
+    if line.chars().count() <= SNIPPET_CHARS {
+        return (!line.is_empty()).then(|| line.to_string());
+    }
+
+    // Where the match sits in the trimmed line, counted in characters.
+    let trimmed_from = start + (text[start..end].len() - text[start..end].trim_start().len());
+    let hit = text[trimmed_from..at.max(trimmed_from)].chars().count();
+
+    let room = SNIPPET_CHARS.saturating_sub(needle_lower.chars().count());
+    let before = hit.saturating_sub(room / 2);
+    let shown: String = line.chars().skip(before).take(SNIPPET_CHARS).collect();
+
+    let head = if before > 0 { "…" } else { "" };
+    let tail = if before + SNIPPET_CHARS < line.chars().count() {
+        "…"
+    } else {
+        ""
+    };
+    Some(format!("{head}{}{tail}", shown.trim()))
 }
 
 /// One line, short enough for a tab.
@@ -542,6 +810,122 @@ mod tests {
         assert_eq!(summarize("fix the parser\nand the tests"), "fix the parser");
         assert_eq!(summarize("  \n\nhello "), "hello");
         assert_eq!(summarize("<command-name>/init</command-name>\nrun it"), "run it");
+    }
+
+    /// Everything searchable in one transcript: a question, an answer, a tool
+    /// result dressed as a user entry, and a file the agent read.
+    fn a_transcript(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(name);
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("session.jsonl");
+
+        std::fs::write(
+            &path,
+            concat!(
+                r#"{"type":"mode","gitBranch":"main","cwd":"/tmp"}"#,
+                "\n",
+                r#"{"type":"user","message":{"content":"make the updater key rotate"}}"#,
+                "\n",
+                r#"{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"updater updater"},{"type":"text","text":"The updater key is in tauri.conf.json."}]}}"#,
+                "\n",
+                r#"{"type":"user","message":{"content":[{"type":"tool_result","content":"updater updater updater"}]}}"#,
+                "\n",
+                r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"read","input":{"path":"updater.rs"}}]}}"#,
+                "\n",
+            ),
+        )
+        .unwrap();
+        path
+    }
+
+    #[test]
+    fn a_search_reads_what_was_said_and_not_what_a_tool_printed() {
+        let path = a_transcript("figyterm-transcript-search");
+        let scan = scan_transcript(&path, Some("updater"));
+
+        // Twice: once in the question, once in the answer. The thinking block,
+        // the tool result and the tool call are not things anybody said.
+        assert_eq!(scan.matches, 2);
+        assert_eq!(scan.head.title, Some("make the updater key rotate".to_string()));
+        assert_eq!(scan.head.branch, Some("main".to_string()));
+        assert_eq!(scan.speaker, Some(Speaker::You));
+        assert_eq!(scan.snippet.as_deref(), Some("make the updater key rotate"));
+    }
+
+    /// The head alone still stops at the head: a search is the only thing that
+    /// reads a whole transcript.
+    #[test]
+    fn a_query_that_is_not_there_matches_nothing() {
+        let path = a_transcript("figyterm-transcript-search-miss");
+        let scan = scan_transcript(&path, Some("keychain"));
+        assert_eq!(scan.matches, 0);
+        assert_eq!(scan.snippet, None);
+        assert_eq!(scan.speaker, None);
+    }
+
+    /// The answer is found when the question did not contain the word, and the
+    /// snippet says so by being the assistant's line.
+    #[test]
+    fn the_first_match_decides_the_snippet_and_the_speaker() {
+        let path = a_transcript("figyterm-transcript-search-assistant");
+        let scan = scan_transcript(&path, Some("tauri.conf"));
+        assert_eq!(scan.matches, 1);
+        assert_eq!(scan.speaker, Some(Speaker::Claude));
+        assert_eq!(
+            scan.snippet.as_deref(),
+            Some("The updater key is in tauri.conf.json.")
+        );
+    }
+
+    #[test]
+    fn case_is_ignored_on_both_sides() {
+        assert_eq!(count_matches("Updater UPDATER updater", "updater"), 3);
+        assert_eq!(count_matches("nothing here", "updater"), 0);
+        assert_eq!(count_matches("anything", ""), 0);
+    }
+
+    /// Bengali, Japanese and anything else without a case of its own is matched
+    /// exactly — which is what ASCII folding buys, and the reason the offsets
+    /// into the snippet below can be trusted.
+    #[test]
+    fn a_script_with_no_case_matches_as_itself() {
+        assert_eq!(count_matches("আপডেটার কী ঘোরাও", "আপডেটার"), 1);
+        assert_eq!(
+            snippet_for("আপডেটার কী ঘোরাও", "আপডেটার").as_deref(),
+            Some("আপডেটার কী ঘোরাও")
+        );
+    }
+
+    /// A snippet is the line the match is on, not the message it is in.
+    #[test]
+    fn a_snippet_is_the_matching_line() {
+        let text = "first line\nthe updater key\nthird line";
+        assert_eq!(snippet_for(text, "updater").as_deref(), Some("the updater key"));
+        assert_eq!(snippet_for(text, "missing"), None);
+    }
+
+    /// Centred on the hit, because the first 150 characters of a long message
+    /// are usually the part before the word somebody searched for.
+    #[test]
+    fn a_long_line_is_elided_around_the_match() {
+        let text = format!("{} updater {}", "a ".repeat(200), "b ".repeat(200));
+        let snippet = snippet_for(&text, "updater").unwrap();
+
+        assert!(snippet.contains("updater"), "lost the match: {snippet}");
+        assert!(snippet.starts_with('…'), "no elision at the head: {snippet}");
+        assert!(snippet.ends_with('…'), "no elision at the tail: {snippet}");
+        assert!(snippet.chars().count() <= SNIPPET_CHARS + 2);
+    }
+
+    /// A match at the very start keeps its own beginning rather than being
+    /// given a leading ellipsis for nothing.
+    #[test]
+    fn a_match_at_the_start_is_not_elided_in_front() {
+        let text = format!("updater {}", "b ".repeat(200));
+        let snippet = snippet_for(&text, "updater").unwrap();
+        assert!(snippet.starts_with("updater"), "{snippet}");
+        assert!(snippet.ends_with('…'));
     }
 
     #[test]
