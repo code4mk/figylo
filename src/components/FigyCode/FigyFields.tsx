@@ -246,6 +246,10 @@ export interface Choice<T extends string> {
   /** A few words on what it means, beside the label. The pairs people
       pick the wrong one of are what a bare list cannot help with. */
   hint?: string;
+  /** The one already in force elsewhere — the account signed in, the
+      model a new conversation would use. Underlined, so a list of
+      equals still says which one you are standing on. */
+  current?: boolean;
 }
 
 /**
@@ -304,7 +308,9 @@ export function Select<T extends string>({
             value={option.value}
             className="figy-select-option"
           >
-            <span className="figy-select-option-label">{option.label}</span>
+            <span className={`figy-select-option-label ${option.current ? "current" : ""}`}>
+              {option.label}
+            </span>
             {option.hint && <span className="figy-select-option-hint">{option.hint}</span>}
             <Check size={11} className="figy-select-tick" />
           </ListboxOption>

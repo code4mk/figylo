@@ -133,6 +133,7 @@ pub fn run() {
             commands::claude::claude_transcript_head,
             commands::claude::claude_past_conversations,
             commands::claude::claude_search_conversations,
+            commands::claude::claude_current_account,
             commands::claude::claude_session_exists,
             commands::figy_files::figy_open_project,
             commands::figy_files::figy_find_files,

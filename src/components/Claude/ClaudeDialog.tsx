@@ -80,6 +80,14 @@ export function ClaudeDialog({
       */
       onKeyDown={(e) => {
         e.stopPropagation();
+        /*
+          A menu inside the dialog is a listbox of its own, and while it is open
+          it consumes the arrows, Enter and Escape. It says so by preventing the
+          default, so the key goes no further here: otherwise Escape would shut
+          the whole dialog rather than the menu that was open on top of it, and
+          Enter would both choose an option and act on the row underneath.
+        */
+        if (e.defaultPrevented) return;
         if (e.key === "Escape") {
           e.preventDefault();
           onClose();

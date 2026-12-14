@@ -8804,6 +8804,50 @@
   min-width: 0;
 }
 
+/*
+  The account menu in the Earlier conversations bar.
+
+  Sized to the field beside it rather than to a form's rows, and stopped at a
+  width: the label is an address, and one long enough to push the search box
+  out of the dialog is one that ends in an ellipsis instead.
+*/
+.claude-account-pick .figy-select {
+  max-width: 190px;
+  height: 26px;
+  border-radius: 7px;
+  font-size: 11px;
+}
+
+/*
+  The Claude account a conversation was had under.
+
+  Quiet, and on every row of the list: a folder's history runs across however
+  many accounts have been signed in here, and the address is the only thing
+  that identifies one to a person. Sized with the branch beside it rather than
+  drawn as a chip — two chips on one meta line is a row that reads as controls.
+*/
+.claude-account {
+  color: var(--ft-text-muted);
+  font-size: 10px;
+}
+
+/*
+  The account signed in right now, wherever its address appears.
+
+  Underlined rather than coloured or emboldened: the list is already using
+  weight for the title and colour for the branch, and an address is a word
+  people scan for rather than read — a rule under it is found in a column at a
+  glance and says nothing else. Offset off the baseline so it does not cut
+  through the descenders of a long address.
+*/
+.claude-account.current,
+.figy-select-option-label.current {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+  text-decoration-color: var(--ft-text-muted);
+}
+
 /* ─── A search over what was said ───────────────────────────────────────── */
 
 /*
@@ -9034,6 +9078,7 @@
 .light .claude-mentions,
 .light .claude-snippet-who,
 .light .claude-searching,
+.light .claude-account,
 .light .claude-branch,
 .light .claude-sent-note,
 .light .claude-locator-conv.idle,

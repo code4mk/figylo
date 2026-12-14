@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { GitBranch, History, Search, X } from "lucide-react";
+import { AtSign, GitBranch, History, Search, X } from "lucide-react";
 import { ClaudeDialog, KeyHint } from "./ClaudeDialog";
+import { Choice, Select } from "../FigyCode/FigyFields";
 import {
   ConversationHit,
   PastConversation,
+  currentAccount,
   pastConversations,
   searchConversations,
 } from "../../services/claude";
@@ -145,6 +147,25 @@ interface HistoryPickerProps {
 export function HistoryPicker({ root, known, onResume, onClose }: HistoryPickerProps) {
   const found = useFolderHistory(root, known);
   const [filter, setFilter] = useState("");
+  /** The account whose conversations are on screen; null is everybody's. */
+  const [account, setAccount] = useState<string | null>(null);
+  /**
+   * The account the CLI is signed in as, underlined wherever it appears.
+   *
+   * Asked once, when the dialog opens: it is one line out of a file, and the
+   * answer cannot change while somebody is reading a list of conversations
+   * they have already had.
+   */
+  const [signedIn, setSignedIn] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    void currentAccount().then((email) => {
+      if (live) setSignedIn(email);
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
   const [selected, setSelected] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -162,6 +183,37 @@ export function HistoryPicker({ root, known, onResume, onClose }: HistoryPickerP
   const [hits, setHits] = useState<{ query: string; rows: ConversationHit[] } | null>(null);
   const knownKey = known.join(",");
 
+  /**
+   * The accounts this folder's history was had under, most recent first.
+   *
+   * Counted off the whole listing rather than off the rows on screen, so the
+   * menu keeps saying how much is behind each of them while one is chosen — a
+   * filter whose own figures change as you use it is one you cannot read, and
+   * the other accounts would vanish from the list that is meant to get you
+   * back to them.
+   */
+  const accounts = useMemo(() => {
+    const seen = new Map<string, number>();
+    for (const row of found ?? []) {
+      if (row.account) seen.set(row.account, (seen.get(row.account) ?? 0) + 1);
+    }
+    return [...seen.entries()];
+  }, [found]);
+
+  /** Empty is everybody's, as it is in the other menus this window draws. */
+  const accountOptions = useMemo<Choice<string>[]>(
+    () => [
+      { value: "", label: "All accounts", hint: `${found?.length ?? 0}` },
+      ...accounts.map(([email, count]) => ({
+        value: email,
+        label: email,
+        hint: `${count}`,
+        current: email === signedIn,
+      })),
+    ],
+    [accounts, found, signedIn]
+  );
+
   useEffect(() => {
     if (!searchable) {
       setHits(null);
@@ -174,17 +226,23 @@ export function HistoryPicker({ root, known, onResume, onClose }: HistoryPickerP
     */
     let live = true;
     const timer = window.setTimeout(() => {
-      void searchConversations(root, query, knownKey ? knownKey.split(",") : []).then(
-        (rows) => {
-          if (live) setHits({ query, rows });
-        }
-      );
+      // The account goes to the backend rather than being filtered out of the
+      // answer here: the search stops at the first twenty it finds, and twenty
+      // rows of somebody else's conversations would come back as "nothing".
+      void searchConversations(
+        root,
+        query,
+        knownKey ? knownKey.split(",") : [],
+        account
+      ).then((rows) => {
+        if (live) setHits({ query, rows });
+      });
     }, 200);
     return () => {
       live = false;
       window.clearTimeout(timer);
     };
-  }, [root, query, searchable, knownKey]);
+  }, [root, query, searchable, knownKey, account]);
 
   /** A query is out and what came back is not its answer. */
   const searching = searchable && hits?.query !== query;
@@ -203,19 +261,20 @@ export function HistoryPicker({ root, known, onResume, onClose }: HistoryPickerP
     // The answer first, before anything that depends on the directory
     // listing: a search can come back while the listing is still in flight,
     // and rows that have arrived are not worth hiding behind rows that have
-    // not.
+    // not. It is narrowed already — the backend was told whose to look at.
     if (query && hits?.query === query) return hits.rows;
     if (!found) return [];
-    if (!query) return found;
+    const mine = account ? found.filter((row) => row.account === account) : found;
+    if (!query) return mine;
     // The branch counts as part of the row: "the one on the release branch" is
     // how these are remembered at least as often as by their opening line.
     const needle = query.toLowerCase();
-    return found.filter((row) =>
+    return mine.filter((row) =>
       `${row.title ?? ""} ${row.branch ?? ""}`.toLowerCase().includes(needle)
     );
-  }, [found, query, hits]);
+  }, [found, query, hits, account]);
 
-  useEffect(() => setSelected(0), [filter, hits]);
+  useEffect(() => setSelected(0), [filter, hits, account]);
 
   useEffect(() => {
     const row = listRef.current?.querySelector<HTMLElement>(`[data-row="${selected}"]`);
@@ -263,6 +322,27 @@ export function HistoryPicker({ root, known, onResume, onClose }: HistoryPickerP
       }
     >
       <div className="editor-workspace-bar flex items-center gap-1.5 px-3.5 py-2.5 shrink-0">
+        {/*
+          Whose conversations to look at.
+
+          Only when more than one account has worked in this folder: with one,
+          every option would say the same thing and the control could not
+          change the list. A menu rather than the chips the other two pickers
+          use, because those ask a question with two fixed answers and this one
+          has as many answers as the folder has accounts — and each is a long
+          address, which is a line of them across a 520px dialog.
+        */}
+        {accounts.length > 1 && (
+          <div className="claude-account-pick shrink-0 min-w-0">
+            <Select
+              value={account ?? ""}
+              options={accountOptions}
+              onChange={(chosen) => setAccount(chosen || null)}
+              ariaLabel="Filter by the account a conversation was had under"
+              title={account ? `Showing ${account}` : "Every account that has worked here"}
+            />
+          </div>
+        )}
         <div className="editor-workspace-find flex items-center gap-1.5 flex-1 min-w-0">
           <Search size={11} className="shrink-0" />
           <input
@@ -331,10 +411,9 @@ export function HistoryPicker({ root, known, onResume, onClose }: HistoryPickerP
                   {/*
                     The branch it was on, where there was one. Two conversations
                     about the same repository are told apart by this more often
-                    than by their opening line — and a session id tells nobody
-                    anything, so it gives up its place when a branch exists.
+                    than by their opening line.
                   */}
-                  {row.branch ? (
+                  {row.branch && (
                     <span
                       className="claude-branch flex items-center gap-1 text-[10px] min-w-0"
                       title={`Started on ${row.branch}`}
@@ -342,9 +421,37 @@ export function HistoryPicker({ root, known, onResume, onClose }: HistoryPickerP
                       <GitBranch size={9} className="shrink-0" />
                       <span className="truncate">{row.branch}</span>
                     </span>
-                  ) : (
-                    <span className="editor-workspace-path text-[10px] truncate">
-                      {row.sessionId}
+                  )}
+                  {/*
+                    Whose conversation it was.
+
+                    On every row, not only where it changes: a folder's history
+                    runs across however many accounts have been signed in here,
+                    and a mark that appears on some rows is one that has to be
+                    worked out before it can be read.
+
+                    This line used to print the session id when there was no
+                    branch, which was already written up here as telling nobody
+                    anything — so the id gives up the place it was holding. It
+                    is still in the row's tooltip, where a thing you occasionally
+                    need to copy belongs.
+                  */}
+                  {row.account && (
+                    <span
+                      className={`claude-account flex items-center gap-1 min-w-0 ${
+                        row.account === signedIn ? "current" : ""
+                      }`}
+                      title={
+                        row.account === signedIn
+                          ? `Had under ${row.account}, the account you are signed in as`
+                          : `Had under ${row.account}`
+                      }
+                    >
+                      <AtSign size={9} className="shrink-0" />
+                      {/* Underlined when it is the account signed in now: in a
+                          column of addresses that are all somebody's, the one
+                          worth finding first is the one you are. */}
+                      <span className="truncate">{row.account}</span>
                     </span>
                   )}
                   {/* How often it came up, which is the difference between the
@@ -380,13 +487,22 @@ export function HistoryPicker({ root, known, onResume, onClose }: HistoryPickerP
 
         {rows.length === 0 && (
           <div className="editor-workspace-empty px-3.5 py-6 text-center text-[11px]">
+            {/*
+              Each of these says which of the things in hand came up empty, so
+              the next move is obvious: wait, widen the query, or drop the
+              account — the one filter whose chip is easy to forget is on.
+            */}
             {found === null
               ? "Reading this folder’s history…"
               : searching
                 ? "Searching this folder…"
-                : query
-                  ? `Nothing here mentions “${query}”.`
-                  : "Nothing else on disk for this folder."}
+                : query && account
+                  ? `Nothing of ${account}’s mentions “${query}”.`
+                  : query
+                    ? `Nothing here mentions “${query}”.`
+                    : account
+                      ? `Nothing else on disk under ${account}.`
+                      : "Nothing else on disk for this folder."}
           </div>
         )}
       </div>

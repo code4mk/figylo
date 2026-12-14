@@ -60,6 +60,15 @@ export interface PastConversation {
    * otherwise look alike.
    */
   branch: string | null;
+  /**
+   * The Claude account it was had under, as an address.
+   *
+   * One folder's history can span two of them — signing in as somebody else is
+   * a thing people do between conversations, and nothing on a row said so.
+   * Null when the CLI no longer knows which account that was: a uuid on a row
+   * tells nobody anything, so it is not offered as a substitute.
+   */
+  account: string | null;
   /** The transcript's mtime, epoch millis. */
   updatedAt: number;
 }
@@ -118,6 +127,7 @@ export async function searchConversations(
   root: string,
   query: string,
   exclude: string[],
+  account: string | null = null,
   limit = 20
 ): Promise<ConversationHit[]> {
   try {
@@ -125,10 +135,27 @@ export async function searchConversations(
       root,
       query,
       exclude,
+      account,
       limit,
     });
   } catch {
     return [];
+  }
+}
+
+/**
+ * The address of the Claude account the CLI is signed in as.
+ *
+ * What the window marks as yours in a folder worked in under more than one: it
+ * is the account a new conversation would be had under, which is a different
+ * question from whose conversation you are looking at. Null when nobody is
+ * signed in, rather than a guess at one of the accounts on file.
+ */
+export async function currentAccount(): Promise<string | null> {
+  try {
+    return await invoke<string | null>("claude_current_account");
+  } catch {
+    return null;
   }
 }
 

@@ -19,10 +19,12 @@
 //!    bounded pass over them in Rust, and what crosses to TypeScript is the
 //!    handful of rows that matched.
 
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::process::Stdio;
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
 
 use serde::Serialize;
 
@@ -199,6 +201,10 @@ pub struct PastConversation {
     pub title: Option<String>,
     /// The git branch it was working on, when the CLI recorded one.
     pub branch: Option<String>,
+    /// The address of the Claude account it was had under, where the CLI still
+    /// knows which account that uuid is. Never the uuid itself: a uuid on a row
+    /// tells nobody anything.
+    pub account: Option<String>,
     /// The transcript's mtime, epoch millis — when it was last spoken to.
     pub updated_at: u64,
 }
@@ -208,6 +214,13 @@ pub struct PastConversation {
 struct TranscriptHead {
     /// The first thing the user said.
     title: Option<String>,
+    /// Which Claude account the conversation was had under.
+    ///
+    /// The uuid as the transcript records it, resolved to an address by
+    /// [`account_emails`] — one folder's history can span two accounts, because
+    /// signing in as somebody else is a thing people do between conversations
+    /// and nothing on the row said so.
+    account: Option<String>,
     /// The branch the conversation started on.
     ///
     /// The CLI stamps `gitBranch` onto its entries, so this is recorded rather
@@ -234,6 +247,8 @@ pub fn claude_past_conversations(
     exclude: Vec<String>,
     limit: usize,
 ) -> Vec<PastConversation> {
+    let accounts = accounts();
+
     transcript_entries(&root, exclude)
         .into_iter()
         .take(limit)
@@ -243,10 +258,24 @@ pub fn claude_past_conversations(
                 session_id: entry.session_id,
                 title: head.title,
                 branch: head.branch,
+                account: resolve_account(&accounts.emails, head.account),
                 updated_at: entry.updated_at,
             }
         })
         .collect()
+}
+
+/// The address behind the uuid a transcript recorded, if it is still known.
+fn resolve_account(accounts: &AccountEmails, uuid: Option<String>) -> Option<String> {
+    accounts.get(uuid?.as_str()).cloned()
+}
+
+/// Whether the conversation that recorded this uuid is the wanted account's.
+///
+/// An account the CLI can no longer name is nobody's rather than everybody's:
+/// a search narrowed to one person passes it over.
+fn is_account(accounts: &AccountEmails, uuid: Option<String>, wanted: &str) -> bool {
+    resolve_account(accounts, uuid).is_some_and(|email| email.eq_ignore_ascii_case(wanted))
 }
 
 /// One conversation this folder has, and where the query turned up in it.
@@ -256,6 +285,8 @@ pub struct ConversationHit {
     pub session_id: String,
     pub title: Option<String>,
     pub branch: Option<String>,
+    /// As on a listed conversation: the account it was had under.
+    pub account: Option<String>,
     pub updated_at: u64,
     /// How many times the query was said in this conversation. Zero for a row
     /// that is here because its title or its branch matched, which is why the
@@ -278,11 +309,18 @@ pub struct ConversationHit {
 /// in mtime order, so stopping early drops the oldest rather than an arbitrary
 /// set. A query under [`MIN_QUERY_CHARS`] is refused rather than answered with
 /// the whole folder.
+///
+/// `account` narrows it to one signed-in account's conversations. It is a
+/// parameter rather than something the window filters out of the answer
+/// because the limit above would otherwise be spent on rows that are about to
+/// be thrown away — a folder whose last twenty conversations are somebody
+/// else's would answer "nothing" for a word that is there.
 #[tauri::command(async)]
 pub fn claude_search_conversations(
     root: String,
     query: String,
     exclude: Vec<String>,
+    account: Option<String>,
     limit: usize,
 ) -> Vec<ConversationHit> {
     let needle = query.trim().to_ascii_lowercase();
@@ -290,6 +328,8 @@ pub fn claude_search_conversations(
         return Vec::new();
     }
 
+    let accounts = accounts();
+    let wanted = account.filter(|a| !a.trim().is_empty());
     let mut hits: Vec<ConversationHit> = Vec::new();
 
     for entry in transcript_entries(&root, exclude)
@@ -298,6 +338,15 @@ pub fn claude_search_conversations(
     {
         if hits.len() >= limit {
             break;
+        }
+
+        // Whose it is comes out of the first handful of lines, so asking that
+        // first costs a few kilobytes and saves reading megabytes of a
+        // conversation that was never going to be shown.
+        if let Some(wanted) = wanted.as_deref() {
+            if !is_account(&accounts.emails, scan_head(&entry.path).account, wanted) {
+                continue;
+            }
         }
 
         let scan = scan_transcript(&entry.path, Some(&needle));
@@ -318,6 +367,7 @@ pub fn claude_search_conversations(
             session_id: entry.session_id,
             title: scan.head.title,
             branch: scan.head.branch,
+            account: resolve_account(&accounts.emails, scan.head.account),
             updated_at: entry.updated_at,
             matches: scan.matches,
             snippet: scan.snippet,
@@ -326,6 +376,117 @@ pub fn claude_search_conversations(
     }
 
     hits
+}
+
+/// Which account each uuid belongs to, as the CLI last recorded it.
+type AccountEmails = HashMap<String, String>;
+
+/// What the CLI's config says about who is who.
+#[derive(Debug, Default)]
+struct Accounts {
+    /// Every account it has a name for, by uuid.
+    emails: AccountEmails,
+    /// The one signed in right now, which the window marks as yours.
+    current: Option<String>,
+}
+
+/// The accounts the CLI knows, by uuid.
+///
+/// A transcript records *which* account it was had under and never says who
+/// that is; `~/.claude.json` is the other half, holding `knownAccounts` keyed
+/// by the same uuid and the one currently signed in under `oauthAccount`.
+///
+/// Read through a cache keyed on the file's mtime. It is read once per list
+/// and once per keystroke of a search otherwise, and it is not a small file —
+/// the CLI keeps its per-project history in it. Keying on mtime rather than
+/// reading once for the life of the process is what lets somebody sign in as
+/// somebody else without the window going on naming the account they left.
+///
+/// Every failure is an empty map. Not knowing who had a conversation costs a
+/// line on a row; it is never a reason for the row not to appear.
+fn accounts() -> Arc<Accounts> {
+    static CACHE: Mutex<Option<(SystemTime, Arc<Accounts>)>> = Mutex::new(None);
+
+    let Some(path) = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(|home| PathBuf::from(home).join(".claude.json"))
+    else {
+        return Arc::new(Accounts::default());
+    };
+
+    let stamp = std::fs::metadata(&path)
+        .and_then(|meta| meta.modified())
+        .unwrap_or(SystemTime::UNIX_EPOCH);
+
+    let mut cache = CACHE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some((at, accounts)) = cache.as_ref() {
+        if *at == stamp {
+            return Arc::clone(accounts);
+        }
+    }
+
+    let found = Arc::new(
+        std::fs::read_to_string(&path)
+            .ok()
+            .map(|text| accounts_in(&text))
+            .unwrap_or_default(),
+    );
+    *cache = Some((stamp, Arc::clone(&found)));
+    found
+}
+
+/// The address of the account the CLI is signed in as.
+///
+/// What the window underlines: in a folder worked in under two accounts, the
+/// one that matters first is the one a new conversation would be had under.
+#[tauri::command(async)]
+pub fn claude_current_account() -> Option<String> {
+    accounts().current.clone()
+}
+
+/// What the CLI's config says about who is who, as text.
+///
+/// Separated from the file so it can be tested without a home directory, and
+/// written to look for what it wants rather than to parse what is there — the
+/// same rule the transcript reader follows, for the same reason.
+fn accounts_in(text: &str) -> Accounts {
+    let Ok(config) = serde_json::from_str::<serde_json::Value>(text) else {
+        return Accounts::default();
+    };
+
+    let mut found = Accounts::default();
+
+    if let Some(known) = config.get("knownAccounts").and_then(|k| k.as_object()) {
+        for (uuid, account) in known {
+            if let Some(email) = account.get("emailAddress").and_then(|e| e.as_str()) {
+                if !email.trim().is_empty() {
+                    found.emails.insert(uuid.clone(), email.trim().to_string());
+                }
+            }
+        }
+    }
+
+    // The account signed in right now, which is not always among the known
+    // ones — a fresh install has one login and no history of logins.
+    if let Some(current) = config.get("oauthAccount") {
+        let uuid = current.get("accountUuid").and_then(|u| u.as_str());
+        let email = current
+            .get("emailAddress")
+            .and_then(|e| e.as_str())
+            .map(str::trim)
+            .filter(|email| !email.is_empty());
+
+        if let Some(email) = email {
+            found.current = Some(email.to_string());
+            if let Some(uuid) = uuid.map(str::trim).filter(|u| !u.is_empty()) {
+                found.emails.insert(uuid.to_string(), email.to_string());
+            }
+        }
+    }
+
+    found
 }
 
 /// A transcript on disk: where it is, whose it is, and when it was last
@@ -482,6 +643,18 @@ fn scan_transcript(path: &PathBuf, needle: Option<&str>) -> TranscriptScan {
             continue;
         };
 
+        if scan.head.account.is_none() {
+            // Its own entry, written once near the top: `{"type":"session-owner",
+            // "accountUuid":…,"organizationUuid":…,"via":"login"}`.
+            if value.get("type").and_then(|t| t.as_str()) == Some("session-owner") {
+                if let Some(uuid) = value.get("accountUuid").and_then(|a| a.as_str()) {
+                    if !uuid.trim().is_empty() {
+                        scan.head.account = Some(uuid.trim().to_string());
+                    }
+                }
+            }
+        }
+
         if scan.head.branch.is_none() {
             if let Some(branch) = value.get("gitBranch").and_then(|b| b.as_str()) {
                 // Present but empty is what a folder outside a repository
@@ -504,7 +677,10 @@ fn scan_transcript(path: &PathBuf, needle: Option<&str>) -> TranscriptScan {
         }
 
         let Some(needle) = needle else {
-            if scan.head.title.is_some() && scan.head.branch.is_some() {
+            if scan.head.title.is_some()
+                && scan.head.branch.is_some()
+                && scan.head.account.is_some()
+            {
                 break;
             }
             continue;
@@ -823,6 +999,8 @@ mod tests {
         std::fs::write(
             &path,
             concat!(
+                r#"{"type":"session-owner","accountUuid":"acc-1","via":"login"}"#,
+                "\n",
                 r#"{"type":"mode","gitBranch":"main","cwd":"/tmp"}"#,
                 "\n",
                 r#"{"type":"user","message":{"content":"make the updater key rotate"}}"#,
@@ -876,6 +1054,126 @@ mod tests {
             scan.snippet.as_deref(),
             Some("The updater key is in tauri.conf.json.")
         );
+    }
+
+    /// The uuid a transcript records, read off the entry the CLI writes for it.
+    #[test]
+    fn a_transcript_says_which_account_it_was_had_under() {
+        let path = a_transcript("figyterm-transcript-owner");
+        let head = scan_head(&path);
+        assert_eq!(head.account, Some("acc-1".to_string()));
+    }
+
+    /// A conversation from before the CLI wrote that entry — or from a build
+    /// that spells it differently — is a row without a name on it, not an
+    /// error and not a row that goes missing.
+    #[test]
+    fn a_transcript_with_no_owner_names_nobody() {
+        let path = a_transcript("figyterm-transcript-owner-missing");
+        let line = r#"{"type":"user","message":{"content":"hi"}}"#;
+        std::fs::write(&path, format!("{line}\n")).unwrap();
+        assert_eq!(scan_head(&path).account, None);
+    }
+
+    /// Both halves of the config: the accounts signed in before, and the one
+    /// signed in now — which a fresh install has without any history of logins.
+    #[test]
+    fn the_accounts_the_cli_knows_are_read_by_uuid() {
+        let config = r#"{
+            "numStartups": 12,
+            "knownAccounts": {
+                "acc-1": {"emailAddress":"one@acme.test","organizations":[]},
+                "acc-2": {"emailAddress":"two@acme.test","organizations":[]},
+                "acc-3": {"organizations":[]},
+                "acc-4": {"emailAddress":"  "}
+            },
+            "oauthAccount": {"accountUuid":"acc-9","emailAddress":"now@acme.test"}
+        }"#;
+
+        let found = accounts_in(config);
+        let email = |uuid: &str| found.emails.get(uuid).map(String::as_str);
+
+        assert_eq!(email("acc-1"), Some("one@acme.test"));
+        assert_eq!(email("acc-2"), Some("two@acme.test"));
+        assert_eq!(email("acc-9"), Some("now@acme.test"));
+        // An account with no address, or a blank one, is not an account with a
+        // blank name on the row.
+        assert_eq!(email("acc-3"), None);
+        assert_eq!(email("acc-4"), None);
+        assert_eq!(found.emails.len(), 3);
+
+        // Who is signed in, which is the one the window underlines.
+        assert_eq!(found.current.as_deref(), Some("now@acme.test"));
+    }
+
+    /// Signed out, or signed in under a build that spells it differently: the
+    /// window underlines nothing rather than guessing at one of the accounts
+    /// it happens to know.
+    #[test]
+    fn a_config_with_nobody_signed_in_underlines_nobody() {
+        let known = r#"{"knownAccounts":{"acc-1":{"emailAddress":"one@acme.test"}}}"#;
+        let no_address = r#"{"oauthAccount":{"accountUuid":"acc-9"}}"#;
+        let blank = r#"{"oauthAccount":{"emailAddress":"  "}}"#;
+
+        assert_eq!(accounts_in(known).current, None);
+        assert_eq!(accounts_in(no_address).current, None);
+        assert_eq!(accounts_in(blank).current, None);
+
+        // An address with no uuid beside it still says who is signed in, even
+        // though no transcript can be matched to it.
+        let orphan = accounts_in(r#"{"oauthAccount":{"emailAddress":"now@acme.test"}}"#);
+        assert_eq!(orphan.current.as_deref(), Some("now@acme.test"));
+        assert!(orphan.emails.is_empty());
+    }
+
+    /// Which conversations a narrowed search keeps, and which it passes over
+    /// before reading any of them.
+    #[test]
+    fn a_search_narrowed_to_an_account_keeps_only_that_account() {
+        let emails = accounts_in(
+            r#"{"knownAccounts":{
+                "acc-1":{"emailAddress":"one@acme.test"},
+                "acc-2":{"emailAddress":"two@acme.test"}
+            }}"#,
+        )
+        .emails;
+        let owned_by = |uuid: &str| Some(uuid.to_string());
+
+        assert!(is_account(&emails, owned_by("acc-1"), "one@acme.test"));
+        // Addresses are not case sensitive, and the one being matched was typed
+        // by nobody — it is the option the window offered, as the config spells
+        // it.
+        assert!(is_account(&emails, owned_by("acc-1"), "One@Acme.Test"));
+        assert!(!is_account(&emails, owned_by("acc-2"), "one@acme.test"));
+
+        // A conversation the CLI can no longer name belongs to nobody in
+        // particular, so a search for somebody in particular passes it over
+        // rather than offering it to whoever asked.
+        assert!(!is_account(&emails, owned_by("acc-gone"), "one@acme.test"));
+        assert!(!is_account(&emails, None, "one@acme.test"));
+    }
+
+    /// Nothing about this is allowed to be an error the window has to draw.
+    #[test]
+    fn an_unreadable_config_names_nobody() {
+        for config in ["not json at all", "{}", r#"{"knownAccounts":"a string"}"#] {
+            let found = accounts_in(config);
+            assert!(found.emails.is_empty());
+            assert!(found.current.is_none());
+        }
+    }
+
+    /// The uuid is never what lands on the row: an address or nothing.
+    #[test]
+    fn an_account_the_cli_has_forgotten_is_left_unnamed() {
+        let known = r#"{"knownAccounts":{"acc-1":{"emailAddress":"one@acme.test"}}}"#;
+        let emails = accounts_in(known).emails;
+        assert_eq!(
+            resolve_account(&emails, Some("acc-1".to_string())).as_deref(),
+            Some("one@acme.test")
+        );
+        assert_eq!(resolve_account(&emails, Some("acc-gone".to_string())), None);
+        assert_eq!(resolve_account(&emails, None), None);
     }
 
     #[test]
