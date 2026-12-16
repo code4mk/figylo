@@ -3,11 +3,16 @@
 The design in [`README.md`](./README.md), in build order. Checked means written
 **and tested**; a task with no test is not done.
 
-**Where it stands (2026-12-16): phase 1 is in, on branch `figy-auth`.**
-`src-tauri/src/vault/` holds the database, its schema and its types; 17 tests
-over them, and `cargo test --lib` is 1150 passing with nothing else disturbed.
-Next is phase 3 — the code generator — which is the part worth being paranoid
-about.
+**Where it stands (2026-12-16): phases 1 and 3 are in, on branch `figy-auth`,
+and phase 2 is in as far as it has anything to attach to.**
+
+`src-tauri/src/vault/` is the database, its schema, its types, the code
+generator and the `otpauth://` reader — 54 tests over them, `cargo test --lib`
+at 1187 passing, clippy clean in the new files. The RFC 6238 and RFC 4226
+vectors both pass, which is the claim everything above this rests on.
+
+Nothing in it is reachable from the window yet: no commands, no state
+registered, nothing on screen. Phase 4 is next.
 
 The order is chosen so that the thing which can lose someone's second factor is
 never the newest code in the tree. The vault is built before the window, and
@@ -46,10 +51,11 @@ free and therefore not optional.
       by a test that stats the file after a fresh open
 - [x] The file is in the app data directory and nowhere else — not Documents,
       not a project folder
-- [ ] Base32 canonicalised on the way in — upper case, unpadded, spaces
+- [x] Base32 canonicalised on the way in — upper case, unpadded, spaces
       stripped — so one secret is one row and one fingerprint
-- [ ] `fingerprint()` — `SHA-256(kind | algorithm | digits | period | secret)`,
-      unique within a collection, merely flagged across two
+- [x] `fingerprint()` — `SHA-256(kind | algorithm | digits | period | secret)`,
+      length-prefixed so two entries cannot hash alike by running their fields
+      together. Unique within a collection, merely flagged across two
 - [ ] **A redaction pass over the whole module**: no secret, URI or code in any
       `format!`, `log::`, `expect`, panic message or error returned to the
       webview. A test round-trips an error out of every command and asserts the
@@ -61,15 +67,22 @@ free and therefore not optional.
 
 ## 3 · The code generator
 
-- [ ] `vault/otp.rs` — RFC 4226 HOTP: HMAC, dynamic truncation, `digits`
-- [ ] TOTP over it: counter from `now / period`, SHA-1 / SHA-256 / SHA-512
-- [ ] **The RFC 6238 appendix B vectors**, all three algorithms, all six
-      timestamps. This test is the reason to trust the whole service
-- [ ] Base32 in and out via `data-encoding`: padded, unpadded, lowercase,
+- [x] `vault/otp.rs` — RFC 4226 HOTP: HMAC, dynamic truncation, `digits`
+- [x] TOTP over it: counter from `now / period`, SHA-1 / SHA-256 / SHA-512
+- [x] **The RFC 6238 appendix B vectors**, all three algorithms, all six
+      timestamps — and RFC 4226 appendix D's ten counters besides
+- [x] Base32 in and out via `data-encoding`: padded, unpadded, lowercase,
       embedded spaces as issuers print them
-- [ ] `vault/uri.rs` — `otpauth://` parse and format, including a label with a
-      colon in it, a missing issuer, and the non-default `algorithm`, `digits`
-      and `period` parameters. Round-trip tested
+- [x] `pair()` — this code, the next one, and when the first expires, so a card
+      can offer the next without a second round trip
+- [x] `resync()` — searching outward from where the counter was thought to be,
+      so the nearest match wins over a far-off coincidence
+- [x] `vault/uri.rs` — `otpauth://` parse and format, including a label with a
+      colon in it, a missing issuer, a shouted scheme, percent escapes, a
+      non-Latin label, and the non-default `algorithm`, `digits` and `period`
+      parameters. Round-trip tested
+- [x] No error message in either module quotes a secret or a URI — tested in
+      both, after `agent::atlas::probe`'s precedent
 
 ## 4 · Queries and the IPC surface
 

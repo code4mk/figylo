@@ -57,9 +57,11 @@ impl Kind {
 /// SHA-1 is the default and is not a mistake to be corrected: RFC 6238 names
 /// it, every issuer's QR code assumes it, and HMAC-SHA-1 is not weakened by
 /// the collision attacks that retired SHA-1 elsewhere.
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[serde(rename_all = "UPPERCASE")]
 pub enum Algorithm {
+    /// The default, and the one an entry gets when a URI says nothing.
+    #[default]
     Sha1,
     Sha256,
     Sha512,
@@ -83,12 +85,6 @@ impl Algorithm {
             "SHA512" => Some(Algorithm::Sha512),
             _ => None,
         }
-    }
-}
-
-impl Default for Algorithm {
-    fn default() -> Self {
-        Algorithm::Sha1
     }
 }
 

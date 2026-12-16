@@ -96,6 +96,28 @@ trash = "5"
 # buys is that "has this file changed" is answered by a digest rather than by
 # trusting a timestamp. See `agent/atlas/merkle.rs`.
 sha2 = "0.10"
+
+# Figy Auth's code generator — RFC 4226's HMAC loop, and the base32 every QR
+# code on earth spells a secret in.
+#
+# SHA-1 is not a mistake to be corrected here: RFC 6238 names it, it is what
+# an issuer's QR code assumes unless it says otherwise, and HMAC-SHA-1 is not
+# touched by the collision attacks that retired SHA-1 elsewhere. `sha2`, above,
+# covers the accounts that ask for SHA-256 or SHA-512.
+#
+# `data-encoding` rather than a hand-rolled base32: it is half a page that is
+# wrong on padding, and a secret decoded wrongly is an account you cannot sign
+# in to, discovered at the worst moment. Already in the lock file, under the
+# Milvus client's TLS.
+#
+# The versions are the ones that speak `digest` 0.10, which is what `sha2`
+# above is built on. Newer `hmac` and `sha1` want `digest` 0.11, and mixing
+# them would not compile: `Hmac<Sha256>` has to agree with `sha2` about what a
+# digest is.
+hmac = "0.12"
+sha1 = "0.10"
+data-encoding = "2"
+
 tree-sitter = "0.27.2"
 tree-sitter-rust = "0.24.2"
 tree-sitter-typescript = "0.23.2"

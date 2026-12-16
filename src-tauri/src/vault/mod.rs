@@ -41,9 +41,11 @@
 //! deliberately outside of, and columns nothing reads are a schema that lies.
 
 pub mod model;
+pub mod otp;
 pub mod schema;
+pub mod uri;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use rusqlite::Connection;
@@ -113,7 +115,7 @@ fn open(app: &AppHandle) -> VaultResult<Connection> {
 /// Separate from [`open`] so the tests can work against a temporary file
 /// rather than the real data directory — permissions are part of what is being
 /// tested, and an in-memory database has none.
-fn open_at(path: &PathBuf) -> VaultResult<Connection> {
+fn open_at(path: &Path) -> VaultResult<Connection> {
     let connection = Connection::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
 
     // WAL so a read cannot block a write, and foreign keys on because SQLite
@@ -150,10 +152,10 @@ fn open_at(path: &PathBuf) -> VaultResult<Connection> {
 /// syscall, and a failure is not worth refusing to open over: a vault that
 /// will not start because a filesystem has no permission bits helps nobody.
 #[cfg(unix)]
-fn restrict(path: &PathBuf) {
+fn restrict(path: &Path) {
     use std::os::unix::fs::PermissionsExt;
 
-    for companion in [path.clone(), with_suffix(path, "-wal"), with_suffix(path, "-shm")] {
+    for companion in [path.to_path_buf(), with_suffix(path, "-wal"), with_suffix(path, "-shm")] {
         if companion.exists() {
             let _ = std::fs::set_permissions(&companion, std::fs::Permissions::from_mode(0o600));
         }
@@ -163,11 +165,11 @@ fn restrict(path: &PathBuf) {
 /// Windows has no mode bits; the file inherits the data directory's ACL, which
 /// is already per-user.
 #[cfg(not(unix))]
-fn restrict(_path: &PathBuf) {}
+fn restrict(_path: &Path) {}
 
 /// `figyauth.db` → `figyauth.db-wal`, which is not what `with_extension` does.
 #[cfg(unix)]
-fn with_suffix(path: &PathBuf, suffix: &str) -> PathBuf {
+fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     let mut name = path.as_os_str().to_os_string();
     name.push(suffix);
     PathBuf::from(name)
