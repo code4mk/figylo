@@ -22884,6 +22884,13 @@ a.figy-view-page-url:hover {
   text-shadow: 0 1px 2px rgb(0 0 0 / 0.35);
 }
 
+/* Put away: the glaze goes with the rest of the page, because a glaze over a
+   picture nobody is reading over is just a picture with something on it. The
+   shadow stays — the mark and the eye are still standing on a photograph. */
+.services-wall-page.services-bare {
+  background: none;
+}
+
 /* Over a photograph the muted greys stop being muted and start being
    illegible: they were chosen against one flat colour. The hierarchy is kept
    by thinning the text colour instead, which is the window's own contrast in

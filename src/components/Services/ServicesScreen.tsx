@@ -8,7 +8,7 @@ import {
 } from "react";
 import { open as openExternal } from "@tauri-apps/plugin-shell";
 import { FigyMark } from "../Shared/FigyMark";
-import { ArrowLeft, Undo2 } from "lucide-react";
+import { ArrowLeft, Eye, EyeOff, Undo2 } from "lucide-react";
 import { OverlayPortal } from "../Overlay/OverlayPortal";
 import { OVERLAY_Z_MAX } from "../../services/overlay-stack";
 import {
@@ -131,8 +131,32 @@ export function ServicesScreen({
    */
   const bodyRef = useRef<HTMLDivElement>(null);
 
+  /**
+   * Everything but the mark put away, so the picture can be looked at.
+   *
+   * A wallpaper is a thing somebody chose, and this screen covers most of it
+   * with the list it exists to show. The eye is the way to see what is behind
+   * — one click, nothing else moved, and the mark and the eye stay where they
+   * were so there is no question of how to come back.
+   */
+  const [bare, setBare] = useState(false);
+
   const onKeyDown = useCallback(
     (event: React.KeyboardEvent) => {
+      /*
+        With the page bare, Escape is for the thing that was just done:
+        putting the list away is the nearest change to undo, and leaving the
+        screen entirely from a window showing nothing but a photograph would
+        be a second surprise on top of the first.
+      */
+      if (bare) {
+        if (event.key !== "Escape") return;
+        event.preventDefault();
+        event.stopPropagation();
+        setBare(false);
+        return;
+      }
+
       /*
         Escape goes back to the primary, and only when there is one. On a
         first run there is nothing behind this screen, so a dismissal would
@@ -165,7 +189,7 @@ export function ServicesScreen({
       setFocused(next.id);
       gridRef.current?.querySelector<HTMLElement>(`[data-service="${next.id}"]`)?.focus();
     },
-    [focused, options, onDismiss]
+    [bare, focused, options, onDismiss]
   );
 
   /*
@@ -223,6 +247,13 @@ export function ServicesScreen({
     };
   }, [address, asModal]);
 
+  /* The eye goes with the picture, so the page cannot be left put away with
+     nothing to put it back — another window clearing the wallpaper clears
+     this too. */
+  useEffect(() => {
+    if (!wallpaper) setBare(false);
+  }, [wallpaper]);
+
   const body = (
     <div
       ref={bodyRef}
@@ -236,8 +267,9 @@ export function ServicesScreen({
           : `h-full overflow-y-auto focus:outline-none ${
               /* With a picture behind it the page is the window's colour
                  thinned, so the picture reads as a background and the text on
-                 it keeps its contrast. */
-              wallpaper ? "services-wall-page" : "bg-ft-bg"
+                 it keeps its contrast — and with the page bare, not even
+                 that: what is left is the picture, the mark and the eye. */
+              wallpaper ? `services-wall-page${bare ? " services-bare" : ""}` : "bg-ft-bg"
             }`
       }
       style={asModal ? { maxHeight: "min(78vh, 760px)" } : undefined}
@@ -253,31 +285,52 @@ export function ServicesScreen({
             : "mx-auto w-full max-w-[940px] px-10 py-14"
         }
       >
-        <header className="mb-10 flex items-end justify-between gap-6">
+        <header className={`flex items-end justify-between gap-6 ${bare ? "" : "mb-10"}`}>
           <div className="min-w-0">
-            <div className="mb-4 flex items-center gap-2">
+            <div className={`flex items-center gap-2 ${bare ? "" : "mb-4"}`}>
               <FigyMark size={18} />
               <span className="text-[12px] font-semibold tracking-tight text-ft-text-secondary">
                 Figylo
               </span>
+              {/*
+                Only with a picture to look at. With none, putting the screen
+                away leaves a window showing a colour, which is not something
+                anybody wants a button for.
+              */}
+              {wallpaper && (
+                <button
+                  type="button"
+                  onClick={() => setBare(!bare)}
+                  aria-pressed={bare}
+                  aria-label={bare ? "Show the services" : "Hide the services and show the picture"}
+                  title={bare ? "Show the services" : "Hide the services and show the picture"}
+                  className="services-chip ml-1 flex h-[22px] w-[22px] items-center justify-center rounded-md border border-ft-border-subtle text-ft-text-secondary transition-colors hover:border-ft-border hover:bg-ft-surface hover:text-ft-text focus:outline-none focus-visible:ring-2 focus-visible:ring-ft-accent"
+                >
+                  {bare ? <EyeOff size={12} /> : <Eye size={12} />}
+                </button>
+              )}
             </div>
-            {/*
-              A heading, not a greeting. The screen's job is to make seven
-              programs visible, so it names what is being chosen rather than
-              saying hello — which also keeps it from reading like an
-              onboarding step on the four-hundredth launch.
-            */}
-            <h1 className="text-[27px] font-semibold leading-tight tracking-[-0.02em] text-ft-text">
-              Services
-            </h1>
-            <p className="mt-1.5 text-[13px] leading-relaxed text-ft-text-muted">
-              {current
-                ? "Open one in a window. Set a primary from its title bar to have it fill this one."
-                : "Open one in a window. Set a primary from its title bar to have it fill this one — until then, this is what the window shows."}
-            </p>
+            {!bare && (
+              <>
+                {/*
+                  A heading, not a greeting. The screen's job is to make seven
+                  programs visible, so it names what is being chosen rather than
+                  saying hello — which also keeps it from reading like an
+                  onboarding step on the four-hundredth launch.
+                */}
+                <h1 className="text-[27px] font-semibold leading-tight tracking-[-0.02em] text-ft-text">
+                  Services
+                </h1>
+                <p className="mt-1.5 text-[13px] leading-relaxed text-ft-text-muted">
+                  {current
+                    ? "Open one in a window. Set a primary from its title bar to have it fill this one."
+                    : "Open one in a window. Set a primary from its title bar to have it fill this one — until then, this is what the window shows."}
+                </p>
+              </>
+            )}
           </div>
 
-          {current && (
+          {!bare && current && (
             <div className="flex shrink-0 items-center gap-2">
               {/*
                 Undo the primary. It is a choice, and a choice with no way back
@@ -319,96 +372,98 @@ export function ServicesScreen({
           are seven parts of one app; `gap-px` over the grid's own background
           is what draws the rule between them.
         */}
-        <div
-          ref={gridRef}
-          className="services-grid grid grid-cols-1 gap-px overflow-hidden rounded-xl border border-ft-border-subtle bg-ft-border-subtle sm:grid-cols-2 lg:grid-cols-3"
-        >
-          {options.map((def) => {
-            const isCurrent = def.id === current;
-            const isOpen = openIds.has(def.id);
-            const shortcut = serviceShortcut(def);
-            const Icon = def.icon;
-
-            return (
-              <button
-                key={def.id}
-                type="button"
-                data-service={def.id}
-                /* With nothing focused the first card is the way in,
-                   so Tab still reaches the grid in one press. */
-                tabIndex={def.id === (focused ?? options[0].id) ? 0 : -1}
-                onFocus={() => setFocused(def.id)}
-                onClick={() => onOpen(def.id)}
-                title={def.tagline}
-                style={{ "--svc": def.accent } as CSSProperties}
-                className="services-card group relative flex min-h-[172px] flex-col items-start bg-ft-bg p-5 text-left transition-colors duration-150 hover:bg-ft-surface focus:outline-none focus-visible:z-10 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ft-accent"
-              >
-                {/*
-                  The accent arrives on hover and nowhere else. Seven cards
-                  each holding a saturated tile is a colour chart; one at a
-                  time is a pointer.
-                */}
-                <span className="services-card-icon mb-4 flex h-10 w-10 items-center justify-center rounded-[10px] border border-ft-border-subtle text-ft-text-secondary transition-colors duration-150 group-hover:border-[var(--svc)] group-hover:text-[var(--svc)] group-focus-visible:border-[var(--svc)] group-focus-visible:text-[var(--svc)]">
-                  {def.image ? (
-                    <img src={def.image} alt="" className="h-[19px] w-[19px]" />
-                  ) : (
-                    <Icon size={18} />
-                  )}
-                </span>
-
-                <span className="mb-1.5 flex w-full items-center gap-2">
-                  <span className="truncate text-[13.5px] font-medium text-ft-text">
-                    {def.name}
+        {!bare && (
+          <div
+            ref={gridRef}
+            className="services-grid grid grid-cols-1 gap-px overflow-hidden rounded-xl border border-ft-border-subtle bg-ft-border-subtle sm:grid-cols-2 lg:grid-cols-3"
+          >
+            {options.map((def) => {
+              const isCurrent = def.id === current;
+              const isOpen = openIds.has(def.id);
+              const shortcut = serviceShortcut(def);
+              const Icon = def.icon;
+  
+              return (
+                <button
+                  key={def.id}
+                  type="button"
+                  data-service={def.id}
+                  /* With nothing focused the first card is the way in,
+                     so Tab still reaches the grid in one press. */
+                  tabIndex={def.id === (focused ?? options[0].id) ? 0 : -1}
+                  onFocus={() => setFocused(def.id)}
+                  onClick={() => onOpen(def.id)}
+                  title={def.tagline}
+                  style={{ "--svc": def.accent } as CSSProperties}
+                  className="services-card group relative flex min-h-[172px] flex-col items-start bg-ft-bg p-5 text-left transition-colors duration-150 hover:bg-ft-surface focus:outline-none focus-visible:z-10 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ft-accent"
+                >
+                  {/*
+                    The accent arrives on hover and nowhere else. Seven cards
+                    each holding a saturated tile is a colour chart; one at a
+                    time is a pointer.
+                  */}
+                  <span className="services-card-icon mb-4 flex h-10 w-10 items-center justify-center rounded-[10px] border border-ft-border-subtle text-ft-text-secondary transition-colors duration-150 group-hover:border-[var(--svc)] group-hover:text-[var(--svc)] group-focus-visible:border-[var(--svc)] group-focus-visible:text-[var(--svc)]">
+                    {def.image ? (
+                      <img src={def.image} alt="" className="h-[19px] w-[19px]" />
+                    ) : (
+                      <Icon size={18} />
+                    )}
                   </span>
-                  {def.badge && (
-                    <span className="shrink-0 rounded-full border border-ft-border-subtle px-1.5 py-px text-[9px] font-medium uppercase tracking-wide text-ft-text-muted">
-                      {def.badge}
+  
+                  <span className="mb-1.5 flex w-full items-center gap-2">
+                    <span className="truncate text-[13.5px] font-medium text-ft-text">
+                      {def.name}
                     </span>
-                  )}
-                </span>
-
-                <p className="line-clamp-2 text-[12px] leading-[1.5] text-ft-text-muted">
-                  {def.tagline}
-                </p>
-
-                {/*
-                  The footer holds whichever single fact is worth saying, and
-                  the chord otherwise — which is what this screen is quietly
-                  teaching, so it is what shows when there is no news. It
-                  fades in on hover, so seven rows of key caps are not the
-                  first thing the page says.
-                */}
-                <span className="mt-auto flex h-[18px] w-full items-center gap-1.5 pt-4">
-                  {isCurrent ? (
-                    <span className="flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-wide text-ft-text-secondary">
-                      <span
-                        className="h-1.5 w-1.5 rounded-full"
-                        style={{ backgroundColor: def.accent }}
-                      />
-                      Primary
-                    </span>
-                  ) : isOpen ? (
-                    <span className="flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-wide text-ft-text-muted">
-                      <span className="h-1.5 w-1.5 rounded-full bg-ft-text-muted" />
-                      Open
-                    </span>
-                  ) : shortcut ? (
-                    <span className="flex items-center gap-1 opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100">
-                      {keys(shortcut).map((key) => (
-                        <kbd
-                          key={key}
-                          className="rounded border border-ft-border-subtle px-1.5 py-px font-sans text-[9.5px] text-ft-text-muted"
-                        >
-                          {key}
-                        </kbd>
-                      ))}
-                    </span>
-                  ) : null}
-                </span>
-              </button>
-            );
-          })}
-        </div>
+                    {def.badge && (
+                      <span className="shrink-0 rounded-full border border-ft-border-subtle px-1.5 py-px text-[9px] font-medium uppercase tracking-wide text-ft-text-muted">
+                        {def.badge}
+                      </span>
+                    )}
+                  </span>
+  
+                  <p className="line-clamp-2 text-[12px] leading-[1.5] text-ft-text-muted">
+                    {def.tagline}
+                  </p>
+  
+                  {/*
+                    The footer holds whichever single fact is worth saying, and
+                    the chord otherwise — which is what this screen is quietly
+                    teaching, so it is what shows when there is no news. It
+                    fades in on hover, so seven rows of key caps are not the
+                    first thing the page says.
+                  */}
+                  <span className="mt-auto flex h-[18px] w-full items-center gap-1.5 pt-4">
+                    {isCurrent ? (
+                      <span className="flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-wide text-ft-text-secondary">
+                        <span
+                          className="h-1.5 w-1.5 rounded-full"
+                          style={{ backgroundColor: def.accent }}
+                        />
+                        Primary
+                      </span>
+                    ) : isOpen ? (
+                      <span className="flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-wide text-ft-text-muted">
+                        <span className="h-1.5 w-1.5 rounded-full bg-ft-text-muted" />
+                        Open
+                      </span>
+                    ) : shortcut ? (
+                      <span className="flex items-center gap-1 opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100">
+                        {keys(shortcut).map((key) => (
+                          <kbd
+                            key={key}
+                            className="rounded border border-ft-border-subtle px-1.5 py-px font-sans text-[9.5px] text-ft-text-muted"
+                          >
+                            {key}
+                          </kbd>
+                        ))}
+                      </span>
+                    ) : null}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         {/*
           The footer belongs to the page, not to the modal.
@@ -418,7 +473,7 @@ export function ServicesScreen({
           window opens on, with nothing behind it, it is the one surface this
           app has that can say whose it is.
         */}
-        {!asModal && (
+        {!asModal && !bare && (
           <footer className="mt-10 flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-t border-ft-border-subtle pt-6 text-[11.5px] text-ft-text-muted">
             <span>
               © {currentYear()} <SiteLink href={AUTHOR_URL}>{AUTHOR}</SiteLink>
