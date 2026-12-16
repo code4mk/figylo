@@ -315,7 +315,12 @@ export function AddEntryDialog({
           />
         </div>
 
-        <div id="auth-way-panel" role="tabpanel" aria-labelledby={`auth-way-${mode}`}>
+        <div
+          id="auth-way-panel"
+          className="auth-way-panel"
+          role="tabpanel"
+          aria-labelledby={`auth-way-${mode}`}
+        >
         {mode === "scan" ? (
           <div className="auth-scan">
             <div className="auth-scan-actions">
