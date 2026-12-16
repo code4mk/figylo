@@ -21,7 +21,7 @@
 import { useEffect, useState } from "react";
 import { open as openFile } from "@tauri-apps/plugin-dialog";
 import { emit, listen } from "@tauri-apps/api/event";
-import { Image, Loader2, ScanLine } from "lucide-react";
+import { Image, Keyboard, Link2, Loader2, ScanLine } from "lucide-react";
 import { Field, Select, type Choice } from "../FigyCode/FigyFields";
 import * as vault from "../../services/auth/client";
 import { SCAN_AIM, SCAN_FOUND, SCAN_GONE } from "./ScanViewfinder";
@@ -64,6 +64,27 @@ const ALGORITHMS: Choice<AuthAlgorithm>[] = [
   { value: "SHA1", label: "SHA-1", hint: "What almost every site uses" },
   { value: "SHA256", label: "SHA-256" },
   { value: "SHA512", label: "SHA-512" },
+];
+
+const WAYS = [
+  {
+    id: "scan" as const,
+    icon: ScanLine,
+    name: "Scan a QR code",
+    when: "It is on screen now",
+  },
+  {
+    id: "link" as const,
+    icon: Link2,
+    name: "Paste a link",
+    when: "From “can’t scan?”",
+  },
+  {
+    id: "fields" as const,
+    icon: Keyboard,
+    name: "Type it in",
+    when: "A secret and no link",
+  },
 ];
 
 const DIGITS: Choice<string>[] = [
@@ -246,31 +267,42 @@ export function AddEntryDialog({
       >
         <h2 className="auth-dialog-title">Add an account</h2>
 
-        <div className="auth-tabs" role="tablist">
-          <button
-            role="tab"
-            aria-selected={mode === "scan"}
-            className={`auth-tab ${mode === "scan" ? "on" : ""}`}
-            onClick={() => setMode("scan")}
-          >
-            Scan a QR code
-          </button>
-          <button
-            role="tab"
-            aria-selected={mode === "link"}
-            className={`auth-tab ${mode === "link" ? "on" : ""}`}
-            onClick={() => setMode("link")}
-          >
-            Paste a link
-          </button>
-          <button
-            role="tab"
-            aria-selected={mode === "fields"}
-            className={`auth-tab ${mode === "fields" ? "on" : ""}`}
-            onClick={() => setMode("fields")}
-          >
-            Type it in
-          </button>
+        {/*
+          Three ways in, each with a word for what you do and a word for when
+          it is the right one — "Paste a link" alone does not say which link,
+          and somebody who has never enrolled an account before is reading
+          these three for the first time at the moment they must choose.
+        */}
+        <div className="auth-ways" role="tablist" aria-label="How to add it">
+          {WAYS.map((way, index) => (
+            <button
+              key={way.id}
+              role="tab"
+              id={`auth-way-${way.id}`}
+              aria-selected={mode === way.id}
+              aria-controls="auth-way-panel"
+              /*
+                One stop for the whole set, as a tablist should be: Tab moves
+                past it, arrows move within it. Three separate tab stops meant
+                three presses to get out of a control holding one choice.
+              */
+              tabIndex={mode === way.id ? 0 : -1}
+              className={`auth-way ${mode === way.id ? "on" : ""}`}
+              onClick={() => setMode(way.id)}
+              onKeyDown={(e) => {
+                const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+                if (step === 0) return;
+                e.preventDefault();
+                const next = WAYS[(index + step + WAYS.length) % WAYS.length];
+                setMode(next.id);
+                document.getElementById(`auth-way-${next.id}`)?.focus();
+              }}
+            >
+              <way.icon size={15} />
+              <span className="auth-way-name">{way.name}</span>
+              <span className="auth-way-when">{way.when}</span>
+            </button>
+          ))}
         </div>
 
         <div className="auth-dialog-row">
@@ -283,6 +315,7 @@ export function AddEntryDialog({
           />
         </div>
 
+        <div id="auth-way-panel" role="tabpanel" aria-labelledby={`auth-way-${mode}`}>
         {mode === "scan" ? (
           <div className="auth-scan">
             <div className="auth-scan-actions">
@@ -463,6 +496,8 @@ export function AddEntryDialog({
             )}
           </>
         )}
+
+        </div>
 
         {error && (
           <p className="auth-dialog-error" role="alert">
