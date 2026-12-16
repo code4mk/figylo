@@ -143,8 +143,20 @@ getrandom = "0.3"
 # thing in the app that needs to read one. Already in the tree under `hyper`,
 # which `reqwest` brings; named here because this uses it directly.
 httpdate = "1"
+
+# Reading a setup QR out of a screenshot, for Figy Auth's import.
+#
+# `image` is cut down to PNG, JPEG and WebP: those are what a screenshot tool
+# or a phone produces, and the full default set drags in AVIF, TIFF, DDS and a
+# dozen more decoders to parse a square of black and white. `rqrr` is told not
+# to pull its own copy of `image` for the same reason.
+#
+# Decoding only. Nothing here writes a QR — `qrcode` does that, and the two do
+# not meet.
+rqrr = { version = "0.11", default-features = false }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 chacha20poly1305 = "0.11"
-qrcode = { version = "0.15", default-features = false, features = ["svg"] }
+qrcode = { version = "0.15", default-features = false, features = ["svg", "image"] }
 
 tree-sitter = "0.27.2"
 tree-sitter-rust = "0.24.2"

@@ -155,7 +155,7 @@ export function TransferDialog({
               <p className="auth-field-hint">
                 {file
                   ? `Reading ${file.split("/").pop()}. Nothing is sent anywhere, and the file is opened by Figy Auth rather than by this window.`
-                  : "Whatever this is, it is read here and never sent anywhere. Delete the export afterwards — it holds the secrets in the clear."}
+                  : "Paste an export, or open a file — including a screenshot of a setup QR code. Nothing is sent anywhere. Delete the export afterwards; it holds the secrets in the clear."}
               </p>
             </div>
 
@@ -214,7 +214,12 @@ export function TransferDialog({
                       () =>
                         openFile({
                           multiple: false,
-                          filters: [{ name: "Exports", extensions: ["json", "txt"] }],
+                          filters: [
+                            {
+                              name: "Exports and QR screenshots",
+                              extensions: ["json", "txt", "png", "jpg", "jpeg", "webp"],
+                            },
+                          ],
                         }),
                       (chosen) => {
                         if (typeof chosen === "string") {
@@ -226,7 +231,7 @@ export function TransferDialog({
                     )
                   }
                 >
-                  <Upload size={13} /> Open a file
+                  <Upload size={13} /> Open a file or screenshot
                 </button>
               )}
               <span className="auth-card-spacer" />

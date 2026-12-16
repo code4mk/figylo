@@ -284,8 +284,16 @@ without being asked.
 - [ ] A second, encrypted vault file beside the plain one, for the factors that
       should not be stored this way — a second `VaultState`, not a change to
       this one
-- [ ] QR from an image file or a screen capture (`rqrr` + a capture path —
-      weigh the dependency when there is a person asking)
+- [x] QR from an image file. `rqrr` fed greyscale pixels directly rather than
+      through its `image` feature, which would have tied the two crates'
+      versions together; `image` itself is cut to PNG, JPEG and WebP
+- [x] Every QR in the picture, not the first — so a screenshot with two codes
+      on it is two accounts, through the file-of-links path the importer
+      already had. A Google export QR works for free: it decodes to an
+      `otpauth-migration://` link
+- [ ] QR from a **screen capture**. Still gated: that is a platform permission
+      and a capture path per OS, where reading a file somebody already saved
+      is a decoder and nothing else
 - [ ] Sync. Not without end-to-end encryption the server cannot undo, and not
       without its own document
 

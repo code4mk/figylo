@@ -19,7 +19,7 @@ use tauri::{AppHandle, State};
 
 use crate::vault::model::{Algorithm, Code, Event, Kind, Snapshot};
 use crate::vault::queries::{self, NewAccount};
-use crate::vault::{export, import, now_ms, rank, uri, VaultResult, VaultState};
+use crate::vault::{export, import, now_ms, rank, scan, uri, VaultResult, VaultState};
 
 /// Everything the window needs to draw itself.
 #[tauri::command(async)]
@@ -345,11 +345,18 @@ pub struct ImportRow {
 /// authenticator is a file full of secrets, and there is no reason for it to
 /// pass through the webview on its way to a parser that lives in Rust.
 fn source(text: &str, path: Option<&str>) -> VaultResult<String> {
-    match path {
-        Some(path) => std::fs::read_to_string(path)
-            .map_err(|_| "That file could not be read.".to_string()),
-        None => Ok(text.to_string()),
+    let Some(path) = path else {
+        return Ok(text.to_string());
+    };
+
+    // A picture is a screenshot of a setup QR, which decodes to the same
+    // links a text export holds — so it becomes text here and everything
+    // downstream is unchanged.
+    let path = std::path::Path::new(path);
+    if scan::is_picture(path) {
+        return scan::read(path);
     }
+    std::fs::read_to_string(path).map_err(|_| "That file could not be read.".to_string())
 }
 
 #[tauri::command(async)]
