@@ -19,6 +19,8 @@ import {
 } from "../../services/catalog";
 import { keys } from "../../services/shortcuts";
 import { AUTHOR, AUTHOR_URL, SITE_URL, currentYear } from "../../services/site";
+import { loadBackground } from "../../services/background";
+import { useSettingsStore } from "../../stores/settingsStore";
 
 /**
  * The screen every launch opens on: everything this app can be.
@@ -191,6 +193,36 @@ export function ServicesScreen({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  /**
+   * The wallpaper, and only here.
+   *
+   * This screen is the window's own page, so it is the one surface a picture
+   * can sit behind without getting between anybody and their work — which is
+   * also why the modal form goes without: raised over something being used, a
+   * picker is in the way already.
+   *
+   * The picture comes off disk; what settings hold is the address it was
+   * downloaded from. See `services/background`.
+   */
+  const address = useSettingsStore((state) => state.settings.backgroundImage);
+  const [wallpaper, setWallpaper] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (asModal || !address) {
+      setWallpaper(null);
+      return;
+    }
+    let live = true;
+    loadBackground(address)
+      .then((image) => {
+        if (live) setWallpaper(image);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [address, asModal]);
+
   const body = (
     <div
       ref={bodyRef}
@@ -201,7 +233,12 @@ export function ServicesScreen({
            screen is a worse answer than the ring this change removed. */
         asModal
           ? "w-full max-w-[940px] overflow-y-auto rounded-2xl border border-ft-border bg-ft-bg shadow-2xl focus:outline-none"
-          : "h-full overflow-y-auto bg-ft-bg focus:outline-none"
+          : `h-full overflow-y-auto focus:outline-none ${
+              /* With a picture behind it the page is the window's colour
+                 thinned, so the picture reads as a background and the text on
+                 it keeps its contrast. */
+              wallpaper ? "services-wall-page" : "bg-ft-bg"
+            }`
       }
       style={asModal ? { maxHeight: "min(78vh, 760px)" } : undefined}
       role={asModal ? "dialog" : undefined}
@@ -304,7 +341,7 @@ export function ServicesScreen({
                 onClick={() => onOpen(def.id)}
                 title={def.tagline}
                 style={{ "--svc": def.accent } as CSSProperties}
-                className="group relative flex min-h-[172px] flex-col items-start bg-ft-bg p-5 text-left transition-colors duration-150 hover:bg-ft-surface focus:outline-none focus-visible:z-10 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ft-accent"
+                className="services-card group relative flex min-h-[172px] flex-col items-start bg-ft-bg p-5 text-left transition-colors duration-150 hover:bg-ft-surface focus:outline-none focus-visible:z-10 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ft-accent"
               >
                 {/*
                   The accent arrives on hover and nowhere else. Seven cards
@@ -393,7 +430,14 @@ export function ServicesScreen({
     </div>
   );
 
-  if (!asModal) return body;
+  if (!asModal) {
+    if (!wallpaper) return body;
+    return (
+      <div className="services-wall" style={{ backgroundImage: `url("${wallpaper}")` }}>
+        {body}
+      </div>
+    );
+  }
 
   return (
     <OverlayPortal>

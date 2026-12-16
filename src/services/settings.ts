@@ -18,6 +18,13 @@ export interface Settings {
   lastUpdateCheck: number | null;
   /** Version the user dismissed, so the same update doesn't nag every launch. */
   dismissedVersion: string | null;
+  /**
+   * Where the welcome screen's picture came from, or null for no picture.
+   *
+   * The address, not the picture: the bytes are kept by the backend, and this
+   * is what says which one is in use and where to get it again.
+   */
+  backgroundImage: string | null;
 }
 
 /**
@@ -51,6 +58,7 @@ const DEFAULT_SETTINGS: Settings = {
   updateChannel: "stable",
   lastUpdateCheck: null,
   dismissedVersion: null,
+  backgroundImage: null,
 };
 
 /**

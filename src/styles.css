@@ -22847,3 +22847,42 @@ a.figy-view-page-url:hover {
 .light .auth-resync {
   background: rgba(0, 0, 0, 0.03);
 }
+
+/* ─── The welcome screen's picture ──────────────────────────────────────────
+
+   The picture is the whole backdrop; the page over it is the window's own
+   colour thinned, rather than a dark wash, so a light window stays light and
+   nothing on the page loses contrast against what happens to be in the
+   photograph. The cards are thinner still, which is what makes them read as
+   sitting on the picture rather than hiding it.
+   ──────────────────────────────────────────────────────────────────────────── */
+
+.services-wall {
+  height: 100%;
+  background-position: center;
+  background-size: cover;
+  background-repeat: no-repeat;
+}
+
+.services-wall-page {
+  background: rgb(var(--ft-bg-rgb) / 0.78);
+}
+
+.services-wall-page .services-card {
+  background: rgb(var(--ft-bg-rgb) / 0.6);
+}
+
+.services-wall-page .services-card:hover {
+  background: rgb(var(--ft-bg-rgb) / 0.82);
+}
+
+/* The one in use, in its settings page. A strip rather than the whole
+   picture: it is there to say which picture, not to be looked at. */
+.wallpaper-preview {
+  height: 128px;
+  border: 1px solid var(--ft-border-subtle);
+  border-radius: 9px;
+  background-position: center;
+  background-size: cover;
+  background-repeat: no-repeat;
+}

@@ -38,6 +38,7 @@ import {
   Loader2,
   ArrowUpCircle,
   ExternalLink,
+  Image as ImageIcon,
 } from "lucide-react";
 import { open as openExternal } from "@tauri-apps/plugin-shell";
 import { invoke } from "@tauri-apps/api/core";
@@ -59,6 +60,12 @@ import {
   OH_MY_ZSH_SUPPORTED,
 } from "../../services/platform";
 import { MOD, SHORTCUTS, keys } from "../../services/shortcuts";
+import {
+  DEFAULT_BACKGROUNDS,
+  clearBackground,
+  loadBackground,
+  saveBackground,
+} from "../../services/background";
 import {
   checkForUpdates,
   getCurrentVersion,
@@ -99,7 +106,7 @@ export type SettingsScope = "app" | "terminal";
  * is for.
  */
 const SCOPE_TABS: Record<SettingsScope, SettingsTab[]> = {
-  app: ["general", "shortcuts", "updates"],
+  app: ["general", "background", "shortcuts", "updates"],
   terminal: ["terminal", "theme", "specs"],
 };
 
@@ -111,6 +118,7 @@ interface ShellCommandOutput {
 
 export type SettingsTab =
   | "general"
+  | "background"
   | "terminal"
   | "theme"
   | "shortcuts"
@@ -133,6 +141,13 @@ const PAGES: Record<SettingsTab, SettingsPage<SettingsTab>> = {
     label: "General",
     icon: Eye,
     blurb: "How the app looks, everywhere.",
+  },
+  background: {
+    id: "background",
+    group: "Figylo",
+    label: "Background",
+    icon: ImageIcon,
+    blurb: "The picture behind the welcome screen.",
   },
   shortcuts: {
     id: "shortcuts",
@@ -189,6 +204,13 @@ const INDEX: SettingsEntry<SettingsTab>[] = [
     label: "Appearance",
     anchor: "general.theme",
     words: "dark light mode theme colour color appearance night day",
+  },
+  {
+    tab: "background",
+    label: "Background picture",
+    anchor: "background.image",
+    words:
+      "background wallpaper picture image photo welcome screen home url address jade crane hero",
   },
   {
     tab: "terminal",
@@ -602,6 +624,13 @@ source "${resolvedPath}"`, `${home}/.zshrc`],
                   {activeTab === "general" && (
                     <GeneralTab theme={theme} setTheme={setTheme} section={section} />
                   )}
+                  {activeTab === "background" && (
+                    <BackgroundTab
+                      settings={settings}
+                      updateSettings={updateSettings}
+                      section={section}
+                    />
+                  )}
                   {activeTab === "terminal" && (
                     <TerminalTab
                       settings={settings}
@@ -700,6 +729,142 @@ function GeneralTab({
         </Row>
       </div>
     </div>
+  );
+}
+
+/* ---------- Background ---------- */
+
+/**
+ * The picture behind the welcome screen.
+ *
+ * Saving is work that goes out to the network and can fail — the picture is
+ * downloaded and kept rather than fetched at every launch, see
+ * `services/background` — so this page says what went wrong with the address
+ * somebody typed rather than only that something did.
+ */
+function BackgroundTab({
+  settings,
+  updateSettings,
+  section,
+}: {
+  settings: SettingsType;
+  updateSettings: (partial: Partial<SettingsType>) => void;
+  section: Section;
+}) {
+  const current = settings.backgroundImage;
+  const [address, setAddress] = useState(current ?? "");
+  const [image, setImage] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (!current) {
+      setImage(null);
+      return;
+    }
+    let live = true;
+    loadBackground(current)
+      .then((stored) => {
+        if (live) setImage(stored);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [current]);
+
+  async function apply(url: string) {
+    setSaving(true);
+    setError("");
+    try {
+      setImage(await saveBackground(url));
+      setAddress(url);
+      updateSettings({ backgroundImage: url });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "That picture could not be saved.");
+    }
+    setSaving(false);
+  }
+
+  async function remove() {
+    try {
+      await clearBackground();
+    } catch {}
+    setImage(null);
+    setAddress("");
+    setError("");
+    updateSettings({ backgroundImage: null });
+  }
+
+  return (
+    <>
+      <div {...section("background.image", true)}>
+        {image ? (
+          <div
+            className="wallpaper-preview"
+            style={{ backgroundImage: `url("${image}")` }}
+            role="img"
+            aria-label="The picture the welcome screen is showing"
+          />
+        ) : (
+          <div className="figy-empty">
+            No picture — the welcome screen shows the window&rsquo;s own colour.
+          </div>
+        )}
+
+        <div className="figy-form">
+          <Field
+            label="Picture address"
+            value={address}
+            onChange={(value) => {
+              setAddress(value);
+              setError("");
+            }}
+            onSubmit={() => apply(address)}
+            placeholder="https://raw.githubusercontent.com/…/wallpaper.webp"
+            hint="A PNG, JPEG, WebP, AVIF, GIF or BMP on the web. Saving downloads it and keeps the file, so the welcome screen draws it at launch and with no connection at all. A GitHub page address is turned into the file behind it."
+            note={error || undefined}
+          />
+        </div>
+
+        <div className="figy-rule-add">
+          <button
+            type="button"
+            className="figy-button primary"
+            onClick={() => apply(address)}
+            disabled={saving || !address.trim()}
+          >
+            {saving ? (
+              <Loader2 size={12} className="animate-spin" />
+            ) : (
+              <Download size={12} />
+            )}
+            Save
+          </button>
+          {image && (
+            <button type="button" className="figy-button" onClick={remove} disabled={saving}>
+              <Trash2 size={11} />
+              Remove
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div {...section("background.picks")}>
+        <SectionHead
+          title="Shipped with Figylo"
+          hint="Wallpapers from the Omarchy themes they were drawn for. Picking one downloads it, the same as an address of your own."
+        />
+        <PickList
+          items={DEFAULT_BACKGROUNDS.map((pick) => pick.label)}
+          current={DEFAULT_BACKGROUNDS.find((pick) => pick.url === current)?.label ?? ""}
+          onPick={(label) => {
+            const pick = DEFAULT_BACKGROUNDS.find((entry) => entry.label === label);
+            if (pick) apply(pick.url);
+          }}
+        />
+      </div>
+    </>
   );
 }
 
@@ -932,8 +1097,8 @@ function ThemeTab({
           {customThemes.length > 0 && (
             <>
               <SectionHead title={`Yours (${customThemes.length})`} />
-              <ThemeList
-                themes={customThemes}
+              <PickList
+                items={customThemes}
                 current={isCustomTheme ? "" : zshTheme}
                 badge="custom"
                 onPick={(t) => changeZshTheme(t, true)}
@@ -942,8 +1107,8 @@ function ThemeTab({
           )}
 
           <SectionHead title={`Built in (${availableThemes.length})`} />
-          <ThemeList
-            themes={availableThemes}
+          <PickList
+            items={availableThemes}
             current={isCustomTheme ? "" : zshTheme}
             onPick={(t) => changeZshTheme(t)}
           />
@@ -953,31 +1118,31 @@ function ThemeTab({
   );
 }
 
-/** The themes, as a list of rows — one of them the one in use. */
-function ThemeList({
-  themes,
+/** Names as a list of rows, one of them the one in use. */
+function PickList({
+  items,
   current,
   badge,
   onPick,
 }: {
-  themes: string[];
+  items: string[];
   current: string;
   badge?: string;
-  onPick: (theme: string) => void;
+  onPick: (item: string) => void;
 }) {
   return (
     <div className="theme-list settings-scroll">
-      {themes.map((theme) => (
+      {items.map((item) => (
         <button
-          key={theme}
+          key={item}
           type="button"
-          className={`theme-row ${theme === current ? "on" : ""}`}
-          onClick={() => onPick(theme)}
-          aria-pressed={theme === current}
+          className={`theme-row ${item === current ? "on" : ""}`}
+          onClick={() => onPick(item)}
+          aria-pressed={item === current}
         >
-          <span className="truncate">{theme}</span>
+          <span className="truncate">{item}</span>
           {badge && <span className="figy-suggestion">{badge}</span>}
-          {theme === current && <Check size={11} className="theme-row-tick" />}
+          {item === current && <Check size={11} className="theme-row-tick" />}
         </button>
       ))}
     </div>
