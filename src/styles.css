@@ -22620,6 +22620,7 @@ html.scan-window #root {
 }
 
 .scan-frame {
+  --scan-blue: #3b82f6;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -22648,46 +22649,93 @@ html.scan-window #root {
   cursor: grabbing;
 }
 
+/* `min-width: 0` because a flex item will not shrink below its content
+   otherwise — the title pushed the close button out of a narrow frame, which
+   is the one width where somebody most wants to close it. */
 .scan-frame-title {
   flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   font-weight: 500;
 }
 
 .scan-frame-x {
   display: grid;
+  flex: none;
   place-items: center;
-  width: 20px;
-  height: 20px;
+  width: 22px;
+  height: 22px;
   border: 0;
-  border-radius: 5px;
-  background: transparent;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.14);
   color: inherit;
-  opacity: 0.65;
   cursor: pointer;
 }
 
 .scan-frame-x:hover {
-  background: rgba(255, 255, 255, 0.12);
-  opacity: 1;
+  background: #e5484d;
+  color: #fff;
 }
 
-/* The clear middle. A dashed rule marks the edge without filling it in,
-   because anything filled in is something you cannot see the QR through. */
+/*
+  The clear middle, edged with marching ants.
+
+  The dots are four gradients painted onto the edges rather than a `dashed`
+  border, because a border's dashes cannot be moved — and a still dotted
+  outline over a browser reads as part of the page, while one that crawls
+  reads as a tool pointed at it. Only the four 2px strips are painted; the
+  middle stays genuinely transparent, which is the whole point of it.
+*/
 .scan-frame-glass {
   position: relative;
   flex: 1;
   min-height: 0;
-  border: 1px dashed rgba(255, 255, 255, 0.5);
-  border-left-width: 2px;
-  border-right-width: 2px;
-  background: transparent;
+  background-image:
+    repeating-linear-gradient(90deg, var(--scan-blue) 0 4px, transparent 4px 10px),
+    repeating-linear-gradient(90deg, var(--scan-blue) 0 4px, transparent 4px 10px),
+    repeating-linear-gradient(0deg, var(--scan-blue) 0 4px, transparent 4px 10px),
+    repeating-linear-gradient(0deg, var(--scan-blue) 0 4px, transparent 4px 10px);
+  background-size:
+    100% 2px,
+    100% 2px,
+    2px 100%,
+    2px 100%;
+  background-position:
+    0 0,
+    0 100%,
+    0 0,
+    100% 0;
+  background-repeat: no-repeat;
+  animation: scan-ants 0.7s linear infinite;
+}
+
+/* One dot's travel per cycle, each edge in the direction that makes the four
+   of them read as a single loop going clockwise. */
+@keyframes scan-ants {
+  to {
+    background-position:
+      10px 0,
+      -10px 100%,
+      0 -10px,
+      100% 10px;
+  }
+}
+
+/* Movement at the edge of vision is exactly what some people have asked the
+   system to stop doing. The dots stay; only the crawl goes. */
+@media (prefers-reduced-motion: reduce) {
+  .scan-frame-glass {
+    animation: none;
+  }
 }
 
 .scan-corner {
   position: absolute;
   width: 18px;
   height: 18px;
-  border: 2px solid var(--ft-accent, #4c8dff);
+  border: 2px solid var(--scan-blue);
 }
 
 .scan-corner.tl {
@@ -22738,18 +22786,23 @@ html.scan-window #root {
 
 .scan-frame-hint {
   flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   opacity: 0.6;
   font-size: 10.5px;
 }
 
 .scan-frame-go {
   display: inline-flex;
+  flex: none;
   align-items: center;
   gap: 5px;
   padding: 4px 11px;
   border: 0;
   border-radius: 6px;
-  background: var(--ft-accent, #4c8dff);
+  background: var(--scan-blue);
   color: #fff;
   font-size: 11.5px;
   font-weight: 500;

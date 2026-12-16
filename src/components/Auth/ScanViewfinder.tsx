@@ -96,9 +96,14 @@ export function ScanViewfinder() {
       <div className="scan-frame-bar" data-tauri-drag-region>
         <ScanLine size={13} />
         <span className="scan-frame-title" data-tauri-drag-region>
-          Put the QR code in the frame
+          Frame the QR code
         </span>
-        <button className="scan-frame-x" onClick={close} aria-label="Cancel">
+        <button
+          className="scan-frame-x"
+          onClick={close}
+          title="Close the scanner (Esc)"
+          aria-label="Close the scanner"
+        >
           <X size={13} />
         </button>
       </div>
@@ -116,7 +121,7 @@ export function ScanViewfinder() {
       </div>
 
       <div className="scan-frame-foot">
-        <span className="scan-frame-hint">Drag to move · edges resize · stays on top</span>
+        <span className="scan-frame-hint">Drag to move · edges resize</span>
         <button
           className="scan-frame-go"
           onClick={() => void look()}
