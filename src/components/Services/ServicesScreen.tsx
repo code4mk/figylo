@@ -289,7 +289,7 @@ export function ServicesScreen({
                   type="button"
                   onClick={onRemovePrimary}
                   title={`${service(current).name} stops filling the window`}
-                  className="flex items-center gap-2 rounded-lg border border-ft-border-subtle px-3 py-2 text-[12px] text-ft-text-secondary transition-colors hover:border-ft-border hover:bg-ft-surface hover:text-ft-text"
+                  className="services-chip flex items-center gap-2 rounded-lg border border-ft-border-subtle px-3 py-2 text-[12px] text-ft-text-secondary transition-colors hover:border-ft-border hover:bg-ft-surface hover:text-ft-text"
                 >
                   <Undo2 size={13} className="opacity-60" />
                   Remove primary
@@ -300,7 +300,7 @@ export function ServicesScreen({
                 <button
                   type="button"
                   onClick={onDismiss}
-                  className="flex items-center gap-2 rounded-lg border border-ft-border-subtle px-3 py-2 text-[12px] text-ft-text-secondary transition-colors hover:border-ft-border hover:bg-ft-surface hover:text-ft-text"
+                  className="services-chip flex items-center gap-2 rounded-lg border border-ft-border-subtle px-3 py-2 text-[12px] text-ft-text-secondary transition-colors hover:border-ft-border hover:bg-ft-surface hover:text-ft-text"
                 >
                   <ArrowLeft size={13} className="opacity-60" />
                   <span className="max-w-[160px] truncate">{service(current).name}</span>
@@ -348,7 +348,7 @@ export function ServicesScreen({
                   each holding a saturated tile is a colour chart; one at a
                   time is a pointer.
                 */}
-                <span className="mb-4 flex h-10 w-10 items-center justify-center rounded-[10px] border border-ft-border-subtle text-ft-text-secondary transition-colors duration-150 group-hover:border-[var(--svc)] group-hover:text-[var(--svc)] group-focus-visible:border-[var(--svc)] group-focus-visible:text-[var(--svc)]">
+                <span className="services-card-icon mb-4 flex h-10 w-10 items-center justify-center rounded-[10px] border border-ft-border-subtle text-ft-text-secondary transition-colors duration-150 group-hover:border-[var(--svc)] group-hover:text-[var(--svc)] group-focus-visible:border-[var(--svc)] group-focus-visible:text-[var(--svc)]">
                   {def.image ? (
                     <img src={def.image} alt="" className="h-[19px] w-[19px]" />
                   ) : (

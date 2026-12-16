@@ -22850,20 +22850,19 @@ a.figy-view-page-url:hover {
 
 /* ─── The welcome screen's picture ──────────────────────────────────────────
 
-   The picture is the whole backdrop, and barely veiled: the page over it is
-   the window's own colour thinned to a glaze — the window's own, rather than
-   a dark wash, so a light window stays light. The cards are glass over the
-   same picture, holding their shape by blurring what is behind them instead
-   of by covering it, which is the one way a card can be nearly transparent
-   and still have a line of text sit on it.
+   Everything here applies only with a picture set. Without one the page is
+   the one it has always been — these are the adjustments a photograph makes
+   necessary, not a second design.
 
-   The seam between cards is drawn in the text colour rather than the border
-   token, because the border tokens are opaque: a slab of one behind glass is
-   a slab, not a hairline, and the picture stops at the edge of the grid.
+   The glaze is a gradient rather than a wash: heavier where the writing is,
+   the heading at the top and the footer at the foot, and barely there across
+   the middle, which is the part of a wallpaper anybody picked it for. It is
+   the window's own colour, so a light window stays light.
 
-   Light over a dark photograph is the case that decides the numbers. Its
-   scrim is the page's own near-white, so thinning it as far as the dark one
-   leaves dark text standing on a photograph; it keeps more of itself.
+   Light over a dark photograph is the case that decides every number below.
+   Its glaze is near-white, so thinned as far as the dark one it leaves dark
+   text standing on the picture: it keeps more of itself, and what is drawn
+   in white for the dark theme is drawn in black for it.
    ──────────────────────────────────────────────────────────────────────────── */
 
 .services-wall {
@@ -22874,36 +22873,124 @@ a.figy-view-page-url:hover {
 }
 
 .services-wall-page {
-  background: rgb(var(--ft-bg-rgb) / 0.3);
-  /* For the headings and the footer, which have only the glaze under them. */
+  background: linear-gradient(
+    180deg,
+    rgb(var(--ft-bg-rgb) / 0.58) 0%,
+    rgb(var(--ft-bg-rgb) / 0.24) 34%,
+    rgb(var(--ft-bg-rgb) / 0.24) 66%,
+    rgb(var(--ft-bg-rgb) / 0.52) 100%
+  );
+  /* For the heading and the footer, which have only the glaze under them. */
   text-shadow: 0 1px 2px rgb(0 0 0 / 0.35);
 }
 
-.services-wall-page .services-grid {
-  background: rgb(var(--ft-text-rgb) / 0.12);
-  border-color: rgb(var(--ft-text-rgb) / 0.14);
+/* Over a photograph the muted greys stop being muted and start being
+   illegible: they were chosen against one flat colour. The hierarchy is kept
+   by thinning the text colour instead, which is the window's own contrast in
+   either theme rather than a grey that assumes the background. */
+.services-wall-page .text-ft-text-secondary {
+  color: rgb(var(--ft-text-rgb) / 0.88);
 }
 
+.services-wall-page .text-ft-text-muted {
+  color: rgb(var(--ft-text-rgb) / 0.74);
+}
+
+/* The seam between the cards, and the panel's own edge. Not a border token:
+   those are opaque, and a slab of one behind glass is a slab — the picture
+   stopped at the edge of the grid. The shadow is what lifts the panel off
+   the photograph; without it glass sits flat on whatever it is over. */
+.services-wall-page .services-grid {
+  background: rgb(var(--ft-text-rgb) / 0.1);
+  border-color: rgb(255 255 255 / 0.14);
+  box-shadow: 0 28px 60px -24px rgb(0 0 0 / 0.55);
+}
+
+/* Glass. The card holds its shape by what it does to the light behind it —
+   blurred, richer, a shade darker — rather than by covering it, which is the
+   only way something this transparent can still have a line of text on it.
+   The highlight along its top edge is a gradient and not an inset shadow,
+   because the focus ring here is a `box-shadow` and it is not worth trading. */
 .services-wall-page .services-card {
-  background: rgb(var(--ft-bg-rgb) / 0.26);
-  backdrop-filter: blur(16px) saturate(140%);
+  background-color: rgb(var(--ft-bg-rgb) / 0.2);
+  background-image: linear-gradient(
+    180deg,
+    rgb(255 255 255 / 0.08),
+    rgb(255 255 255 / 0) 42%
+  );
+  backdrop-filter: blur(20px) saturate(150%) brightness(0.86);
 }
 
 .services-wall-page .services-card:hover {
-  background: rgb(var(--ft-bg-rgb) / 0.46);
+  background-color: rgb(var(--ft-bg-rgb) / 0.38);
+}
+
+.services-wall-page .services-card-icon {
+  background: rgb(255 255 255 / 0.06);
+  border-color: rgb(255 255 255 / 0.16);
+}
+
+/* The buttons in the header and the key caps: small enough that a flat
+   surface among the glass reads as a sticker on a window. */
+.services-wall-page .services-chip {
+  background: rgb(var(--ft-bg-rgb) / 0.3);
+  border-color: rgb(255 255 255 / 0.16);
+  backdrop-filter: blur(16px) saturate(140%);
+}
+
+.services-wall-page .services-chip:hover {
+  background: rgb(var(--ft-bg-rgb) / 0.5);
+}
+
+.services-wall-page kbd {
+  background: rgb(var(--ft-bg-rgb) / 0.3);
+  border-color: rgb(255 255 255 / 0.16);
 }
 
 .light .services-wall-page {
-  background: rgb(var(--ft-bg-rgb) / 0.52);
+  background: linear-gradient(
+    180deg,
+    rgb(var(--ft-bg-rgb) / 0.72) 0%,
+    rgb(var(--ft-bg-rgb) / 0.46) 34%,
+    rgb(var(--ft-bg-rgb) / 0.46) 66%,
+    rgb(var(--ft-bg-rgb) / 0.68) 100%
+  );
   text-shadow: 0 1px 2px rgb(255 255 255 / 0.5);
 }
 
+.light .services-wall-page .services-grid {
+  background: rgb(var(--ft-text-rgb) / 0.12);
+  border-color: rgb(0 0 0 / 0.1);
+  box-shadow: 0 28px 60px -24px rgb(0 0 0 / 0.3);
+}
+
 .light .services-wall-page .services-card {
-  background: rgb(var(--ft-bg-rgb) / 0.46);
+  background-color: rgb(var(--ft-bg-rgb) / 0.42);
+  background-image: linear-gradient(
+    180deg,
+    rgb(255 255 255 / 0.5),
+    rgb(255 255 255 / 0) 42%
+  );
+  backdrop-filter: blur(20px) saturate(140%) brightness(1.1);
 }
 
 .light .services-wall-page .services-card:hover {
-  background: rgb(var(--ft-bg-rgb) / 0.66);
+  background-color: rgb(var(--ft-bg-rgb) / 0.62);
+}
+
+.light .services-wall-page .services-card-icon {
+  background: rgb(255 255 255 / 0.5);
+  border-color: rgb(0 0 0 / 0.1);
+}
+
+.light .services-wall-page .services-chip,
+.light .services-wall-page kbd {
+  background: rgb(var(--ft-bg-rgb) / 0.5);
+  border-color: rgb(0 0 0 / 0.1);
+}
+
+.light .services-wall-page .services-chip:hover {
+  background: rgb(var(--ft-bg-rgb) / 0.7);
 }
 
 /* The one in use, in its settings page. A strip rather than the whole
