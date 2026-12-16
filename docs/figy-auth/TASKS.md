@@ -3,25 +3,29 @@
 The design in [`README.md`](./README.md), in build order. Checked means written
 **and tested**; a task with no test is not done.
 
-**Where it stands (2026-12-16): phases 1 to 8 are in, on branch `figy-auth`.**
+**Where it stands (2026-12-17): phases 1 to 8 are in, and phase 9's QR work
+with them, on branch `figy-auth`.**
 
 Figy Auth is the eighth service, opens on `⌘⇧O`, and no longer wears a
-`Preview` badge. A rail of clients, a grid of codes, type-to-search across
-every collection, and `⌘K` → three letters → Enter when the window is not even
-open. Accounts come in from Google Authenticator, Aegis, 2FAS, Bitwarden or a
-pasted link, and go out as an encrypted backup, a QR for a phone, or — behind
-a typed word — plain links. Codes cover themselves, the clipboard empties
-itself, drifted counters can be found again, and the Settings pane says in as
-many words what plain storage means.
+`Preview` badge. A rail of clients that filters and collapses, a grid of
+codes, and `⌘K` → three letters → Enter when the window is not even open.
+Searching stays inside the client you picked; `All` is the view that crosses
+them. Accounts come in by QR — a viewfinder dragged over a browser, the whole
+screen, or a saved picture — or from Google Authenticator, Aegis, 2FAS,
+Bitwarden, a pasted link or typed fields; and go out as an encrypted backup, a
+QR for a phone, or, behind a typed word, plain links. Codes cover themselves,
+the clipboard empties itself, drifted counters can be found again, and the
+Settings pane says in as many words what plain storage means.
 
-`cargo test --lib` is 1248 passing, `npm test` passes, `tsc` is clean in both
+`cargo test --lib` is 1259 passing, `npm test` passes, `tsc` is clean in both
 the app and the site, and clippy is quiet across `vault/`.
 
 Two phase-8 items were **dropped rather than deferred**, at the user's
 direction: `{{otp:name}}` in Figy Man, and inserting a code into the browser
 pane. Neither Figy Man nor Figy Browser reaches into the vault.
 
-What is left is phase 9, all of which is gated on somebody wanting it.
+What is left of phase 9 is folders inside a collection, which is gated on
+somebody wanting it.
 
 The order is chosen so that the thing which can lose someone's second factor is
 never the newest code in the tree. The vault is built before the window, and
