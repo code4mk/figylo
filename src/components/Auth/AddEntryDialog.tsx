@@ -1,9 +1,12 @@
 /**
  * Enrolling an account.
  *
- * Two ways in, and the first is the one nearly everybody uses: paste the
- * `otpauth://` link a site's QR code encodes. Typing the fields by hand is for
- * the sites that print a secret and no link.
+ * Three ways in. **Scanning the screen** is first because it is the one that
+ * matches what is actually happening: the site is showing a QR code in a
+ * browser window right now, and every other route asks somebody to find the
+ * "can't scan?" link, or to read a base32 secret off the screen and type it.
+ * Pasting the link is second, for sites that show one. Typing the fields is
+ * for the ones that print a secret and nothing else.
  *
  * Which collection it joins is asked here and is not guessable: an entry
  * belongs to a client, and a dialog that quietly picked one would be the
@@ -16,8 +19,16 @@
  */
 
 import { useEffect, useState } from "react";
+import { open as openFile } from "@tauri-apps/plugin-dialog";
+import { Image, Loader2, ScanLine } from "lucide-react";
 import { Field, Select, type Choice } from "../FigyCode/FigyFields";
-import type { AuthAlgorithm, AuthCollection, AuthKind } from "../../types/auth";
+import * as vault from "../../services/auth/client";
+import type {
+  AuthAlgorithm,
+  AuthCollection,
+  AuthKind,
+  AuthScanned,
+} from "../../types/auth";
 
 export interface AddEntryDialogProps {
   collections: AuthCollection[];
@@ -25,6 +36,8 @@ export interface AddEntryDialogProps {
   defaultCollection: string;
   error: string | null;
   onAddUri: (collectionId: string, uri: string) => Promise<boolean>;
+  /** Re-scans and adds what is new; resolves with how many, or null. */
+  onAddScanned: (collectionId: string, path: string | null) => Promise<number | null>;
   onAddFields: (entry: {
     collectionId: string;
     issuer: string;
@@ -62,10 +75,11 @@ export function AddEntryDialog({
   defaultCollection,
   error,
   onAddUri,
+  onAddScanned,
   onAddFields,
   onClose,
 }: AddEntryDialogProps) {
-  const [mode, setMode] = useState<"link" | "fields">("link");
+  const [mode, setMode] = useState<"scan" | "link" | "fields">("scan");
   const [collectionId, setCollectionId] = useState(
     collections.some((c) => c.id === defaultCollection)
       ? defaultCollection
@@ -82,21 +96,67 @@ export function AddEntryDialog({
   const [advanced, setAdvanced] = useState(false);
   const [busy, setBusy] = useState(false);
 
+  /** What the last scan found, and where it looked. */
+  const [scanned, setScanned] = useState<AuthScanned | null>(null);
+  /** The picture scanned, or null when it was the screen. */
+  const [picture, setPicture] = useState<string | null>(null);
+  const [scanError, setScanError] = useState<string | null>(null);
+  const [scanning, setScanning] = useState(false);
+
   /* A link pasted into the field is almost always the whole gesture, so it
-     takes focus the moment the dialog opens. */
+     takes focus the moment that tab is shown. */
   useEffect(() => {
+    if (mode !== "link") return;
     const field = document.getElementById("auth-add-link");
     if (field instanceof HTMLElement) field.focus();
   }, [mode]);
 
+  /* A scan describes the vault as it was when it ran, so moving the account
+     to a different collection makes the "already here" column a lie. */
+  useEffect(() => {
+    setScanned(null);
+    setScanError(null);
+  }, [collectionId]);
+
+  async function look(from: string | null) {
+    if (scanning) return;
+    setScanning(true);
+    setScanError(null);
+    setScanned(null);
+    try {
+      setPicture(from);
+      setScanned(
+        from === null
+          ? await vault.scanScreen(collectionId)
+          : await vault.scanFile(collectionId, from)
+      );
+    } catch (failure) {
+      setScanError(vault.message(failure));
+    } finally {
+      setScanning(false);
+    }
+  }
+
   const ready =
     collectionId !== "" &&
-    (mode === "link"
-      ? uri.trim().length > 0
-      : secret.trim().length > 0 && (label.trim() !== "" || issuer.trim() !== ""));
+    (mode === "scan"
+      ? (scanned?.newCount ?? 0) > 0
+      : mode === "link"
+        ? uri.trim().length > 0
+        : secret.trim().length > 0 &&
+          (label.trim() !== "" || issuer.trim() !== ""));
 
   async function submit() {
     if (!ready || busy) return;
+
+    if (mode === "scan") {
+      setBusy(true);
+      const added = await onAddScanned(collectionId, picture);
+      setBusy(false);
+      if (added !== null) onClose();
+      return;
+    }
+
     setBusy(true);
     const done =
       mode === "link"
@@ -144,6 +204,14 @@ export function AddEntryDialog({
         <div className="auth-tabs" role="tablist">
           <button
             role="tab"
+            aria-selected={mode === "scan"}
+            className={`auth-tab ${mode === "scan" ? "on" : ""}`}
+            onClick={() => setMode("scan")}
+          >
+            Scan a QR code
+          </button>
+          <button
+            role="tab"
             aria-selected={mode === "link"}
             className={`auth-tab ${mode === "link" ? "on" : ""}`}
             onClick={() => setMode("link")}
@@ -170,7 +238,85 @@ export function AddEntryDialog({
           />
         </div>
 
-        {mode === "link" ? (
+        {mode === "scan" ? (
+          <div className="auth-scan">
+            <div className="auth-scan-actions">
+              <button
+                className="auth-btn primary"
+                onClick={() => void look(null)}
+                disabled={scanning || collectionId === ""}
+              >
+                {scanning && picture === null ? (
+                  <Loader2 size={13} className="animate-spin" />
+                ) : (
+                  <ScanLine size={13} />
+                )}
+                {scanning && picture === null ? "Looking…" : "Scan the screen"}
+              </button>
+              <button
+                className="auth-btn"
+                disabled={scanning || collectionId === ""}
+                onClick={async () => {
+                  const chosen = await openFile({
+                    multiple: false,
+                    filters: [
+                      { name: "Pictures", extensions: ["png", "jpg", "jpeg", "webp"] },
+                    ],
+                  });
+                  if (typeof chosen === "string") void look(chosen);
+                }}
+              >
+                <Image size={13} /> Pick a picture
+              </button>
+            </div>
+
+            {/*
+              What this does, said before it is pressed rather than in a
+              permission dialog the system shows afterwards with no context.
+            */}
+            <p className="auth-field-hint">
+              Leave the site&apos;s QR code visible on any screen and press
+              Scan — including a second monitor. The picture is examined and
+              discarded in the app; only what the QR says ever leaves it.
+              macOS will ask to allow screen recording the first time.
+            </p>
+
+            {scanError && (
+              <p className="auth-dialog-error" role="alert">
+                {scanError}
+              </p>
+            )}
+
+            {scanned && (
+              <div className="auth-preview">
+                <p className="auth-preview-head">
+                  Found {scanned.rows.length} on{" "}
+                  {scanned.source === "screen" ? "screen" : scanned.source}
+                  {scanned.newCount < scanned.rows.length &&
+                    `, ${scanned.rows.length - scanned.newCount} already in the vault`}
+                  .
+                </p>
+                <ul className="auth-preview-list">
+                  {scanned.rows.map((row, index) => (
+                    <li key={index} className={`auth-preview-row ${row.status}`}>
+                      <span className="auth-preview-name">
+                        {row.issuer || row.label || "Untitled"}
+                      </span>
+                      <span className="auth-preview-sub">{row.label}</span>
+                      <span className="auth-preview-status">
+                        {row.status === "new"
+                          ? "new"
+                          : row.status === "here"
+                            ? "already here"
+                            : `in ${row.collection}`}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+        ) : mode === "link" ? (
           <label className="auth-field">
             <span className="auth-field-label">Setup link</span>
             <textarea
@@ -273,7 +419,11 @@ export function AddEntryDialog({
             onClick={() => void submit()}
             disabled={!ready || busy}
           >
-            {busy ? "Adding…" : "Add"}
+            {busy
+              ? "Adding…"
+              : mode === "scan" && (scanned?.newCount ?? 0) > 1
+                ? `Add ${scanned!.newCount}`
+                : "Add"}
           </button>
         </div>
       </div>

@@ -291,9 +291,15 @@ without being asked.
       on it is two accounts, through the file-of-links path the importer
       already had. A Google export QR works for free: it decodes to an
       `otpauth-migration://` link
-- [ ] QR from a **screen capture**. Still gated: that is a platform permission
-      and a capture path per OS, where reading a file somebody already saved
-      is a decoder and nothing else
+- [x] QR from a **screen capture**, through `xcap` — every monitor, on a
+      button press, never on a timer. The capture is turned to greyscale,
+      scanned and dropped inside Rust; only decoded QR text comes back
+- [x] **Scan a QR code** as the first tab of Add an account, which is the
+      gesture that matches what is happening: the site is showing a QR in a
+      browser right now
+- [x] The scan preview carries no secret — who the accounts are with and
+      whether the vault has them. Adding scans again rather than being handed
+      one back, which costs a second capture and is worth it
 - [ ] Sync. Not without end-to-end encryption the server cannot undo, and not
       without its own document
 

@@ -657,3 +657,124 @@ pub async fn vault_drift() -> VaultResult<Drift> {
         source: "cloudflare.com".to_string(),
     })
 }
+
+// ─── Scanning ────────────────────────────────────────────────────────────────
+
+/// What a scan found, without saying what the secrets are.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Scanned {
+    /// Who each account is with, in the order they will be added.
+    pub rows: Vec<ImportRow>,
+    /// How many are new, which is how many Add would add.
+    pub new_count: usize,
+    /// The source, for the sentence on screen: `screen` or a file's name.
+    pub source: String,
+}
+
+/// Scans every screen for QR codes and says what is on them.
+///
+/// The capture never leaves Rust. What crosses to the window is who the
+/// accounts are with and whether the vault already holds them — [`Scanned`]
+/// has no secret in it, and adding re-scans rather than being handed one
+/// back.
+///
+/// That costs a second capture. It is worth it: the alternative is every
+/// secret on somebody's screen making a round trip through a webview for no
+/// reason other than saving a function call.
+#[tauri::command(async)]
+pub fn vault_scan_screen(
+    app: AppHandle,
+    state: State<'_, VaultState>,
+    collection_id: String,
+) -> VaultResult<Scanned> {
+    describe(&app, &state, &scan::screen()?, "screen", collection_id)
+}
+
+/// The same, for a picture somebody saved.
+#[tauri::command(async)]
+pub fn vault_scan_file(
+    app: AppHandle,
+    state: State<'_, VaultState>,
+    collection_id: String,
+    path: String,
+) -> VaultResult<Scanned> {
+    let name = std::path::Path::new(&path)
+        .file_name()
+        .map(|name| name.to_string_lossy().to_string())
+        .unwrap_or_else(|| "that picture".to_string());
+    let text = scan::read(std::path::Path::new(&path))?;
+    describe(&app, &state, &text, &name, collection_id)
+}
+
+/// Turns decoded QR text into rows the window may see.
+fn describe(
+    app: &AppHandle,
+    state: &State<'_, VaultState>,
+    text: &str,
+    source: &str,
+    collection_id: String,
+) -> VaultResult<Scanned> {
+    let found = import::read(text)?;
+
+    state.with(app, |connection| {
+        let collections = queries::collections(connection)?;
+        let here = queries::accounts(connection, false)?;
+
+        let mut rows = Vec::with_capacity(found.entries.len());
+        let mut new_count = 0;
+
+        for entry in &found.entries {
+            let existing = here.iter().find(|account| {
+                queries::reveal(connection, &account.id)
+                    .is_ok_and(|secret| secret == entry.secret)
+            });
+
+            let (status, collection) = match existing {
+                Some(account) if account.collection_id == collection_id => {
+                    ("here", String::new())
+                }
+                Some(account) => (
+                    "elsewhere",
+                    collections
+                        .iter()
+                        .find(|candidate| candidate.id == account.collection_id)
+                        .map(|candidate| candidate.name.clone())
+                        .unwrap_or_default(),
+                ),
+                None => {
+                    new_count += 1;
+                    ("new", String::new())
+                }
+            };
+
+            rows.push(ImportRow {
+                issuer: entry.issuer.clone(),
+                label: entry.label.clone(),
+                status: status.to_string(),
+                collection,
+            });
+        }
+
+        Ok(Scanned {
+            rows,
+            new_count,
+            source: source.to_string(),
+        })
+    })
+}
+
+/// Scans again and adds what is new, in one transaction.
+#[tauri::command(async)]
+pub fn vault_add_scanned(
+    app: AppHandle,
+    state: State<'_, VaultState>,
+    collection_id: String,
+    path: Option<String>,
+) -> VaultResult<usize> {
+    let text = match &path {
+        Some(path) => scan::read(std::path::Path::new(path))?,
+        None => scan::screen()?,
+    };
+    vault_import_apply(app, state, collection_id, text, None)
+}

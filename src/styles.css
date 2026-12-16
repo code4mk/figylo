@@ -22606,6 +22606,18 @@ a.figy-view-page-url:hover {
   color: var(--ft-success);
 }
 
+.auth-scan {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  min-height: 0;
+}
+
+.auth-scan-actions {
+  display: flex;
+  gap: 7px;
+}
+
 .auth-qr {
   display: flex;
   flex-direction: column;

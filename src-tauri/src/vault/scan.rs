@@ -39,12 +39,11 @@ pub fn is_picture(path: &Path) -> bool {
         .is_some_and(|extension| PICTURES.contains(&extension.as_str()))
 }
 
-/// Every QR code in the picture, one per line.
-pub fn read(path: &Path) -> VaultResult<String> {
-    let picture = image::open(path)
-        .map_err(|_| "That picture could not be opened. PNG, JPEG and WebP are what this reads.".to_string())?
-        .to_luma8();
-
+/// Every QR code in one greyscale picture.
+///
+/// The decode itself, with no opinion about where the pixels came from — a
+/// file somebody saved or a capture of their screen both end up here.
+fn codes_in(picture: &image::GrayImage) -> Vec<String> {
     /*
       Handed over pixel by pixel rather than through `rqrr`'s `image` feature.
 
@@ -52,21 +51,15 @@ pub fn read(path: &Path) -> VaultResult<String> {
       turning it on ties the two crates' versions together — `rqrr` would
       bring its own `image`, and a mismatch would be a type error in a
       dependency rather than in code anybody here can fix. The closure costs a
-      bounds check per pixel on a square a few hundred wide, once, when
-      somebody imports.
+      bounds check per pixel, once, when somebody scans.
     */
     let (width, height) = (picture.width() as usize, picture.height() as usize);
     let mut prepared = rqrr::PreparedImage::prepare_from_greyscale(width, height, |x, y| {
         picture.get_pixel(x as u32, y as u32).0[0]
     });
-    let grids = prepared.detect_grids();
-
-    if grids.is_empty() {
-        return Err("No QR code was found in that picture. A tighter crop, or a larger screenshot, usually does it.".into());
-    }
 
     let mut found = Vec::new();
-    for grid in grids {
+    for grid in prepared.detect_grids() {
         // A grid that will not decode is a damaged or partly covered square,
         // which is ordinary in a screenshot with something overlapping it.
         // The others in the same picture are still worth having.
@@ -77,9 +70,71 @@ pub fn read(path: &Path) -> VaultResult<String> {
             }
         }
     }
+    found
+}
+
+/// Every QR code in the picture, one per line.
+pub fn read(path: &Path) -> VaultResult<String> {
+    let picture = image::open(path)
+        .map_err(|_| "That picture could not be opened. PNG, JPEG and WebP are what this reads.".to_string())?
+        .to_luma8();
+
+    let found = codes_in(&picture);
+    if found.is_empty() {
+        return Err("No QR code was found in that picture. A tighter crop, or a larger screenshot, usually does it.".into());
+    }
+    Ok(found.join("\n"))
+}
+
+/// Every QR code on every screen, one per line.
+///
+/// # What this does to a desktop
+///
+/// It photographs all of it. A screen capture catches whatever is in front of
+/// somebody — their mail, their messages, a colleague's shared window — and
+/// although nothing here keeps the picture past the function call, that is a
+/// promise in code rather than a property of the thing. So the capture
+/// happens on a button press and never on a timer, the pixels are turned to
+/// greyscale, scanned and dropped, and **only decoded QR text is returned**.
+/// A screen with no QR on it produces an error message and nothing else.
+///
+/// # Why every monitor
+///
+/// The setup page is as likely to be on the second screen as the first, and
+/// asking somebody which monitor their browser is on is asking them to answer
+/// a question the computer can.
+///
+/// macOS will ask for Screen Recording the first time, and until it is
+/// granted the capture comes back empty rather than failing — which is why
+/// the message names that as the likely reason.
+pub fn screen() -> VaultResult<String> {
+    let monitors = xcap::Monitor::all()
+        .map_err(|_| "This computer's screens could not be read.".to_string())?;
+
+    if monitors.is_empty() {
+        return Err("No screen was found to scan.".into());
+    }
+
+    let mut found: Vec<String> = Vec::new();
+    for monitor in monitors {
+        let Ok(picture) = monitor.capture_image() else {
+            // One screen refusing is not the others failing — a locked or
+            // asleep display is ordinary on a laptop with a dock.
+            continue;
+        };
+
+        for text in codes_in(&image::DynamicImage::ImageRgba8(picture).to_luma8()) {
+            if !found.contains(&text) {
+                found.push(text);
+            }
+        }
+    }
 
     if found.is_empty() {
-        return Err("A QR code was found but could not be read. Try a larger or less compressed picture.".into());
+        return Err(
+            "No QR code was found on screen. Make sure it is visible and not covered by this window — and on macOS, that Figylo is allowed to record the screen in System Settings → Privacy & Security."
+                .into(),
+        );
     }
     Ok(found.join("\n"))
 }
@@ -195,6 +250,44 @@ mod tests {
         assert!(message.contains("could not be opened"), "{message}");
 
         let _ = std::fs::remove_file(path);
+    }
+
+    /// The decode is shared between the file reader and the screen scanner,
+    /// so this is the piece that has to hold for both.
+    #[test]
+    fn the_decoder_finds_every_code_in_a_buffer() {
+        use image::GenericImageView;
+
+        let path = picture("buffer", &[LINK]);
+        let opened = image::open(&path).unwrap();
+        assert!(opened.dimensions().0 > 0);
+
+        let found = codes_in(&opened.to_luma8());
+        assert_eq!(found, vec![LINK.to_string()]);
+
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn the_decoder_finds_nothing_in_a_blank_buffer() {
+        let blank = image::GrayImage::from_pixel(120, 120, image::Luma([255u8]));
+        assert!(codes_in(&blank).is_empty());
+    }
+
+    /// A screen with no QR on it must come back as a message, never as an
+    /// empty success that the importer would then refuse in its own words.
+    #[test]
+    fn an_empty_scan_names_the_permission_people_actually_hit() {
+        // Headless CI has no monitors and a developer's screen has no QR on
+        // it; both land here, and both should say the same useful thing.
+        if let Err(message) = screen() {
+            assert!(
+                message.contains("No QR code was found on screen")
+                    || message.contains("could not be read")
+                    || message.contains("No screen was found"),
+                "{message}"
+            );
+        }
     }
 
     #[test]

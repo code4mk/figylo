@@ -632,6 +632,7 @@ export function AuthModal({ visible: shown, onClose, docked = false }: AuthModal
           defaultCollection={view}
           error={error}
           onAddUri={(id, uri) => store.getState().addUri(id, uri)}
+          onAddScanned={(id, path) => store.getState().addScanned(id, path)}
           onAddFields={(entry) => store.getState().addEntry(entry)}
           onClose={() => setAdding(false)}
         />

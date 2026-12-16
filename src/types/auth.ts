@@ -110,3 +110,12 @@ export interface AuthDrift {
   offsetMs: number;
   source: string;
 }
+
+/** What a QR scan found. Deliberately without a secret in it. */
+export interface AuthScanned {
+  rows: AuthImportRow[];
+  /** How many are new, which is how many adding would add. */
+  newCount: number;
+  /** `screen`, or the picture's file name. */
+  source: string;
+}

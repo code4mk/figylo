@@ -13,6 +13,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  AuthScanned,
   AuthDrift,
   AuthEvent,
   AuthImportPreview,
@@ -236,4 +237,30 @@ export function eventDays(): Promise<number> {
  */
 export function drift(): Promise<AuthDrift> {
   return invoke<AuthDrift>("vault_drift");
+}
+
+// ─── Scanning ────────────────────────────────────────────────────────────────
+
+/**
+ * Looks for QR codes on every screen and says what is on them.
+ *
+ * The capture never leaves Rust — what comes back is who the accounts are
+ * with and whether the vault already has them, never a secret. Adding scans
+ * again rather than being handed one back.
+ */
+export function scanScreen(collectionId: string): Promise<AuthScanned> {
+  return invoke<AuthScanned>("vault_scan_screen", { collectionId });
+}
+
+/** The same, for a picture somebody saved. */
+export function scanFile(collectionId: string, path: string): Promise<AuthScanned> {
+  return invoke<AuthScanned>("vault_scan_file", { collectionId, path });
+}
+
+/** Scans again and adds what is new. Resolves with how many arrived. */
+export function addScanned(
+  collectionId: string,
+  path: string | null
+): Promise<number> {
+  return invoke<number>("vault_add_scanned", { collectionId, path });
 }
