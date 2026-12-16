@@ -29,7 +29,7 @@ use super::VaultResult;
 /// An `otpauth://` URI, taken apart. Everything an entry needs and nothing it
 /// does not: no id, no collection, no rank — those belong to the vault, not
 /// to the thing somebody pasted.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Parsed {
     pub kind: Kind,
     pub issuer: String,
@@ -49,6 +49,27 @@ const SCHEME: &str = "otpauth://";
 ///
 /// **No error message quotes the URI**: it carries the secret, and an error
 /// is a thing that gets logged, screenshotted and pasted into a bug report.
+/// Written out by hand so that `{:?}` cannot print a secret.
+///
+/// A derive here would put every secret one `dbg!`, one `unwrap` on a
+/// `Result<Parsed, _>` and one `assert_eq!` failure away from a terminal
+/// someone is screen-sharing. The secret's length is worth keeping — it is
+/// what you want when an import looks wrong — and its value never is.
+impl std::fmt::Debug for Parsed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Parsed")
+            .field("kind", &self.kind)
+            .field("issuer", &self.issuer)
+            .field("label", &self.label)
+            .field("secret", &format_args!("<{} chars>", self.secret.len()))
+            .field("algorithm", &self.algorithm)
+            .field("digits", &self.digits)
+            .field("period", &self.period)
+            .field("counter", &self.counter)
+            .finish()
+    }
+}
+
 pub fn parse(uri: &str) -> VaultResult<Parsed> {
     let trimmed = uri.trim();
     let rest = strip_scheme(trimmed).ok_or("This is not an otpauth:// link.")?;
@@ -250,6 +271,15 @@ fn percent_encode(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn printing_a_parsed_entry_does_not_print_its_secret() {
+        let parsed = parse("otpauth://totp/Acme:ops@acme.test?secret=JBSWY3DPEHPK3PXP").unwrap();
+        let printed = format!("{parsed:?}");
+        assert!(!printed.contains("JBSWY3DPEHPK3PXP"), "{printed}");
+        assert!(printed.contains("<16 chars>"), "{printed}");
+        assert!(printed.contains("ops@acme.test"), "{printed}");
+    }
 
     const GITHUB: &str =
         "otpauth://totp/GitHub:ops@acme.test?secret=JBSWY3DPEHPK3PXP&issuer=GitHub";

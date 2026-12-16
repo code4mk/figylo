@@ -40,9 +40,12 @@
 //! which the API client's rows do — those exist for a sync this database is
 //! deliberately outside of, and columns nothing reads are a schema that lies.
 
+pub mod export;
+pub mod import;
 pub mod model;
 pub mod otp;
 pub mod queries;
+pub mod rank;
 pub mod schema;
 pub mod uri;
 
@@ -87,6 +90,23 @@ impl VaultState {
             *guard = Some(open(app)?);
         }
         let connection = guard.as_ref().expect("just opened");
+        work(connection)
+    }
+
+    /// The same, for work that needs a transaction of its own.
+    ///
+    /// `rusqlite::Connection::transaction` takes `&mut self`, and import and
+    /// restore both write many rows that have to land together or not at all.
+    pub fn with_mut<T>(
+        &self,
+        app: &AppHandle,
+        work: impl FnOnce(&mut Connection) -> VaultResult<T>,
+    ) -> VaultResult<T> {
+        let mut guard = self.connection.lock().map_err(|e| e.to_string())?;
+        if guard.is_none() {
+            *guard = Some(open(app)?);
+        }
+        let connection = guard.as_mut().expect("just opened");
         work(connection)
     }
 

@@ -3,16 +3,17 @@
 The design in [`README.md`](./README.md), in build order. Checked means written
 **and tested**; a task with no test is not done.
 
-**Where it stands (2026-12-16): phases 1 to 5 are in, on branch `figy-auth`.**
+**Where it stands (2026-12-16): phases 1 to 6 are in, on branch `figy-auth`.**
 
 Figy Auth is the eighth service and opens on `⌘⇧O`. A rail of clients, a grid
-of codes, type-to-search across every collection, add by pasted link or by
-hand, trash and restore. `cargo test --lib` is 1209 passing, `npm test` passes
-with 22 more over the ticker and the list, and `tsc` is clean.
+of codes, type-to-search across every collection, trash and restore. Accounts
+come in from Google Authenticator, Aegis, 2FAS, Bitwarden or a pasted link,
+and go out as an encrypted backup, a QR for a phone, or — behind a typed word
+— plain links. `cargo test --lib` is 1243 passing, `npm test` passes, `tsc` is
+clean and clippy is quiet across `vault/`.
 
-What is **not** there: import from other authenticators, any export at all,
-and the Settings pane. Which means a vault here cannot yet be backed up —
-hence the `Preview` badge, and hence phase 6 next.
+What is **not** there: the Settings pane, the clipboard and drift controls,
+and everything in phase 8. The `Preview` badge stays until those land.
 
 The order is chosen so that the thing which can lose someone's second factor is
 never the newest code in the tree. The vault is built before the window, and
@@ -169,27 +170,44 @@ free and therefore not optional.
       component that only maps an array would be a file to open on the way to
       the one that matters. Split it when it earns the split
 
-## 6 · In and out — before this is pretty
+## 6 · In and out
 
 - [x] Add by pasted `otpauth://` URI, into the chosen collection — brought
-      forward from this phase, because a window nothing can be added to cannot
-      be tried at all
+      forward to phase 5, because a window nothing can be added to cannot be
+      tried at all
 - [x] Add by hand, advanced fields behind a disclosure
-- [ ] Every import picks its destination collection first, offering a new one
-      named after the source
-- [ ] `vault/import.rs` — `otpauth-migration://` payload, varints decoded by
-      hand, with real exported payloads in the tests
-- [ ] Aegis, 2FAS and Bitwarden JSON
-- [ ] Import preview: new / already here / in another collection / unparseable,
-      then one transaction
-- [ ] Encrypted `.figyauth` backup — Argon2id over a passphrase,
-      XChaCha20-Poly1305 over the payload (this is where `argon2` arrives).
-      Whole vault or one collection, carrying names, descriptions and ranks
-- [ ] Restore from a backup, into a vault that already has collections: by name
-      where one matches, as a new one where none does, never by silent merge
-- [ ] Plain `otpauth://` export behind a typed confirmation
-- [ ] Per-account QR, so a phone can take a copy
-- [ ] The backup banner: a vault with accounts and no backup says so
+- [x] Every import picks its destination collection first, above the paste box
+- [x] `vault/import.rs` — `otpauth-migration://`, the protobuf decoded by hand,
+      tested against payloads built the way Google builds them
+- [x] Aegis, 2FAS and Bitwarden JSON, told apart by the key they hang
+      everything off rather than by a dropdown somebody has to answer
+- [x] An encrypted Aegis export is told apart from an unreadable file and says
+      what to do about it — the commonest way this import goes wrong
+- [x] A file of `otpauth://` links, one per line, with comments and junk lines
+      counted rather than quoted
+- [x] Import preview: new / already here / in another collection, then one
+      transaction. Nothing is written before the preview
+- [x] A chosen file is read **in Rust**. The window holds the path, never the
+      contents — an export from another authenticator is a file full of
+      secrets and has no business in the webview
+- [x] Encrypted `.figyauth` backup — Argon2id (19 MiB, two passes) and
+      XChaCha20-Poly1305, whole vault or one collection, carrying names,
+      descriptions and accents
+- [x] Restore into a vault that already has collections: by name where one
+      matches, as a new one where none does. Entries match by secret, which is
+      the vault's own rule, so an account renamed since the backup keeps the
+      name it has here
+- [x] A restore adds and only adds — tested twice over, including the second
+      restore of the same file
+- [x] Plain `otpauth://` export behind a typed word, with the warning above it
+- [x] Per-account QR, so a phone can take a copy
+- [x] The backup banner: a vault with accounts and no backup says so, once,
+      and can be waved off
+- [ ] Reading a QR **in** — from the screen or a camera. That needs a decoder
+      and a screen-capture path, and is phase 9
+- [ ] Importing straight from another app's encrypted export. Every one of
+      them has its own KDF, and the honest answer is the sentence telling
+      somebody to export without encryption and delete the file
 
 ## 7 · The things that make it trustworthy to use daily
 

@@ -41,9 +41,20 @@ import type {
  */
 const REVEAL_KEY = "figy-term-auth-reveal";
 
+const WAVED_KEY = "figy-term-auth-backup-waved";
+
 function storedReveal(): boolean {
   try {
     return localStorage.getItem(REVEAL_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+/** Whether the backup notice has been waved off on this machine. */
+function waved(): boolean {
+  try {
+    return localStorage.getItem(WAVED_KEY) === "1";
   } catch {
     return false;
   }
@@ -66,6 +77,8 @@ interface AuthState {
   /** Entry ids whose code is uncovered, when `alwaysReveal` is off. */
   uncovered: string[];
   alwaysReveal: boolean;
+  /** Accounts here, no backup ever written, and the notice not waved off. */
+  needsBackup: boolean;
 
   hydrate: () => Promise<void>;
   tick: () => Promise<void>;
@@ -73,6 +86,9 @@ interface AuthState {
   setQuery: (query: string) => void;
   uncover: (id: string) => void;
   setAlwaysReveal: (on: boolean) => void;
+  dismissBackupNotice: () => void;
+  /** One entry as an SVG QR code, or null if it could not be made. */
+  qr: (id: string) => Promise<string | null>;
 
   addUri: (collectionId: string, uri: string) => Promise<boolean>;
   addEntry: (entry: Omit<vault.NewEntry, "rank">) => Promise<boolean>;
@@ -148,6 +164,7 @@ export const useAuthStore = create<AuthState>((set, get) => {
     codes: {},
     uncovered: [],
     alwaysReveal: storedReveal(),
+    needsBackup: false,
 
     hydrate: async () => {
       try {
@@ -156,6 +173,26 @@ export const useAuthStore = create<AuthState>((set, get) => {
         await get().tick();
       } catch (error) {
         set({ ready: true, error: vault.message(error) });
+        return;
+      }
+
+      /*
+        The banner, worked out after the vault is on screen rather than
+        before: it is the least urgent thing here, and a window that waits on
+        it to draw has got its priorities backwards.
+
+        It asks every hydrate because a backup written in the dialog has to
+        make it go away, and `hydrate` is what runs when that finishes.
+      */
+      try {
+        const written = await vault.backedUpAt();
+        set({
+          needsBackup:
+            written === null && get().entries.length > 0 && !waved(),
+        });
+      } catch {
+        // A vault that cannot answer this is a vault with bigger problems,
+        // and all that is lost is a reminder.
       }
     },
 
@@ -203,6 +240,25 @@ export const useAuthStore = create<AuthState>((set, get) => {
           ? state
           : { uncovered: [...state.uncovered, id] }
       ),
+
+    qr: async (id) => {
+      try {
+        return await vault.qr(id);
+      } catch (error) {
+        set({ error: vault.message(error) });
+        return null;
+      }
+    },
+
+    dismissBackupNotice: () => {
+      try {
+        localStorage.setItem(WAVED_KEY, "1");
+      } catch {
+        // Then it comes back next time, which is the safe direction for a
+        // warning to fail in.
+      }
+      set({ needsBackup: false });
+    },
 
     setAlwaysReveal: (on) => {
       try {

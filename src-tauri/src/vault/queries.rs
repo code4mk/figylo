@@ -130,7 +130,7 @@ pub fn snapshot(connection: &Connection) -> VaultResult<Snapshot> {
     })
 }
 
-fn collections(connection: &Connection) -> VaultResult<Vec<Collection>> {
+pub fn collections(connection: &Connection) -> VaultResult<Vec<Collection>> {
     let mut statement = sql(connection.prepare(
         "SELECT c.id, c.name, c.description, c.accent, c.icon, c.rank,
                 (SELECT count(*) FROM accounts a
@@ -163,7 +163,7 @@ fn collections(connection: &Connection) -> VaultResult<Vec<Collection>> {
 /// `secret` is not in the select list. It is not an oversight to be corrected
 /// later: the window has no use for it, and a column that never leaves Rust
 /// cannot leak from the webview.
-fn accounts(connection: &Connection, deleted: bool) -> VaultResult<Vec<Account>> {
+pub fn accounts(connection: &Connection, deleted: bool) -> VaultResult<Vec<Account>> {
     let order = if deleted {
         "deleted_at DESC"
     } else {

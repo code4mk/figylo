@@ -12,7 +12,7 @@
  */
 
 import { useState } from "react";
-import { Eye, EyeOff } from "lucide-react";
+import { Eye, EyeOff, QrCode } from "lucide-react";
 import { Field, Select, Toggle, type Choice } from "../FigyCode/FigyFields";
 import { lastUsed, title } from "../../services/auth/format";
 import type { AuthCollection, AuthEntry } from "../../types/auth";
@@ -28,6 +28,7 @@ export interface EntryDialogProps {
   onDelete: (id: string) => Promise<boolean>;
   onRestore: (id: string) => Promise<boolean>;
   onReveal: (id: string) => Promise<string | null>;
+  onQr: (id: string) => Promise<string | null>;
   onClose: () => void;
 }
 
@@ -40,6 +41,7 @@ export function EntryDialog({
   onDelete,
   onRestore,
   onReveal,
+  onQr,
   onClose,
 }: EntryDialogProps) {
   const [issuer, setIssuer] = useState(entry.issuer);
@@ -47,6 +49,7 @@ export function EntryDialog({
   const [notes, setNotes] = useState(entry.notes);
   const [pinned, setPinned] = useState(entry.pinned);
   const [secret, setSecret] = useState<string | null>(null);
+  const [square, setSquare] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
 
@@ -148,12 +151,30 @@ export function EntryDialog({
             </div>
 
             {/*
-              The secret, and only when asked. Shown as text rather than a QR
-              for now — a QR is phase 6, with the rest of what leaves the
-              vault.
+              The secret, and only when asked — as text to type in by hand, or
+              as a square for a phone's camera. Both are the same secret and
+              both write an event; the QR is simply the one you can enrol a
+              phone with, which is the copy worth having when this computer is
+              the thing that gets lost.
             */}
             <div className="auth-secret">
-              {secret ? (
+              {square ? (
+                <div className="auth-qr">
+                  <div
+                    className="auth-qr-square"
+                    /* The SVG is built by `qrcode` in Rust from a string this
+                       process made. It never came off a network. */
+                    dangerouslySetInnerHTML={{ __html: square }}
+                  />
+                  <p className="auth-field-hint">
+                    Point a phone at this to add the same account there. Anyone
+                    who photographs it has the account too.
+                  </p>
+                  <button className="auth-btn" onClick={() => setSquare(null)}>
+                    <EyeOff size={13} /> Hide
+                  </button>
+                </div>
+              ) : secret ? (
                 <>
                   <code className="auth-secret-text">{secret}</code>
                   <button
@@ -165,12 +186,20 @@ export function EntryDialog({
                   </button>
                 </>
               ) : (
-                <button
-                  className="auth-btn"
-                  onClick={async () => setSecret(await onReveal(entry.id))}
-                >
-                  <Eye size={13} /> Show the secret
-                </button>
+                <>
+                  <button
+                    className="auth-btn"
+                    onClick={async () => setSecret(await onReveal(entry.id))}
+                  >
+                    <Eye size={13} /> Show the secret
+                  </button>
+                  <button
+                    className="auth-btn"
+                    onClick={async () => setSquare(await onQr(entry.id))}
+                  >
+                    <QrCode size={13} /> As a QR code
+                  </button>
+                </>
               )}
             </div>
 

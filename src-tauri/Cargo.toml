@@ -118,6 +118,29 @@ hmac = "0.12"
 sha1 = "0.10"
 data-encoding = "2"
 
+# Figy Auth's encrypted backup, and nothing else.
+#
+# The vault itself is plain text on disk, by the decision in
+# `docs/figy-auth/README.md` §3 — these are not in its read or write path. An
+# *export* is different: it is a file somebody carries to a USB stick, a backup
+# drive or an email to themselves, and the threat model changes the moment it
+# leaves this machine.
+#
+# XChaCha20-Poly1305 for its 24-byte random nonce, so nonce reuse is not a
+# thing anyone has to reason about, and because it is constant-time without
+# hardware AES — which matters on the Linux boxes we do not choose. Argon2id
+# turns a passphrase somebody can remember into a key, at parameters that cost
+# a second here and years in a cracking rig.
+#
+# `qrcode` writes the square a phone's camera reads, so a factor enrolled here
+# can be copied to a phone — the direction that matters, since this vault is
+# the one that can be lost. Reading a QR is the other direction and is not
+# here: that needs a decoder and a screen-capture path, which is phase 9.
+argon2 = "0.5"
+getrandom = "0.3"
+chacha20poly1305 = "0.11"
+qrcode = { version = "0.15", default-features = false, features = ["svg"] }
+
 tree-sitter = "0.27.2"
 tree-sitter-rust = "0.24.2"
 tree-sitter-typescript = "0.23.2"

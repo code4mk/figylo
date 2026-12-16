@@ -19,7 +19,7 @@ use tauri::{AppHandle, State};
 
 use crate::vault::model::{Algorithm, Code, Kind, Snapshot};
 use crate::vault::queries::{self, NewAccount};
-use crate::vault::{now_ms, uri, VaultResult, VaultState};
+use crate::vault::{export, import, now_ms, rank, uri, VaultResult, VaultState};
 
 /// Everything the window needs to draw itself.
 #[tauri::command(async)]
@@ -311,4 +311,255 @@ pub fn vault_reveal(
     id: String,
 ) -> VaultResult<String> {
     state.with(&app, |connection| queries::reveal(connection, &id))
+}
+
+// ─── In and out ──────────────────────────────────────────────────────────────
+
+/// What an import would do, without doing it.
+///
+/// **No secret is in here.** The preview carries what somebody needs to decide
+/// — who the account is with, and whether it is already in the vault — and
+/// then [`vault_import_apply`] reads the same text again in Rust. Sending the
+/// parsed secrets out to the window so they could be sent back would put every
+/// secret in the file through the webview twice for no reason at all.
+#[derive(serde::Serialize)]
+pub struct ImportPreview {
+    pub source: String,
+    pub unreadable: usize,
+    pub rows: Vec<ImportRow>,
+}
+
+#[derive(serde::Serialize)]
+pub struct ImportRow {
+    pub issuer: String,
+    pub label: String,
+    /// `new`, `here` (already in the chosen collection) or `elsewhere`.
+    pub status: String,
+    /// Which collection it is already in, when that is not the chosen one.
+    pub collection: String,
+}
+
+/// Either what somebody pasted, or a file they chose.
+///
+/// A chosen file is read **here**, not in the window. An export from another
+/// authenticator is a file full of secrets, and there is no reason for it to
+/// pass through the webview on its way to a parser that lives in Rust.
+fn source(text: &str, path: Option<&str>) -> VaultResult<String> {
+    match path {
+        Some(path) => std::fs::read_to_string(path)
+            .map_err(|_| "That file could not be read.".to_string()),
+        None => Ok(text.to_string()),
+    }
+}
+
+#[tauri::command(async)]
+pub fn vault_import_preview(
+    app: AppHandle,
+    state: State<'_, VaultState>,
+    collection_id: String,
+    text: String,
+    path: Option<String>,
+) -> VaultResult<ImportPreview> {
+    let found = import::read(&source(&text, path.as_deref())?)?;
+
+    state.with(&app, |connection| {
+        let collections = queries::collections(connection)?;
+        let here = queries::accounts(connection, false)?;
+
+        let mut rows = Vec::with_capacity(found.entries.len());
+        for entry in &found.entries {
+            let existing = here.iter().find(|account| {
+                queries::reveal(connection, &account.id)
+                    .is_ok_and(|secret| secret == entry.secret)
+            });
+
+            let (status, collection) = match existing {
+                Some(account) if account.collection_id == collection_id => {
+                    ("here", String::new())
+                }
+                Some(account) => (
+                    "elsewhere",
+                    collections
+                        .iter()
+                        .find(|candidate| candidate.id == account.collection_id)
+                        .map(|candidate| candidate.name.clone())
+                        .unwrap_or_default(),
+                ),
+                None => ("new", String::new()),
+            };
+
+            rows.push(ImportRow {
+                issuer: entry.issuer.clone(),
+                label: entry.label.clone(),
+                status: status.to_string(),
+                collection,
+            });
+        }
+
+        Ok(ImportPreview {
+            source: found.source.to_string(),
+            unreadable: found.skipped,
+            rows,
+        })
+    })
+}
+
+/// Adds everything new in `text` to one collection, in one transaction.
+///
+/// An import that half-happened is the worst outcome here: somebody would have
+/// to work out which of forty accounts arrived before deciding whether it is
+/// safe to turn the old authenticator off.
+#[tauri::command(async)]
+pub fn vault_import_apply(
+    app: AppHandle,
+    state: State<'_, VaultState>,
+    collection_id: String,
+    text: String,
+    path: Option<String>,
+) -> VaultResult<usize> {
+    let found = import::read(&source(&text, path.as_deref())?)?;
+
+    state.with_mut(&app, |connection| {
+        let transaction = connection
+            .transaction()
+            .map_err(|_| "The vault would not open for writing.")?;
+
+        let mut ranks: Vec<String> = queries::accounts(&transaction, false)?
+            .into_iter()
+            .filter(|account| account.collection_id == collection_id)
+            .map(|account| account.rank)
+            .collect();
+        ranks.sort();
+
+        let here: Vec<_> = queries::accounts(&transaction, false)?
+            .into_iter()
+            .filter(|account| account.collection_id == collection_id)
+            .collect();
+
+        let mut added = 0;
+        for entry in &found.entries {
+            let duplicate = here.iter().any(|account| {
+                queries::reveal(&transaction, &account.id)
+                    .is_ok_and(|secret| secret == entry.secret)
+            });
+            if duplicate {
+                continue;
+            }
+
+            let next = rank::after(&ranks);
+            queries::create_account(
+                &transaction,
+                &NewAccount {
+                    collection_id: collection_id.clone(),
+                    issuer: entry.issuer.clone(),
+                    label: entry.label.clone(),
+                    secret: entry.secret.clone(),
+                    kind: entry.kind,
+                    algorithm: entry.algorithm,
+                    digits: entry.digits,
+                    period: entry.period,
+                    counter: entry.counter,
+                    notes: String::new(),
+                    rank: next.clone(),
+                },
+            )?;
+            ranks.push(next);
+            added += 1;
+        }
+
+        queries::record(
+            &transaction,
+            "import",
+            None,
+            Some(&format!("{} from {}", added, found.source)),
+        )?;
+        transaction
+            .commit()
+            .map_err(|_| "The import could not be saved.")?;
+        Ok(added)
+    })
+}
+
+/// Writes an encrypted backup to a path the person chose.
+///
+/// The file is written here rather than handed to the webview as bytes: a
+/// backup that passes through JavaScript is a backup in the renderer's heap,
+/// and there is no reason for it to go there.
+#[tauri::command(async)]
+pub fn vault_export_backup(
+    app: AppHandle,
+    state: State<'_, VaultState>,
+    path: String,
+    passphrase: String,
+    collection_id: Option<String>,
+) -> VaultResult<usize> {
+    let sealed = state.with(&app, |connection| {
+        let backup = export::gather(connection, collection_id.as_deref())?;
+        export::seal(&backup, &passphrase)
+    })?;
+
+    std::fs::write(&path, &sealed).map_err(|e| format!("The backup could not be written: {e}"))?;
+    state.with(&app, |connection| {
+        queries::set_meta(connection, "backed_up_at", &now_ms().to_string())
+    })?;
+    Ok(sealed.len())
+}
+
+#[tauri::command(async)]
+pub fn vault_restore_backup(
+    app: AppHandle,
+    state: State<'_, VaultState>,
+    path: String,
+    passphrase: String,
+) -> VaultResult<export::Restored> {
+    let file = std::fs::read(&path).map_err(|_| "That file could not be read.".to_string())?;
+    let backup = export::open(&file, &passphrase)?;
+    state.with_mut(&app, |connection| export::restore(connection, &backup))
+}
+
+/// Every account as plain `otpauth://` links.
+///
+/// The window makes somebody type a word before calling this, which is the
+/// only protection a plain-text export can have.
+#[tauri::command(async)]
+pub fn vault_export_plain(
+    app: AppHandle,
+    state: State<'_, VaultState>,
+    path: String,
+    collection_id: Option<String>,
+) -> VaultResult<usize> {
+    let text = state.with(&app, |connection| {
+        export::plain(connection, collection_id.as_deref())
+    })?;
+
+    std::fs::write(&path, &text).map_err(|e| format!("The file could not be written: {e}"))?;
+    state.with(&app, |connection| {
+        queries::record(connection, "export_plain", None, None)
+    })?;
+    Ok(text.lines().count())
+}
+
+/// One account as a QR code, for a phone's camera.
+#[tauri::command(async)]
+pub fn vault_qr(
+    app: AppHandle,
+    state: State<'_, VaultState>,
+    id: String,
+) -> VaultResult<String> {
+    state.with(&app, |connection| {
+        queries::record(connection, "reveal_qr", Some(&id), None)?;
+        export::qr(connection, &id)
+    })
+}
+
+/// When the vault was last backed up, in milliseconds, if it ever was.
+#[tauri::command(async)]
+pub fn vault_backed_up_at(
+    app: AppHandle,
+    state: State<'_, VaultState>,
+) -> VaultResult<Option<i64>> {
+    state.with(&app, |connection| {
+        Ok(queries::get_meta(connection, "backed_up_at")?
+            .and_then(|value| value.parse().ok()))
+    })
 }

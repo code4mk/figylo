@@ -69,3 +69,26 @@ export interface AuthSnapshot {
 
 /** What the rail can have selected: a collection id, or one of these views. */
 export type AuthView = "all" | "pinned" | "trash";
+
+/** One line of an import preview. Deliberately without a secret in it. */
+export interface AuthImportRow {
+  issuer: string;
+  label: string;
+  status: "new" | "here" | "elsewhere";
+  /** Which collection it is already in, when that is not the chosen one. */
+  collection: string;
+}
+
+export interface AuthImportPreview {
+  /** Which authenticator this was read as. */
+  source: string;
+  /** How many records could not be read. A count, never the text. */
+  unreadable: number;
+  rows: AuthImportRow[];
+}
+
+export interface AuthRestored {
+  added: number;
+  alreadyHere: number;
+  collectionsAdded: number;
+}

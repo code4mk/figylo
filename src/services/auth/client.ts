@@ -13,6 +13,8 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  AuthImportPreview,
+  AuthRestored,
   AuthAlgorithm,
   AuthCode,
   AuthEntry,
@@ -155,4 +157,59 @@ export function resync(id: string, code: string): Promise<number> {
 /** The secret itself. Records an event every time it is called. */
 export function reveal(id: string): Promise<string> {
   return invoke<string>("vault_reveal", { id });
+}
+
+// ─── In and out ──────────────────────────────────────────────────────────────
+
+/**
+ * What an import would do, without doing it.
+ *
+ * The preview carries no secrets, which is why applying takes the same source
+ * again rather than the rows: Rust parses it twice so the window never holds
+ * a secret it has no use for. With `path`, the window never sees the file's
+ * contents at all — Rust opens it.
+ */
+export function importPreview(
+  collectionId: string,
+  text: string,
+  path: string | null
+): Promise<AuthImportPreview> {
+  return invoke<AuthImportPreview>("vault_import_preview", { collectionId, text, path });
+}
+
+/** Adds everything new, in one transaction. Resolves with how many arrived. */
+export function importApply(
+  collectionId: string,
+  text: string,
+  path: string | null
+): Promise<number> {
+  return invoke<number>("vault_import_apply", { collectionId, text, path });
+}
+
+/** Writes an encrypted backup. Resolves with the file's size in bytes. */
+export function exportBackup(
+  path: string,
+  passphrase: string,
+  collectionId: string | null
+): Promise<number> {
+  return invoke<number>("vault_export_backup", { path, passphrase, collectionId });
+}
+
+export function restoreBackup(path: string, passphrase: string): Promise<AuthRestored> {
+  return invoke<AuthRestored>("vault_restore_backup", { path, passphrase });
+}
+
+/** Plain otpauth:// links. Resolves with how many lines were written. */
+export function exportPlain(path: string, collectionId: string | null): Promise<number> {
+  return invoke<number>("vault_export_plain", { path, collectionId });
+}
+
+/** One account as an SVG QR code, for a phone's camera. */
+export function qr(id: string): Promise<string> {
+  return invoke<string>("vault_qr", { id });
+}
+
+/** When the vault was last backed up, or null if it never was. */
+export function backedUpAt(): Promise<number | null> {
+  return invoke<number | null>("vault_backed_up_at");
 }

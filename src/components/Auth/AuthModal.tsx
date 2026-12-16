@@ -19,7 +19,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { KeyRound, Plus, Search, X } from "lucide-react";
+import { ArrowLeftRight, KeyRound, Plus, Search, ShieldAlert, X } from "lucide-react";
 import { WindowControls } from "../Shared/WindowControls";
 import { ServiceTitle } from "../Shared/ServiceTitle";
 import { PrimaryHome } from "../AppShell/PrimaryChrome";
@@ -34,6 +34,7 @@ import { AuthRail } from "./AuthRail";
 import { AuthCard } from "./AuthCard";
 import { AddEntryDialog } from "./AddEntryDialog";
 import { CollectionDialog } from "./CollectionDialog";
+import { TransferDialog } from "./TransferDialog";
 import { EntryDialog } from "./EntryDialog";
 import type { AuthCollection } from "../../types/auth";
 
@@ -80,6 +81,8 @@ export function AuthModal({ visible: shown, onClose, docked = false }: AuthModal
   const setView = useAuthStore((s) => s.setView);
   const setQuery = useAuthStore((s) => s.setQuery);
   const uncover = useAuthStore((s) => s.uncover);
+  const needsBackup = useAuthStore((s) => s.needsBackup);
+  const dismissBackupNotice = useAuthStore((s) => s.dismissBackupNotice);
   const store = useAuthStore;
 
   const [now, setNow] = useState(() => Date.now());
@@ -88,6 +91,7 @@ export function AuthModal({ visible: shown, onClose, docked = false }: AuthModal
   const [editing, setEditing] = useState<AuthCollection | null>(null);
   const [creating, setCreating] = useState(false);
   const [openEntry, setOpenEntry] = useState<string | null>(null);
+  const [transferring, setTransferring] = useState(false);
 
   const everything = useMemo(() => [...entries, ...trash], [entries, trash]);
   const onScreen = useMemo(
@@ -232,7 +236,8 @@ export function AuthModal({ visible: shown, onClose, docked = false }: AuthModal
 
   // ─── Keyboard ────────────────────────────────────────────────────────────
 
-  const anyDialog = adding || creating || editing !== null || openEntry !== null;
+  const anyDialog =
+    adding || creating || transferring || editing !== null || openEntry !== null;
 
   const onKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
@@ -345,6 +350,14 @@ export function AuthModal({ visible: shown, onClose, docked = false }: AuthModal
           )}
           <button
             className="auth-iconbtn"
+            onClick={() => setTransferring(true)}
+            title="Import and export"
+            aria-label="Import and export"
+          >
+            <ArrowLeftRight size={13} />
+          </button>
+          <button
+            className="auth-iconbtn"
             onClick={() => setAdding(true)}
             title="Add an account"
             aria-label="Add an account"
@@ -379,6 +392,25 @@ export function AuthModal({ visible: shown, onClose, docked = false }: AuthModal
         />
 
         <main className="auth-main">
+          {needsBackup && (
+            <div className="auth-banner">
+              <ShieldAlert size={14} />
+              <p>
+                This vault has never been backed up. If this computer is lost,
+                these codes go with it.
+              </p>
+              <button className="auth-btn" onClick={() => setTransferring(true)}>
+                Back it up
+              </button>
+              <button
+                className="auth-iconbtn"
+                onClick={dismissBackupNotice}
+                aria-label="Not now"
+              >
+                <X size={13} />
+              </button>
+            </div>
+          )}
           {!ready ? (
             <p className="auth-empty">Opening the vault…</p>
           ) : onScreen.length === 0 ? (
@@ -481,6 +513,17 @@ export function AuthModal({ visible: shown, onClose, docked = false }: AuthModal
         />
       )}
 
+      {transferring && (
+        <TransferDialog
+          collections={collections}
+          currentCollection={
+            collections.some((collection) => collection.id === view) ? view : null
+          }
+          onDone={() => void hydrate()}
+          onClose={() => setTransferring(false)}
+        />
+      )}
+
       {(creating || editing) && (
         <CollectionDialog
           collection={editing}
@@ -508,6 +551,7 @@ export function AuthModal({ visible: shown, onClose, docked = false }: AuthModal
           onDelete={(id) => store.getState().deleteEntry(id)}
           onRestore={(id) => store.getState().restoreEntry(id)}
           onReveal={(id) => store.getState().reveal(id)}
+          onQr={(id) => store.getState().qr(id)}
           onClose={() => setOpenEntry(null)}
         />
       )}
