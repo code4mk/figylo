@@ -719,24 +719,26 @@ pub fn vault_scan_region(
     scans: State<'_, ScanState>,
     collection_id: String,
 ) -> VaultResult<Scanned> {
-    let frame = app
-        .get_webview_window(SCAN_LABEL)
-        .ok_or("The scanner is not open.")?;
-
     // Read before anything is hidden: a hidden window's geometry is not
     // reliably its last on-screen geometry on every platform.
-    let geometry = frame
-        .outer_position()
-        .and_then(|position| frame.outer_size().map(|size| (position, size)));
+    let here = app.clone();
+    let geometry = on_main(&app, move || {
+        let frame = here
+            .get_webview_window(SCAN_LABEL)
+            .ok_or_else(|| "The scanner is not open.".to_string())?;
+        let position = frame
+            .outer_position()
+            .map_err(|_| "The scanner's position could not be read.".to_string())?;
+        let size = frame
+            .outer_size()
+            .map_err(|_| "The scanner's size could not be read.".to_string())?;
+        Ok::<_, String>((position, size))
+    })??;
 
-    let found = match geometry {
-        Ok((position, size)) => out_of_shot(&app, || {
-            scan::region(position.x, position.y, size.width, size.height)
-        }),
-        Err(_) => Err("The scanner's position could not be read.".to_string()),
-    };
-
-    let found = found?;
+    let (position, size) = geometry;
+    let found = out_of_shot(&app, || {
+        scan::region(position.x, position.y, size.width, size.height)
+    })?;
     let described = describe(&app, &state, &found, "frame", collection_id)?;
     scans.keep(found);
     Ok(described)
@@ -796,21 +798,33 @@ pub fn vault_scan_file(
 ///
 /// Windows already hidden stay hidden; only what was showing is put back.
 fn out_of_shot<T>(app: &AppHandle, work: impl FnOnce() -> VaultResult<T>) -> VaultResult<T> {
-    let showing: Vec<_> = app
-        .webview_windows()
-        .into_values()
-        .filter(|window| window.is_visible().unwrap_or(false))
-        .collect();
+    // Labels rather than windows, because what is hidden here is shown again
+    // from another closure on another thread, and a label is the part of a
+    // window that travels.
+    let here = app.clone();
+    let showing: Vec<String> = on_main(app, move || {
+        let showing: Vec<String> = here
+            .webview_windows()
+            .into_iter()
+            .filter(|(_, window)| window.is_visible().unwrap_or(false))
+            .map(|(label, _)| label)
+            .collect();
 
-    for window in &showing {
-        let _ = window.hide();
-    }
+        for label in &showing {
+            if let Some(window) = here.get_webview_window(label) {
+                let _ = window.hide();
+            }
+        }
+        showing
+    })?;
 
     /*
-      The compositor's pause, not ours. `hide` returns when the window has
-      been told to go, not when the screen has been drawn again without it,
-      and a capture taken too early catches the windows still there — which
-      looks exactly like a QR code that will not read.
+      The compositor's pause, not ours, and the reason the capture stays off
+      the main thread: `hide` returns when a window has been told to go, not
+      when the screen has been drawn again without it. A capture taken too
+      early catches the windows still there, which looks exactly like a QR
+      code that will not read — and sleeping on the main thread would be
+      sleeping on the thread that has to do the redrawing.
     */
     std::thread::sleep(std::time::Duration::from_millis(140));
 
@@ -818,9 +832,15 @@ fn out_of_shot<T>(app: &AppHandle, work: impl FnOnce() -> VaultResult<T>) -> Vau
 
     // Put back before the result is unwrapped: a capture that found nothing
     // must not leave somebody's windows hidden on the way out.
-    for window in &showing {
-        let _ = window.show();
-    }
+    let here = app.clone();
+    let _ = on_main(app, move || {
+        for label in showing {
+            if let Some(window) = here.get_webview_window(&label) {
+                let _ = window.show();
+            }
+        }
+    });
+
     outcome
 }
 
@@ -903,6 +923,37 @@ pub fn vault_scan_forget(scans: State<'_, ScanState>) {
 /// Matches the capability file's `main-*`, so the viewfinder may talk back.
 const SCAN_LABEL: &str = "main-auth-scan";
 
+/// Runs `work` on the main thread and waits for its answer.
+///
+/// # Why this exists
+///
+/// `#[tauri::command(async)]` runs on a tokio worker, and AppKit refuses to
+/// be touched from anywhere but the main thread — it does not fail politely,
+/// it traps, which stops the whole app with `Must only be used from the main
+/// thread` and no window left to report it in.
+///
+/// Most of Tauri's window calls are safe from any thread because they post a
+/// message to the event loop and wait. Creating a window and talking to a raw
+/// `NSWindow` are not: those run where they are called.
+///
+/// The wait is the point — the caller needs the result — and it is only ever
+/// done from a worker. Calling this *from* the main thread would wait for a
+/// thread that is already busy waiting, so it must not be used in a
+/// synchronous command.
+fn on_main<T: Send + 'static>(
+    app: &AppHandle,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> VaultResult<T> {
+    let (done, wait) = std::sync::mpsc::channel();
+    app.run_on_main_thread(move || {
+        let _ = done.send(work());
+    })
+    .map_err(|_| "The window could not be reached.".to_string())?;
+
+    wait.recv()
+        .map_err(|_| "The window did not answer.".to_string())
+}
+
 /// Opens the viewfinder: a small frame that floats over everything.
 ///
 /// Transparent, undecorated and always on top, so it can be dragged over a
@@ -911,6 +962,11 @@ const SCAN_LABEL: &str = "main-auth-scan";
 /// corner grip.
 #[tauri::command(async)]
 pub fn vault_scan_open(app: AppHandle) -> VaultResult<()> {
+    let here = app.clone();
+    on_main(&app, move || build_viewfinder(&here))?
+}
+
+fn build_viewfinder(app: &AppHandle) -> VaultResult<()> {
     if let Some(open) = app.get_webview_window(SCAN_LABEL) {
         let _ = open.show();
         let _ = open.set_focus();
@@ -918,7 +974,7 @@ pub fn vault_scan_open(app: AppHandle) -> VaultResult<()> {
     }
 
     tauri::WebviewWindowBuilder::new(
-        &app,
+        app,
         SCAN_LABEL,
         tauri::WebviewUrl::App("index.html?view=auth-scan".into()),
     )
@@ -944,7 +1000,7 @@ pub fn vault_scan_open(app: AppHandle) -> VaultResult<()> {
     .map_err(|_| "The scanner could not be opened.".to_string())?;
 
     #[cfg(target_os = "macos")]
-    float_over_fullscreen(&app);
+    float_over_fullscreen(app);
 
     Ok(())
 }
@@ -960,6 +1016,8 @@ pub fn vault_scan_open(app: AppHandle) -> VaultResult<()> {
 ///
 /// The two bits are added to whatever behaviour the window already has rather
 /// than replacing it, so nothing Tauri set is quietly dropped.
+///
+/// Main thread only, which is why its one caller is already there.
 #[cfg(target_os = "macos")]
 fn float_over_fullscreen(app: &AppHandle) {
     use objc2::runtime::AnyObject;
@@ -987,8 +1045,10 @@ fn float_over_fullscreen(app: &AppHandle) {
 /// Closes the viewfinder, if it is open.
 #[tauri::command(async)]
 pub fn vault_scan_close(app: AppHandle) -> VaultResult<()> {
-    if let Some(open) = app.get_webview_window(SCAN_LABEL) {
-        let _ = open.close();
-    }
-    Ok(())
+    let here = app.clone();
+    on_main(&app, move || {
+        if let Some(open) = here.get_webview_window(SCAN_LABEL) {
+            let _ = open.close();
+        }
+    })
 }

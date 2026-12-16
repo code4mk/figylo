@@ -162,6 +162,17 @@ pub fn region(x: i32, y: i32, width: u32, height: u32) -> VaultResult<String> {
 /// greyscale, scanned and dropped, and **only decoded QR text is returned**.
 /// A screen with no QR on it produces an error message and nothing else.
 ///
+/// # Threads
+///
+/// Safe to call from a worker, and it has to be: it sleeps and then does real
+/// work. `Monitor::all`, the geometry accessors and `capture_image` all go
+/// through CoreGraphics, which does not care which thread it is on.
+///
+/// `Monitor::friendly_name` is the exception and is never called here. It
+/// reaches for `NSScreen` behind a `MainThreadMarker::new_unchecked()` — a
+/// promise to the compiler that nothing checks — so off the main thread it
+/// does not return an error, it traps and takes the app with it.
+///
 /// # Why every monitor
 ///
 /// The setup page is as likely to be on the second screen as the first, and
