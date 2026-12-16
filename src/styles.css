@@ -22493,6 +22493,82 @@ a.figy-view-page-url:hover {
   display: block;
 }
 
+/* ─── Settings, the log and resync ─────────────────────────────────────── */
+
+.auth-card-clip {
+  font-size: 10px;
+  color: var(--ft-success);
+  white-space: nowrap;
+}
+
+.auth-resync {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--ft-border);
+  background: rgba(0, 0, 0, 0.14);
+}
+
+.auth-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+  text-align: left;
+  font-family: var(--ft-font-mono, ui-monospace, monospace);
+  font-size: 10.5px;
+  color: var(--ft-text-secondary);
+}
+
+.auth-rail-mark {
+  color: var(--ft-warning);
+}
+
+.auth-log {
+  max-height: 260px;
+  overflow-y: auto;
+  border-radius: 8px;
+  border: 1px solid var(--ft-border-subtle);
+}
+
+.auth-log-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 5px 9px;
+  font-size: 11.5px;
+  border-bottom: 1px solid var(--ft-border-subtle);
+}
+
+.auth-log-row:last-child {
+  border-bottom: none;
+}
+
+.auth-log-kind {
+  flex-shrink: 0;
+  width: 116px;
+  color: var(--ft-text);
+}
+
+.auth-log-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ft-text-secondary);
+}
+
+.auth-log-when {
+  flex-shrink: 0;
+  font-size: 10.5px;
+  color: var(--ft-text-muted);
+}
+
 /* ─── Light mode ───────────────────────────────────────────────────────── */
 
 .light .auth-rail,
@@ -22524,4 +22600,8 @@ a.figy-view-page-url:hover {
 .light .auth-iconbtn:hover:not(:disabled),
 .light .auth-query-clear:hover {
   background: rgba(0, 0, 0, 0.07);
+}
+
+.light .auth-resync {
+  background: rgba(0, 0, 0, 0.03);
 }

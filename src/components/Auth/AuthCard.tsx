@@ -25,6 +25,8 @@ export interface AuthCardProps {
   shown: boolean;
   /** Set when this card was the last one copied, for the tick. */
   copied: boolean;
+  /** How long the copy will stay in the clipboard; 0 if it is not cleared. */
+  clipboardSeconds: number;
   /** The client's name, drawn only when the list is not already one client. */
   collectionName: string;
   onCopy: () => void;
@@ -58,6 +60,7 @@ export function AuthCard({
   now,
   shown,
   copied,
+  clipboardSeconds,
   collectionName,
   onCopy,
   onShow,
@@ -137,11 +140,25 @@ export function AuthCard({
         <span className="auth-card-spacer" />
 
         {/*
+          Said on the card that was just copied, and only there.
+
+          A clipboard that empties itself is surprising if nobody mentions it
+          — somebody pastes into the wrong window, comes back a minute later
+          and finds nothing. One line at the moment it matters is cheaper than
+          a preference they have to go and find to explain it.
+        */}
+        {copied && clipboardSeconds > 0 && (
+          <span className="auth-card-clip">clears in {clipboardSeconds}s</span>
+        )}
+
+        {/*
           Which client this belongs to, drawn only when the list is not
           already one client's — in a search, which crosses every collection,
           it is the difference between the staging account and the live one.
         */}
-        {collectionName && <span className="auth-card-where">{collectionName}</span>}
+        {!copied && collectionName && (
+          <span className="auth-card-where">{collectionName}</span>
+        )}
         {shown && code && !counterBased && nearlyGone && (
           <span className="auth-card-next" title="The code after this one">
             next {groupCode(code.next)}

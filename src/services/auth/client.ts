@@ -13,6 +13,8 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  AuthDrift,
+  AuthEvent,
   AuthImportPreview,
   AuthRestored,
   AuthAlgorithm,
@@ -212,4 +214,26 @@ export function qr(id: string): Promise<string> {
 /** When the vault was last backed up, or null if it never was. */
 export function backedUpAt(): Promise<number | null> {
   return invoke<number | null>("vault_backed_up_at");
+}
+
+// ─── The log and the clock ───────────────────────────────────────────────────
+
+/** The recent events, newest first. Capped in Rust at 500. */
+export function events(limit: number): Promise<AuthEvent[]> {
+  return invoke<AuthEvent[]>("vault_events", { limit });
+}
+
+/** How many days of log there are. Pruned to 90, so it tops out there. */
+export function eventDays(): Promise<number> {
+  return invoke<number>("vault_event_days");
+}
+
+/**
+ * Compares this computer's clock to a server's.
+ *
+ * The one call in Figy Auth that touches the network, and only when a button
+ * is pressed. See the command's own note for why it is never automatic.
+ */
+export function drift(): Promise<AuthDrift> {
+  return invoke<AuthDrift>("vault_drift");
 }

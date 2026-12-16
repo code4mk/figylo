@@ -19,7 +19,7 @@
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use uuid::Uuid;
 
-use super::model::{Account, Algorithm, Code, Collection, Kind, Snapshot};
+use super::model::{Account, Algorithm, Code, Collection, Event, Kind, Snapshot};
 use super::schema::DEFAULT_COLLECTION;
 use super::{now_ms, otp, VaultResult};
 
@@ -114,6 +114,51 @@ pub fn prune_events(connection: &Connection) -> VaultResult<()> {
     let cutoff = now_ms() - EVENT_DAYS * 24 * 60 * 60 * 1000;
     sql(connection.execute("DELETE FROM events WHERE at < ?1", [cutoff]))?;
     Ok(())
+}
+
+/// The recent ones, newest first.
+///
+/// Joined to `accounts` without caring whether the entry is deleted: the
+/// point of a log is the things that are no longer here.
+pub fn events(connection: &Connection, limit: u32) -> VaultResult<Vec<Event>> {
+    let mut statement = sql(connection.prepare(
+        "SELECT e.id, e.kind, e.at, e.detail,
+                coalesce(a.issuer, ''), coalesce(a.label, '')
+           FROM events e
+           LEFT JOIN accounts a ON a.id = e.account_id
+          ORDER BY e.at DESC, e.id DESC
+          LIMIT ?1",
+    ))?;
+
+    let rows = sql(statement.query_map([limit], |row| {
+        let issuer: String = row.get(4)?;
+        let label: String = row.get(5)?;
+        Ok(Event {
+            id: row.get(0)?,
+            kind: row.get(1)?,
+            at: row.get(2)?,
+            name: match (issuer.is_empty(), label.is_empty()) {
+                (true, true) => String::new(),
+                (false, true) => issuer,
+                (true, false) => label,
+                (false, false) => format!("{issuer} · {label}"),
+            },
+            detail: row.get::<_, Option<String>>(3)?.unwrap_or_default(),
+        })
+    }))?;
+
+    rows.collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(|e| e.to_string())
+}
+
+/// How many days of log there are, for the Activity pane's footnote.
+pub fn event_span_days(connection: &Connection) -> VaultResult<i64> {
+    let oldest: Option<i64> = sql(connection.query_row(
+        "SELECT min(at) FROM events",
+        [],
+        |row| row.get(0),
+    ))?;
+    Ok(oldest.map_or(0, |at| (now_ms() - at) / (24 * 60 * 60 * 1000)))
 }
 
 // ─── Reading ─────────────────────────────────────────────────────────────────
@@ -1234,4 +1279,63 @@ mod tests {
         delete_collection(&connection, &acme).unwrap();
         assert_eq!(snapshot(&connection).unwrap().selected, DEFAULT_COLLECTION);
     }
+    #[test]
+    fn the_log_reads_newest_first_and_names_the_account() {
+        let connection = vault();
+        let id = entry(&connection, DEFAULT_COLLECTION, "ops@acme.test", "JBSWY3DPEHPK3PXP");
+        record(&connection, "copy", Some(&id), None).unwrap();
+        record(&connection, "reveal", Some(&id), None).unwrap();
+        record(&connection, "import", None, Some("3 from Aegis")).unwrap();
+
+        let log = events(&connection, 10).unwrap();
+        assert_eq!(log[0].kind, "import", "newest first");
+        assert_eq!(log[0].name, "", "a vault-wide event names no account");
+        assert_eq!(log[0].detail, "3 from Aegis");
+
+        let about_entry = log.iter().find(|e| e.kind == "reveal").unwrap();
+        assert_eq!(about_entry.name, "Acme \u{b7} ops@acme.test");
+    }
+
+    /// The whole point of a log is the things that are no longer there.
+    #[test]
+    fn the_log_keeps_naming_an_entry_after_it_is_deleted() {
+        let connection = vault();
+        let id = entry(&connection, DEFAULT_COLLECTION, "ops@acme.test", "JBSWY3DPEHPK3PXP");
+        record(&connection, "copy", Some(&id), None).unwrap();
+        delete_account(&connection, &id).unwrap();
+
+        let log = events(&connection, 10).unwrap();
+        let copied = log.iter().find(|e| e.kind == "copy").unwrap();
+        assert_eq!(copied.name, "Acme \u{b7} ops@acme.test");
+    }
+
+    #[test]
+    fn the_log_is_capped_at_what_was_asked_for() {
+        let connection = vault();
+        for _ in 0..20 {
+            record(&connection, "copy", None, None).unwrap();
+        }
+        assert_eq!(events(&connection, 5).unwrap().len(), 5);
+        assert_eq!(events(&connection, 0).unwrap().len(), 0);
+    }
+
+    #[test]
+    fn no_log_line_carries_a_secret() {
+        let connection = vault();
+        let id = entry(&connection, DEFAULT_COLLECTION, "ops@acme.test", "JBSWY3DPEHPK3PXP");
+        reveal(&connection, &id).unwrap();
+        touch(&connection, &id).unwrap();
+
+        for event in events(&connection, 50).unwrap() {
+            let line = format!("{} {} {}", event.kind, event.name, event.detail);
+            assert!(!line.contains("JBSWY3DPEHPK3PXP"), "{line}");
+        }
+    }
+
+    #[test]
+    fn an_empty_log_spans_no_days() {
+        let connection = vault();
+        assert_eq!(event_span_days(&connection).unwrap(), 0);
+    }
+
 }

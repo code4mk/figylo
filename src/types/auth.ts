@@ -92,3 +92,21 @@ export interface AuthRestored {
   alreadyHere: number;
   collectionsAdded: number;
 }
+
+/** One line of the vault's local log. Never a secret, never a code. */
+export interface AuthEvent {
+  id: number;
+  /** `add`, `copy`, `reveal`, `delete`, `import`, `restore`, and so on. */
+  kind: string;
+  at: number;
+  /** What the entry is called, or was called. Empty for vault-wide events. */
+  name: string;
+  detail: string;
+}
+
+/** How far this computer's clock is from a server's. */
+export interface AuthDrift {
+  /** Milliseconds ahead of the server. Negative is behind. */
+  offsetMs: number;
+  source: string;
+}

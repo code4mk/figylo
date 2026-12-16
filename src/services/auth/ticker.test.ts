@@ -14,6 +14,7 @@ import {
   fraction,
   nextRollover,
   remaining,
+  revealed,
   urgent,
   waitFor,
 } from "./ticker";
@@ -98,6 +99,31 @@ test("a period of zero does not divide by itself", () => {
 test("the last few seconds are urgent, and the rest are not", () => {
   assert.equal(urgent(code(60_000), 30, 60_000 - URGENT_MS + 1), true);
   assert.equal(urgent(code(60_000), 30, 50_000), false);
+});
+
+test("a reveal hides itself once its seconds are up", () => {
+  const at = 1_000_000;
+  assert.equal(revealed(at, at, 10), true);
+  assert.equal(revealed(at, at + 9_999, 10), true);
+  assert.equal(revealed(at, at + 10_000, 10), false, "exactly up is up");
+  assert.equal(revealed(at, at + 60_000, 10), false);
+});
+
+test("nothing was revealed, so nothing is showing", () => {
+  assert.equal(revealed(undefined, 1_000_000, 10), false);
+});
+
+test("zero seconds means the auto-hide is off, not that it hides at once", () => {
+  const at = 1_000_000;
+  assert.equal(revealed(at, at, 0), true);
+  assert.equal(revealed(at, at + 86_400_000, 0), true);
+});
+
+test("a clock set backwards mid-reveal hides rather than sticks", () => {
+  // Otherwise the code stays on screen until the clock catches up — which
+  // after a timezone fix is an hour of a secret nobody is watching.
+  const at = 1_000_000;
+  assert.equal(revealed(at, at - 3_600_000, 10), false);
 });
 
 if (failures > 0) {

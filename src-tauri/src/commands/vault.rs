@@ -17,7 +17,7 @@
 
 use tauri::{AppHandle, State};
 
-use crate::vault::model::{Algorithm, Code, Kind, Snapshot};
+use crate::vault::model::{Algorithm, Code, Event, Kind, Snapshot};
 use crate::vault::queries::{self, NewAccount};
 use crate::vault::{export, import, now_ms, rank, uri, VaultResult, VaultState};
 
@@ -561,5 +561,92 @@ pub fn vault_backed_up_at(
     state.with(&app, |connection| {
         Ok(queries::get_meta(connection, "backed_up_at")?
             .and_then(|value| value.parse().ok()))
+    })
+}
+
+// ─── The local log ───────────────────────────────────────────────────────────
+
+/// The recent events, newest first, for the Activity pane.
+#[tauri::command(async)]
+pub fn vault_events(
+    app: AppHandle,
+    state: State<'_, VaultState>,
+    limit: Option<u32>,
+) -> VaultResult<Vec<Event>> {
+    // A cap the window cannot raise: this list is read, not processed, and a
+    // request for every row in a three-month log is a request nobody meant.
+    let limit = limit.unwrap_or(100).min(500);
+    state.with(&app, |connection| queries::events(connection, limit))
+}
+
+/// How many days of log there are. Pruned to 90, so this tops out there.
+#[tauri::command(async)]
+pub fn vault_event_days(app: AppHandle, state: State<'_, VaultState>) -> VaultResult<i64> {
+    state.with(&app, queries::event_span_days)
+}
+
+// ─── The clock ───────────────────────────────────────────────────────────────
+
+/// What a clock check found.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Drift {
+    /// Milliseconds this computer is ahead of the server. Negative is behind.
+    pub offset_ms: i64,
+    /// Where the time came from, to be named on screen.
+    pub source: String,
+}
+
+/// Cloudflare's trace endpoint: no account, no key, no body worth parsing.
+///
+/// Only the `Date` header is read, and the request is a `HEAD`, so the answer
+/// is a few hundred bytes and carries nothing about the person asking beyond
+/// the fact that somebody asked.
+const TIME_SOURCE: &str = "https://cloudflare.com/cdn-cgi/trace";
+
+/// How far out the clock has to be before it is worth saying anything.
+///
+/// A TOTP step is thirty seconds and the server checks a window either side,
+/// so a few seconds is invisible. Ten is where codes start being refused at
+/// the edges of a step.
+pub const DRIFT_THRESHOLD_MS: i64 = 10_000;
+
+/// Compares this computer's clock to a server's, **when asked**.
+///
+/// Never automatic, and never on a timer. A TOTP vault that quietly calls out
+/// to the internet is a TOTP vault that tells somebody's network when they
+/// are looking at their second factors, and the entire point of generating
+/// codes locally is that nothing has to know that.
+///
+/// So this is a button in Settings, behind a preference that is off until it
+/// is turned on, and the round trip is halved rather than ignored: the
+/// header's time was true somewhere in the middle of the request, not at the
+/// end of it.
+#[tauri::command(async)]
+pub async fn vault_drift() -> VaultResult<Drift> {
+    let before = now_ms();
+    let response = reqwest::Client::new()
+        .head(TIME_SOURCE)
+        .timeout(std::time::Duration::from_secs(8))
+        .send()
+        .await
+        .map_err(|_| "The clock could not be checked — nothing answered.".to_string())?;
+    let after = now_ms();
+
+    let header = response
+        .headers()
+        .get(reqwest::header::DATE)
+        .and_then(|value| value.to_str().ok())
+        .ok_or("That server did not say what time it is.")?;
+
+    let server = httpdate::parse_http_date(header)
+        .map_err(|_| "That server's clock could not be read.".to_string())?
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| "That server's clock is before 1970.".to_string())?
+        .as_millis() as i64;
+
+    Ok(Drift {
+        offset_ms: (before + after) / 2 - server,
+        source: "cloudflare.com".to_string(),
     })
 }

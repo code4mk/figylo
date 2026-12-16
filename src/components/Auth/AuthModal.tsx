@@ -19,7 +19,15 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeftRight, KeyRound, Plus, Search, ShieldAlert, X } from "lucide-react";
+import {
+  ArrowLeftRight,
+  KeyRound,
+  Plus,
+  Search,
+  ShieldAlert,
+  SlidersHorizontal,
+  X,
+} from "lucide-react";
 import { WindowControls } from "../Shared/WindowControls";
 import { ServiceTitle } from "../Shared/ServiceTitle";
 import { PrimaryHome } from "../AppShell/PrimaryChrome";
@@ -30,11 +38,13 @@ import { fullscreenRect, useDraggableModal } from "../../hooks/useDraggableModal
 import { BASE_SLOT_Z, useBaseSlot } from "../../hooks/useBaseSlot";
 import { useAuthStore, nextTickDelay } from "../../stores/authStore";
 import { collectionName, visible } from "../../services/auth/format";
+import { revealed } from "../../services/auth/ticker";
 import { AuthRail } from "./AuthRail";
 import { AuthCard } from "./AuthCard";
 import { AddEntryDialog } from "./AddEntryDialog";
 import { CollectionDialog } from "./CollectionDialog";
 import { TransferDialog } from "./TransferDialog";
+import { AuthSettings } from "./AuthSettings";
 import { EntryDialog } from "./EntryDialog";
 import type { AuthCollection } from "../../types/auth";
 
@@ -52,16 +62,6 @@ const DEFAULT_SIZE = { w: 880, h: 640 };
 /** How long the copied tick stays on a card. */
 const COPIED_MS = 1_600;
 
-/**
- * How long a code stays in the clipboard before it is cleared.
- *
- * Long enough to paste twice if the first attempt went in the wrong field,
- * short enough that a clipboard manager reading it an hour later gets
- * nothing. It cannot defeat a clipboard history that watches every copy; the
- * Settings pane says so rather than implying otherwise.
- */
-const CLIPBOARD_MS = 20_000;
-
 export function AuthModal({ visible: shown, onClose, docked = false }: AuthModalProps) {
   const [fullscreen, setFullscreen] = useState(false);
   const modalRef = useRef<HTMLDivElement>(null);
@@ -74,8 +74,8 @@ export function AuthModal({ visible: shown, onClose, docked = false }: AuthModal
   const view = useAuthStore((s) => s.view);
   const query = useAuthStore((s) => s.query);
   const codes = useAuthStore((s) => s.codes);
-  const uncovered = useAuthStore((s) => s.uncovered);
-  const alwaysReveal = useAuthStore((s) => s.alwaysReveal);
+  const uncoveredAt = useAuthStore((s) => s.uncoveredAt);
+  const prefs = useAuthStore((s) => s.preferences);
   const hydrate = useAuthStore((s) => s.hydrate);
   const tick = useAuthStore((s) => s.tick);
   const setView = useAuthStore((s) => s.setView);
@@ -92,6 +92,7 @@ export function AuthModal({ visible: shown, onClose, docked = false }: AuthModal
   const [creating, setCreating] = useState(false);
   const [openEntry, setOpenEntry] = useState<string | null>(null);
   const [transferring, setTransferring] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   const everything = useMemo(() => [...entries, ...trash], [entries, trash]);
   const onScreen = useMemo(
@@ -208,6 +209,9 @@ export function AuthModal({ visible: shown, onClose, docked = false }: AuthModal
       setCopied(id);
       window.setTimeout(() => setCopied((at) => (at === id ? null : at)), COPIED_MS);
 
+      const after = store.getState().preferences.clipboardSeconds;
+      if (after <= 0) return;
+
       /*
         Clear it later, but only if it is still ours: wiping a clipboard
         somebody has since filled with something they care about would be a
@@ -222,7 +226,7 @@ export function AuthModal({ visible: shown, onClose, docked = false }: AuthModal
         } catch {
           // Reading the clipboard can be refused even where writing is not.
         }
-      }, CLIPBOARD_MS);
+      }, after * 1000);
     },
     [store]
   );
@@ -237,7 +241,12 @@ export function AuthModal({ visible: shown, onClose, docked = false }: AuthModal
   // ─── Keyboard ────────────────────────────────────────────────────────────
 
   const anyDialog =
-    adding || creating || transferring || editing !== null || openEntry !== null;
+    adding ||
+    creating ||
+    transferring ||
+    settingsOpen ||
+    editing !== null ||
+    openEntry !== null;
 
   const onKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
@@ -256,7 +265,7 @@ export function AuthModal({ visible: shown, onClose, docked = false }: AuthModal
       if (e.key === "Enter" && onScreen[0]) {
         e.stopPropagation();
         const top = onScreen[0];
-        if (!alwaysReveal && !uncovered.includes(top.id)) {
+        if (!prefs.alwaysReveal && !revealed(uncoveredAt[top.id], Date.now(), prefs.revealSeconds)) {
           uncover(top.id);
           return;
         }
@@ -277,7 +286,7 @@ export function AuthModal({ visible: shown, onClose, docked = false }: AuthModal
         setQuery(query + e.key);
       }
     },
-    [anyDialog, query, docked, onClose, onScreen, alwaysReveal, uncovered, uncover, copy, setQuery]
+    [anyDialog, query, docked, onClose, onScreen, prefs, uncoveredAt, uncover, copy, setQuery]
   );
 
   if (!shown && !docked) return null;
@@ -348,6 +357,14 @@ export function AuthModal({ visible: shown, onClose, docked = false }: AuthModal
               </button>
             </span>
           )}
+          <button
+            className="auth-iconbtn"
+            onClick={() => setSettingsOpen(true)}
+            title="Figy Auth settings"
+            aria-label="Figy Auth settings"
+          >
+            <SlidersHorizontal size={13} />
+          </button>
           <button
             className="auth-iconbtn"
             onClick={() => setTransferring(true)}
@@ -451,8 +468,12 @@ export function AuthModal({ visible: shown, onClose, docked = false }: AuthModal
                   entry={entry}
                   code={codes[entry.id]}
                   now={now}
-                  shown={alwaysReveal || uncovered.includes(entry.id)}
+                  shown={
+                    prefs.alwaysReveal ||
+                    revealed(uncoveredAt[entry.id], now, prefs.revealSeconds)
+                  }
                   copied={copied === entry.id}
+                  clipboardSeconds={prefs.clipboardSeconds}
                   collectionName={
                     view === entry.collectionId
                       ? ""
@@ -477,8 +498,8 @@ export function AuthModal({ visible: shown, onClose, docked = false }: AuthModal
         <label className="auth-status-toggle">
           <input
             type="checkbox"
-            checked={alwaysReveal}
-            onChange={(e) => store.getState().setAlwaysReveal(e.target.checked)}
+            checked={prefs.alwaysReveal}
+            onChange={(e) => store.getState().set({ alwaysReveal: e.target.checked })}
           />
           Show codes
         </label>
@@ -510,6 +531,13 @@ export function AuthModal({ visible: shown, onClose, docked = false }: AuthModal
           onAddUri={(id, uri) => store.getState().addUri(id, uri)}
           onAddFields={(entry) => store.getState().addEntry(entry)}
           onClose={() => setAdding(false)}
+        />
+      )}
+
+      {settingsOpen && (
+        <AuthSettings
+          onTransfer={() => setTransferring(true)}
+          onClose={() => setSettingsOpen(false)}
         />
       )}
 
@@ -552,6 +580,8 @@ export function AuthModal({ visible: shown, onClose, docked = false }: AuthModal
           onRestore={(id) => store.getState().restoreEntry(id)}
           onReveal={(id) => store.getState().reveal(id)}
           onQr={(id) => store.getState().qr(id)}
+          onResync={(id, code) => store.getState().resync(id, code)}
+          revealSeconds={prefs.revealSeconds}
           onClose={() => setOpenEntry(null)}
         />
       )}

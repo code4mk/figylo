@@ -11,7 +11,7 @@
  * because a client with forty accounts is a long way to drag anything.
  */
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Eye, EyeOff, QrCode } from "lucide-react";
 import { Field, Select, Toggle, type Choice } from "../FigyCode/FigyFields";
 import { lastUsed, title } from "../../services/auth/format";
@@ -29,6 +29,9 @@ export interface EntryDialogProps {
   onRestore: (id: string) => Promise<boolean>;
   onReveal: (id: string) => Promise<string | null>;
   onQr: (id: string) => Promise<string | null>;
+  onResync: (id: string, code: string) => Promise<number | null>;
+  /** Seconds a revealed secret stays on screen; 0 keeps it until hidden. */
+  revealSeconds: number;
   onClose: () => void;
 }
 
@@ -42,6 +45,8 @@ export function EntryDialog({
   onRestore,
   onReveal,
   onQr,
+  onResync,
+  revealSeconds,
   onClose,
 }: EntryDialogProps) {
   const [issuer, setIssuer] = useState(entry.issuer);
@@ -51,7 +56,25 @@ export function EntryDialog({
   const [secret, setSecret] = useState<string | null>(null);
   const [square, setSquare] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
+  const [resyncing, setResyncing] = useState(false);
+  const [readCode, setReadCode] = useState("");
+  const [resynced, setResynced] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
+
+  /*
+    The secret and the QR hide themselves, on the same clock as the cards.
+    This one is a timer rather than a timestamp: a dialog does not redraw
+    twice a second the way the grid does, and there is nothing here to hang a
+    recomputation on.
+  */
+  useEffect(() => {
+    if (revealSeconds <= 0 || (!secret && !square)) return;
+    const timer = window.setTimeout(() => {
+      setSecret(null);
+      setSquare(null);
+    }, revealSeconds * 1000);
+    return () => window.clearTimeout(timer);
+  }, [secret, square, revealSeconds]);
 
   const choices: Choice<string>[] = collections.map((collection) => ({
     value: collection.id,
@@ -142,6 +165,64 @@ export function EntryDialog({
                 ariaLabel="Move to another collection"
               />
             </div>
+
+            {/*
+              Counter-based tokens drift: the hardware one in a drawer gets
+              its button pressed by a pocket, and after that every code it
+              shows is one the server will not take. Finding where it actually
+              is means trying a window of counters against a code read off it,
+              which is what this does — and it is the only way back short of
+              re-enrolling the token.
+            */}
+            {entry.kind === "hotp" &&
+              (resyncing ? (
+                <div className="auth-resync">
+                  <Field
+                    label="A code from the token"
+                    value={readCode}
+                    onChange={(value) => {
+                      setReadCode(value.replace(/\D/g, "").slice(0, 10));
+                      setResynced(null);
+                    }}
+                    placeholder={"0".repeat(entry.digits)}
+                    onSubmit={async () => {
+                      const at = await onResync(entry.id, readCode);
+                      if (at !== null) {
+                        setResynced(at);
+                        setReadCode("");
+                      }
+                    }}
+                  />
+                  <p className="auth-field-hint">
+                    {resynced !== null
+                      ? `Found it at ${resynced}. The next code this shows is the one the token will show.`
+                      : `Press the token's button, type what it shows, and the counter moves to match. Nothing changes if no counter in the next 50 produces that code.`}
+                  </p>
+                  <div className="auth-dialog-actions">
+                    <span className="auth-card-spacer" />
+                    <button className="auth-btn" onClick={() => setResyncing(false)}>
+                      Done
+                    </button>
+                    <button
+                      className="auth-btn primary"
+                      disabled={readCode.length < entry.digits}
+                      onClick={async () => {
+                        const at = await onResync(entry.id, readCode);
+                        if (at !== null) {
+                          setResynced(at);
+                          setReadCode("");
+                        }
+                      }}
+                    >
+                      Find it
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <button className="auth-disclosure" onClick={() => setResyncing(true)}>
+                  This token is out of step — find where its counter is
+                </button>
+              ))}
 
             <div className="auth-facts">
               <span>{entry.kind === "hotp" ? "Counter-based" : `Every ${entry.period}s`}</span>

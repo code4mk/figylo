@@ -3,17 +3,20 @@
 The design in [`README.md`](./README.md), in build order. Checked means written
 **and tested**; a task with no test is not done.
 
-**Where it stands (2026-12-16): phases 1 to 6 are in, on branch `figy-auth`.**
+**Where it stands (2026-12-16): phases 1 to 7 are in, on branch `figy-auth`.**
 
 Figy Auth is the eighth service and opens on `⌘⇧O`. A rail of clients, a grid
 of codes, type-to-search across every collection, trash and restore. Accounts
 come in from Google Authenticator, Aegis, 2FAS, Bitwarden or a pasted link,
 and go out as an encrypted backup, a QR for a phone, or — behind a typed word
-— plain links. `cargo test --lib` is 1243 passing, `npm test` passes, `tsc` is
-clean and clippy is quiet across `vault/`.
+— plain links. Codes cover themselves, the clipboard empties itself, drifted
+counters can be found again, and a Settings pane says in as many words what
+plain storage means. `cargo test --lib` is 1248 passing, `npm test` passes,
+`tsc` is clean and clippy is quiet across `vault/`.
 
-What is **not** there: the Settings pane, the clipboard and drift controls,
-and everything in phase 8. The `Preview` badge stays until those land.
+What is **not** there: phase 8 — the command palette, `{{otp:name}}` in Figy
+Man, inserting a code into the browser, and the marketing site. The `Preview`
+badge comes off at the end of that.
 
 The order is chosen so that the thing which can lose someone's second factor is
 never the newest code in the tree. The vault is built before the window, and
@@ -215,15 +218,31 @@ No lock screen, no unlock, no idle timer — §3 took those off the table. What 
 left is everything that is about the code on screen rather than the bytes on
 disk.
 
-- [ ] Clipboard cleared after 20s if unchanged, and the card says it will
-- [ ] Reveal auto-hides after ten seconds
-- [ ] Clock-drift check against an HTTP `Date` header — on demand, opt-in,
-      never automatic
-- [ ] HOTP resync: try a window of counters against a code the user supplies
-- [ ] `events` pruned to 90 days, and a view of the recent ones
-- [ ] A Settings pane: reveal default, reveal timeout, clipboard timeout,
-      backup and export, the database's path with a reveal-in-folder button,
-      and the §3 sentence stated plainly rather than hidden
+- [x] Clipboard cleared after 20 seconds if unchanged, and the card says it
+      will — on the card that was just copied, where the surprise would be
+- [x] The timeout is a preference, and `0` turns it off rather than meaning
+      "immediately"
+- [x] Reveal auto-hides, by default after ten seconds. Worked out from the
+      moment it was revealed rather than run from a timer per card, so it
+      costs nothing and cannot leave a timer behind
+- [x] A clock set backwards mid-reveal hides the code rather than leaving it
+      up until the clock catches up
+- [x] Clock-drift check against an HTTP `Date` header — on demand, behind a
+      preference that is off, and never on a timer. The round trip is halved
+- [x] HOTP resync in the entry dialog: type a code off the token and the
+      counter moves to where it actually is
+- [x] `events` pruned to 90 days, and the Activity pane that shows them —
+      named by the account they were about, including accounts since deleted
+- [x] A test that no log line can carry a secret
+- [x] A Settings pane built from `FigyFields`, as the editor's is: reveal
+      default, reveal timeout, clipboard timeout, backup and export, the
+      database's path with a show-the-folder button, and §3 stated plainly in
+      a callout rather than left to be inferred
+- [x] Preferences survive a hand-edited `localStorage`: junk, negatives,
+      fractions and an absurd value all fall back or clamp
+- [ ] A reveal that hides itself while the dialog is open mid-type. The
+      secret box and the QR both reset on the same clock, which is right, but
+      somebody copying a long secret by hand gets ten seconds at a time
 
 ## 8 · Earning its place in this app
 

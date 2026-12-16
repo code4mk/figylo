@@ -152,6 +152,24 @@ pub struct Snapshot {
     pub selected: String,
 }
 
+/// One line of the local log, as the Activity pane shows it.
+///
+/// The account's name is resolved here rather than in the window, because an
+/// event about an entry that has since been deleted has no name to look up —
+/// and a log that says "deleted" with nothing beside it is a log nobody can
+/// read.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Event {
+    pub id: i64,
+    pub kind: String,
+    pub at: i64,
+    /// What the entry is called, or was called. Empty for events about the
+    /// vault rather than about one account.
+    pub name: String,
+    pub detail: String,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

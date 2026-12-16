@@ -24,41 +24,15 @@ import * as vault from "../services/auth/client";
 import { visible } from "../services/auth/format";
 import { between, rankAfter } from "../services/api/rank";
 import { waitFor } from "../services/auth/ticker";
+import * as preferences from "../services/auth/preferences";
+import type { AuthPreferences } from "../services/auth/preferences";
 import type {
   AuthCode,
   AuthCollection,
   AuthEntry,
+  AuthEvent,
   AuthSnapshot,
 } from "../types/auth";
-
-/**
- * Whether codes are on screen without being asked for.
- *
- * In `localStorage` rather than the vault: it is a preference about this
- * machine's screen, not a fact about the accounts, and reading it before the
- * database is open is what stops the first paint flashing every code in the
- * list at somebody sitting in a shared office.
- */
-const REVEAL_KEY = "figy-term-auth-reveal";
-
-const WAVED_KEY = "figy-term-auth-backup-waved";
-
-function storedReveal(): boolean {
-  try {
-    return localStorage.getItem(REVEAL_KEY) === "1";
-  } catch {
-    return false;
-  }
-}
-
-/** Whether the backup notice has been waved off on this machine. */
-function waved(): boolean {
-  try {
-    return localStorage.getItem(WAVED_KEY) === "1";
-  } catch {
-    return false;
-  }
-}
 
 interface AuthState {
   ready: boolean;
@@ -74,21 +48,36 @@ interface AuthState {
   query: string;
   /** Codes by entry id — a photograph of this moment, not durable state. */
   codes: Record<string, AuthCode>;
-  /** Entry ids whose code is uncovered, when `alwaysReveal` is off. */
-  uncovered: string[];
-  alwaysReveal: boolean;
+  /**
+   * When each uncovered code was uncovered, by entry id.
+   *
+   * A timestamp rather than a flag, because the auto-hide is worked out from
+   * it on every redraw instead of run from a timer per card — see `revealed`
+   * in `ticker.ts`.
+   */
+  uncoveredAt: Record<string, number>;
+  /** Everything this machine remembers; see `services/auth/preferences.ts`. */
+  preferences: AuthPreferences;
   /** Accounts here, no backup ever written, and the notice not waved off. */
   needsBackup: boolean;
+
+  /** The recent log, loaded only when the Activity pane asks for it. */
+  events: AuthEvent[];
+  eventDays: number;
 
   hydrate: () => Promise<void>;
   tick: () => Promise<void>;
   setView: (view: string) => void;
   setQuery: (query: string) => void;
   uncover: (id: string) => void;
-  setAlwaysReveal: (on: boolean) => void;
+  cover: (id: string) => void;
+  set: (changed: Partial<AuthPreferences>) => void;
   dismissBackupNotice: () => void;
+  loadEvents: () => Promise<void>;
   /** One entry as an SVG QR code, or null if it could not be made. */
   qr: (id: string) => Promise<string | null>;
+  /** Moves a drifted counter to where a code off the token says it is. */
+  resync: (id: string, code: string) => Promise<number | null>;
 
   addUri: (collectionId: string, uri: string) => Promise<boolean>;
   addEntry: (entry: Omit<vault.NewEntry, "rank">) => Promise<boolean>;
@@ -162,9 +151,11 @@ export const useAuthStore = create<AuthState>((set, get) => {
     view: "all",
     query: "",
     codes: {},
-    uncovered: [],
-    alwaysReveal: storedReveal(),
+    uncoveredAt: {},
+    preferences: preferences.read(),
     needsBackup: false,
+    events: [],
+    eventDays: 0,
 
     hydrate: async () => {
       try {
@@ -188,7 +179,9 @@ export const useAuthStore = create<AuthState>((set, get) => {
         const written = await vault.backedUpAt();
         set({
           needsBackup:
-            written === null && get().entries.length > 0 && !waved(),
+            written === null &&
+            get().entries.length > 0 &&
+            !get().preferences.backupWaved,
         });
       } catch {
         // A vault that cannot answer this is a vault with bigger problems,
@@ -220,7 +213,7 @@ export const useAuthStore = create<AuthState>((set, get) => {
     },
 
     setView: (view) => {
-      set({ view, query: "", uncovered: [] });
+      set({ view, query: "", uncoveredAt: {} });
       // Remembered in the vault's `meta`, so the window reopens here. A real
       // view rather than All/Pinned/Trash, which are lenses, not places.
       if (!["all", "pinned", "trash"].includes(view)) {
@@ -235,11 +228,25 @@ export const useAuthStore = create<AuthState>((set, get) => {
     },
 
     uncover: (id) =>
-      set((state) =>
-        state.uncovered.includes(id)
-          ? state
-          : { uncovered: [...state.uncovered, id] }
-      ),
+      set((state) => ({ uncoveredAt: { ...state.uncoveredAt, [id]: Date.now() } })),
+
+    cover: (id) =>
+      set((state) => {
+        const { [id]: gone, ...rest } = state.uncoveredAt;
+        return gone === undefined ? state : { uncoveredAt: rest };
+      }),
+
+    resync: async (id, code) => {
+      try {
+        const at = await vault.resync(id, code);
+        set({ error: null });
+        await get().hydrate();
+        return at;
+      } catch (error) {
+        set({ error: vault.message(error) });
+        return null;
+      }
+    },
 
     qr: async (id) => {
       try {
@@ -251,23 +258,29 @@ export const useAuthStore = create<AuthState>((set, get) => {
     },
 
     dismissBackupNotice: () => {
-      try {
-        localStorage.setItem(WAVED_KEY, "1");
-      } catch {
-        // Then it comes back next time, which is the safe direction for a
-        // warning to fail in.
-      }
+      get().set({ backupWaved: true });
       set({ needsBackup: false });
     },
 
-    setAlwaysReveal: (on) => {
+    loadEvents: async () => {
       try {
-        localStorage.setItem(REVEAL_KEY, on ? "1" : "0");
-      } catch {
-        // A browser with storage disabled still gets the setting for this
-        // session; it simply does not remember it.
+        const [events, eventDays] = await Promise.all([
+          vault.events(100),
+          vault.eventDays(),
+        ]);
+        set({ events, eventDays });
+      } catch (error) {
+        set({ error: vault.message(error) });
       }
-      set({ alwaysReveal: on });
+    },
+
+    set: (changed) => {
+      preferences.write(changed);
+      set((state) => ({ preferences: { ...state.preferences, ...changed } }));
+      // Turning "show codes" on uncovers nothing retroactively — but turning
+      // it off has to re-cover what was uncovered while it was on, or the
+      // setting does nothing until the next view change.
+      if (changed.alwaysReveal === false) set({ uncoveredAt: {} });
     },
 
     addUri: (collectionId, uri) =>

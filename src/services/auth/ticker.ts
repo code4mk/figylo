@@ -115,3 +115,29 @@ export function urgent(
   if (!code?.expiresAt) return false;
   return remaining(code, period, now) <= URGENT_MS;
 }
+
+/**
+ * Whether something revealed at `at` is still on screen.
+ *
+ * The auto-hide is worked out from a timestamp rather than run from a timer,
+ * so it needs no bookkeeping when a card is uncovered while another is
+ * already counting down, and it cannot leave a timer behind when the window
+ * closes. The card redraws twice a second for its countdown ring anyway,
+ * which is what makes this free.
+ *
+ * `seconds` of 0 means the person turned the auto-hide off: revealed stays
+ * revealed until they cover it or the view changes.
+ */
+export function revealed(
+  at: number | undefined,
+  now: number,
+  seconds: number
+): boolean {
+  if (at === undefined) return false;
+  if (seconds <= 0) return true;
+  // A clock set backwards mid-reveal gives a negative age. Treating that as
+  // "still showing" would leave a code on screen until the clock caught up,
+  // so anything but a sensible age hides it.
+  const age = now - at;
+  return age >= 0 && age < seconds * 1000;
+}

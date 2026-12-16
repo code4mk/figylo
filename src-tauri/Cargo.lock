@@ -1207,6 +1207,7 @@ dependencies = [
  "globset",
  "gtk",
  "hmac 0.12.1",
+ "httpdate",
  "ignore",
  "keyring",
  "libc",
