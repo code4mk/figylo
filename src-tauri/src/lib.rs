@@ -13,6 +13,7 @@ pub mod store;
 pub mod sync;
 pub mod terminal;
 pub mod updater;
+pub mod vault;
 
 use agent::workspace::Workspace;
 use commands::agent::AgentState;

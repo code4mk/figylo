@@ -1,0 +1,210 @@
+# Figy Auth — tasks
+
+The design in [`README.md`](./README.md), in build order. Checked means written
+**and tested**; a task with no test is not done.
+
+**Where it stands (2026-12-16): phase 1 is in, on branch `figy-auth`.**
+`src-tauri/src/vault/` holds the database, its schema and its types; 17 tests
+over them, and `cargo test --lib` is 1150 passing with nothing else disturbed.
+Next is phase 3 — the code generator — which is the part worth being paranoid
+about.
+
+The order is chosen so that the thing which can lose someone's second factor is
+never the newest code in the tree. The vault is built before the window, and
+export is built before the window is worth looking at.
+
+---
+
+## 1 · The vault
+
+- [x] `vault/mod.rs` — `VaultState`, lazy open of `figyauth.db` in the app data
+      directory, WAL, `foreign_keys = ON`, `synchronous = FULL`
+- [x] `vault/schema.rs` — migration 1 from §4.2, versioned on
+      `PRAGMA user_version`, append-only
+- [x] The seeded *Personal* collection, so `collection_id NOT NULL` is never in
+      anybody's way on a first launch
+- [x] Migration tests in the style of `store/schema.rs`: fresh reaches current,
+      migrating twice is a no-op, a newer database is refused, the `kind`,
+      `digits` and `period` checks bite, an entry with no collection is
+      refused, the seeded collection is there exactly once after migrating
+      twice, a secret cannot repeat inside one collection but may appear in
+      two, and a tombstone frees its fingerprint
+- [x] `vault/model.rs` — `Collection`, `Account`, `Code`, `Snapshot`, `Kind`,
+      `Algorithm`, serde-derived, one shape for Rust and the webview
+- [x] `pub mod vault;` in `lib.rs`
+- [x] **Dropped `rev` and `device_id` from both tables**, against what §4.2
+      first said. They exist in `figyman.db` for a sync this database is
+      deliberately outside of; `deleted_at` stays because Trash is a feature.
+      The README now records this
+
+## 2 · Storing a secret in the clear, carefully
+
+The decision is §3 and is not re-litigated here. These are the things that are
+free and therefore not optional.
+
+- [x] `0600` on `figyauth.db`, `-wal` and `-shm` at creation, on Unix. Verified
+      by a test that stats the file after a fresh open
+- [x] The file is in the app data directory and nowhere else — not Documents,
+      not a project folder
+- [ ] Base32 canonicalised on the way in — upper case, unpadded, spaces
+      stripped — so one secret is one row and one fingerprint
+- [ ] `fingerprint()` — `SHA-256(kind | algorithm | digits | period | secret)`,
+      unique within a collection, merely flagged across two
+- [ ] **A redaction pass over the whole module**: no secret, URI or code in any
+      `format!`, `log::`, `expect`, panic message or error returned to the
+      webview. A test round-trips an error out of every command and asserts the
+      secret is not in it
+- [ ] The first-run notice: one sentence on what a plain vault means and what
+      belongs on a phone instead, shown once when the vault is created, with an
+      `events` row recording that it was shown
+- [ ] `secrets/mod.rs` is **not** modified — confirm at review
+
+## 3 · The code generator
+
+- [ ] `vault/otp.rs` — RFC 4226 HOTP: HMAC, dynamic truncation, `digits`
+- [ ] TOTP over it: counter from `now / period`, SHA-1 / SHA-256 / SHA-512
+- [ ] **The RFC 6238 appendix B vectors**, all three algorithms, all six
+      timestamps. This test is the reason to trust the whole service
+- [ ] Base32 in and out via `data-encoding`: padded, unpadded, lowercase,
+      embedded spaces as issuers print them
+- [ ] `vault/uri.rs` — `otpauth://` parse and format, including a label with a
+      colon in it, a missing issuer, and the non-default `algorithm`, `digits`
+      and `period` parameters. Round-trip tested
+
+## 4 · Queries and the IPC surface
+
+- [ ] `vault/queries.rs` — snapshot, create, update, delete (tombstone),
+      restore, reorder by fractional rank, move between collections, tags,
+      event log + prune
+- [ ] Collection delete: tombstones the collection **and its live entries** in
+      one transaction, writing a `collection_delete` event with their ids
+- [ ] Collection restore: puts back exactly the entries that event names, and
+      nothing an entry-level delete had already taken down
+- [ ] Tests for both, and for a restore after the collection was emptied by
+      hand first
+- [ ] The last collection cannot be deleted; renaming it is how you get rid of
+      *Personal*
+- [ ] HOTP advance in a transaction that commits **before** the code is returned
+- [ ] `commands/vault.rs`:
+      `vault_bootstrap`, `vault_codes`, `vault_collection_create`,
+      `vault_collection_update`, `vault_collection_delete`,
+      `vault_collection_restore`, `vault_collection_reorder`, `vault_add`,
+      `vault_add_uri`, `vault_update`, `vault_move`, `vault_delete`,
+      `vault_restore`, `vault_reorder`, `vault_hotp_advance`, `vault_reveal`
+- [ ] `vault_add` and `vault_add_uri` take a `collection_id` and refuse without
+      one — no server-side "put it somewhere sensible"
+- [ ] `vault_codes(ids)` returns `{ id, code, next_code, expires_at }` per
+      account, in one call
+- [ ] `vault_reveal` writes an `events` row every time, without exception
+- [ ] Register in `commands/mod.rs`, `lib.rs` (`manage` + handler list)
+- [ ] `hmac`, `sha1` and `data-encoding` in Cargo.toml, each with the comment
+      that says why it is there, as every other dependency in that file has.
+      No crypto crate until phase 6, and then only for the export file
+
+## 5 · The window
+
+- [ ] `catalog.ts` entry and the `ServiceId` union
+- [ ] `shortcuts.ts` — `otp`, `⌘⇧O` / `Ctrl+Shift+O`
+- [ ] `menu.rs` — label and accelerator beside the other seven
+- [ ] `AppShell.tsx` — the seven touch points listed in §6.1
+- [ ] `services/auth/client.ts` — typed wrappers, one per command
+- [ ] `stores/authStore.ts` — collections, entries, the selected rail row,
+      search
+- [ ] The selected collection remembered in `meta`, so the window reopens where
+      it was left
+- [ ] `services/auth/ticker.ts` — one timer per distinct period, rollover
+      scheduled from `expires_at`, re-sync after a system-clock jump
+- [ ] Ticker tests: a boundary crossing, a clock jumped forward, a clock jumped
+      back, a tab that was backgrounded for an hour
+- [ ] `AuthRail`: the collections with their counts and accents, then All,
+      Pinned, tags, Trash
+- [ ] `CollectionDialog`: new and edit — name, description, accent
+- [ ] Collections reordered by dragging in the rail
+- [ ] `AuthModal` + `AuthList` + `AuthCard`: the selected collection's entries,
+      code, countdown ring, click to copy, amber in the last five seconds
+- [ ] The empty state: *Personal*, and one card that adds the first account
+- [ ] Type-to-search across every collection, `Enter` copying the top match,
+      out-of-collection matches labelled with where they live
+- [ ] Drag an entry onto a rail collection to move it; the same move in
+      `AccountPane` for keyboards
+- [ ] Codes hidden until revealed, with the setting that changes the default
+- [ ] Trash: entries under the collection they came from, restore for both
+
+## 6 · In and out — before this is pretty
+
+- [ ] Add by pasted `otpauth://` URI, into the chosen collection
+- [ ] Add by hand, advanced fields behind a disclosure
+- [ ] Every import picks its destination collection first, offering a new one
+      named after the source
+- [ ] `vault/import.rs` — `otpauth-migration://` payload, varints decoded by
+      hand, with real exported payloads in the tests
+- [ ] Aegis, 2FAS and Bitwarden JSON
+- [ ] Import preview: new / already here / in another collection / unparseable,
+      then one transaction
+- [ ] Encrypted `.figyauth` backup — Argon2id over a passphrase,
+      XChaCha20-Poly1305 over the payload (this is where `argon2` arrives).
+      Whole vault or one collection, carrying names, descriptions and ranks
+- [ ] Restore from a backup, into a vault that already has collections: by name
+      where one matches, as a new one where none does, never by silent merge
+- [ ] Plain `otpauth://` export behind a typed confirmation
+- [ ] Per-account QR, so a phone can take a copy
+- [ ] The backup banner: a vault with accounts and no backup says so
+
+## 7 · The things that make it trustworthy to use daily
+
+No lock screen, no unlock, no idle timer — §3 took those off the table. What is
+left is everything that is about the code on screen rather than the bytes on
+disk.
+
+- [ ] Clipboard cleared after 20s if unchanged, and the card says it will
+- [ ] Reveal auto-hides after ten seconds
+- [ ] Clock-drift check against an HTTP `Date` header — on demand, opt-in,
+      never automatic
+- [ ] HOTP resync: try a window of counters against a code the user supplies
+- [ ] `events` pruned to 90 days, and a view of the recent ones
+- [ ] A Settings pane: reveal default, reveal timeout, clipboard timeout,
+      backup and export, the database's path with a reveal-in-folder button,
+      and the §3 sentence stated plainly rather than hidden
+
+## 8 · Earning its place in this app
+
+- [ ] Command palette: Open Figy Auth, and Copy code for… across every
+      collection
+- [ ] `{{otp:name}}` resolved in Figy Man's send path, opt-in per collection
+- [ ] "Insert code" into the focused field of the browser pane — triggered by
+      the user, never automatic
+- [ ] `frontend/lib/services.ts` and `frontend/app/page.tsx`, when it ships
+- [ ] Drop the `Preview` badge once phase 6 is in — a vault you cannot export
+      is a vault in preview
+
+## 9 · Gated on someone wanting it
+
+- [ ] Folders inside a collection — the third level, when a collection is long
+      enough to need one
+- [ ] A second, encrypted vault file beside the plain one, for the factors that
+      should not be stored this way — a second `VaultState`, not a change to
+      this one
+- [ ] QR from an image file or a screen capture (`rqrr` + a capture path —
+      weigh the dependency when there is a person asking)
+- [ ] Sync. Not without end-to-end encryption the server cannot undo, and not
+      without its own document
+
+---
+
+## Decided, 2026-12-16
+
+1. **Figy Auth**, a full service like the code editor — its own window, chord,
+   menu row and welcome card. `figyauth.db` is named from it and does not
+   migrate on a rename.
+2. **Two levels: collection → entry.** A collection is a company or a client.
+   The folder level is §9, not migration 1.
+3. **No keychain and no encryption at rest.** Secrets are plain rows. The trade
+   is §3 of the README, the mitigations that remain are phase 2, and the
+   sentence shown to the user when a vault is created is not optional.
+
+One thing still worth saying out loud, not a blocker: **import lands in phase 6,
+before the window is finished.** That is deliberate — a vault you cannot leave
+is one nobody should enter — and it does mean the first demo looks plainer than
+it could.
+
+Nothing is blocking. Phase 1 can start.
