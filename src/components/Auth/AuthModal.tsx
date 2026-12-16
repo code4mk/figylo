@@ -22,6 +22,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeftRight,
   KeyRound,
+  PanelLeftClose,
+  PanelLeftOpen,
   Plus,
   Search,
   ShieldAlert,
@@ -62,6 +64,8 @@ const DEFAULT_SIZE = { w: 880, h: 640 };
 /** How long the copied tick stays on a card. */
 const COPIED_MS = 1_600;
 
+const RAIL_KEY = "figy-term-auth-rail";
+
 export function AuthModal({ visible: shown, onClose, docked = false }: AuthModalProps) {
   const [fullscreen, setFullscreen] = useState(false);
   const modalRef = useRef<HTMLDivElement>(null);
@@ -93,6 +97,30 @@ export function AuthModal({ visible: shown, onClose, docked = false }: AuthModal
   const [openEntry, setOpenEntry] = useState<string | null>(null);
   const [transferring, setTransferring] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  /**
+   * Whether the collections column is showing.
+   *
+   * In `localStorage` rather than the vault: it is a fact about this screen,
+   * as the reveal default is, and a window left collapsed should open
+   * collapsed.
+   */
+  const [railOpen, setRailOpen] = useState(() => {
+    try {
+      return localStorage.getItem(RAIL_KEY) !== "0";
+    } catch {
+      return true;
+    }
+  });
+  const findRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(RAIL_KEY, railOpen ? "1" : "0");
+    } catch {
+      // Then it comes back open next time, which is the right direction for
+      // a navigation column to fail in.
+    }
+  }, [railOpen]);
 
   const everything = useMemo(() => [...entries, ...trash], [entries, trash]);
   const onScreen = useMemo(
@@ -242,11 +270,28 @@ export function AuthModal({ visible: shown, onClose, docked = false }: AuthModal
         return;
       }
 
-      // A printable key starts a search. Modifier chords belong to the shell
-      // and to the window's own shortcuts, so they are left alone.
+      // ⌘F / Ctrl+F goes to the search box, as it does everywhere else.
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        e.stopPropagation();
+        findRef.current?.focus();
+        findRef.current?.select();
+        return;
+      }
+
+      /*
+        A printable key still starts a search, and now puts the cursor in the
+        box it is filling — so the next keystroke goes there and backspace,
+        selection and the mouse all work from then on. It used to append to a
+        chip in the title bar that could not be clicked into.
+
+        Modifier chords belong to the shell and to the window's own shortcuts,
+        so they are left alone.
+      */
       if (e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey) {
         e.stopPropagation();
         setQuery(query + e.key);
+        findRef.current?.focus();
       }
     },
     [anyDialog, query, docked, onClose, onScreen, prefs, uncoveredAt, uncover, copy, setQuery]
@@ -304,46 +349,6 @@ export function AuthModal({ visible: shown, onClose, docked = false }: AuthModal
           className="flex items-center gap-1"
           onPointerDown={(e) => e.stopPropagation()}
         >
-          {/* What was typed, shown as a chip rather than a box: there is
-              nothing to click into, and a box that is never focused is a
-              box that lies about how it works. */}
-          {query && (
-            <span className="auth-query">
-              <Search size={11} />
-              <span className="auth-query-text">{query}</span>
-              <button
-                className="auth-query-clear"
-                onClick={() => setQuery("")}
-                aria-label="Clear the search"
-              >
-                <X size={11} />
-              </button>
-            </span>
-          )}
-          <button
-            className="auth-iconbtn"
-            onClick={() => setSettingsOpen(true)}
-            title="Figy Auth settings"
-            aria-label="Figy Auth settings"
-          >
-            <SlidersHorizontal size={13} />
-          </button>
-          <button
-            className="auth-iconbtn"
-            onClick={() => setTransferring(true)}
-            title="Import and export"
-            aria-label="Import and export"
-          >
-            <ArrowLeftRight size={13} />
-          </button>
-          <button
-            className="auth-iconbtn"
-            onClick={() => setAdding(true)}
-            title="Add an account"
-            aria-label="Add an account"
-          >
-            <Plus size={13} />
-          </button>
           <WindowControls
             id="figy-auth"
             docked={docked}
@@ -355,109 +360,187 @@ export function AuthModal({ visible: shown, onClose, docked = false }: AuthModal
       </header>
 
       <div className="auth-body">
-        <AuthRail
-          collections={collections}
-          view={view}
-          pinnedCount={entries.filter((entry) => entry.pinned).length}
-          trashCount={trash.length}
-          onSelect={setView}
-          onNew={() => setCreating(true)}
-          onEdit={setEditing}
-          onDropEntry={(entryId, collectionId) =>
-            void store.getState().moveEntry(entryId, collectionId)
-          }
-          onReorder={(id, before, after) =>
-            void store.getState().reorderCollection(id, before, after)
-          }
-        />
+        {railOpen && (
+          <AuthRail
+            collections={collections}
+            view={view}
+            pinnedCount={entries.filter((entry) => entry.pinned).length}
+            trashCount={trash.length}
+            onSelect={setView}
+            onNew={() => setCreating(true)}
+            onEdit={setEditing}
+            onDropEntry={(entryId, collectionId) =>
+              void store.getState().moveEntry(entryId, collectionId)
+            }
+            onReorder={(id, before, after) =>
+              void store.getState().reorderCollection(id, before, after)
+            }
+          />
+        )}
 
         <main className="auth-main">
-          {needsBackup && (
-            <div className="auth-banner">
-              <ShieldAlert size={14} />
-              <p>
-                This vault has never been backed up. If this computer is lost,
-                these codes go with it.
-              </p>
-              <button className="auth-btn" onClick={() => setTransferring(true)}>
-                Back it up
-              </button>
-              <button
-                className="auth-iconbtn"
-                onClick={dismissBackupNotice}
-                aria-label="Not now"
-              >
-                <X size={13} />
-              </button>
-            </div>
-          )}
-          {!ready ? (
-            <p className="auth-empty">Opening the vault…</p>
-          ) : onScreen.length === 0 ? (
-            <div className="auth-empty">
-              {query ? (
-                <p>Nothing matches “{query}”.</p>
-              ) : view === "trash" ? (
-                <p>The trash is empty.</p>
-              ) : (
-                <>
-                  <KeyRound size={22} className="auth-empty-mark" />
-                  <p>
-                    {current
-                      ? `No accounts in ${current.name} yet.`
-                      : "No accounts yet."}
-                  </p>
-                  <button className="auth-btn primary" onClick={() => setAdding(true)}>
-                    Add your first account
-                  </button>
-                  {/*
-                    Said once, where it cannot be missed, and not repeated
-                    afterwards. The decision behind it is §3 of the plan.
-                  */}
-                  <p className="auth-empty-note">
-                    Codes are kept in a database on this computer, as plain
-                    text. Anything that can read that file can generate these
-                    codes — keep anything that protects money or production on
-                    a phone.
-                  </p>
-                </>
+          {/*
+            The row the work starts from: which clients are on screen, which
+            accounts, and the one button that adds another.
+
+            All three were in the title bar, beside the window's own close and
+            maximise. A header is the window's — what it is called and what to
+            do with the window — so hanging the service's verbs off it put
+            "add an account" next to "close this window", in the far corner
+            from everything they act on. Here they sit over the grid they
+            change.
+          */}
+          <div className="auth-toolbar">
+            <button
+              className="auth-iconbtn"
+              onClick={() => setRailOpen((open) => !open)}
+              title={railOpen ? "Hide the collections" : "Show the collections"}
+              aria-label="Toggle the collections"
+              aria-expanded={railOpen}
+            >
+              {railOpen ? <PanelLeftClose size={14} /> : <PanelLeftOpen size={14} />}
+            </button>
+
+            <div className="auth-find">
+              <Search size={12} className="auth-find-icon" aria-hidden />
+              <input
+                ref={findRef}
+                className="auth-find-input"
+                value={query}
+                placeholder="Search accounts in every collection"
+                spellCheck={false}
+                aria-label="Search accounts"
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  e.stopPropagation();
+                  if (e.key === "Escape") {
+                    e.preventDefault();
+                    if (query) setQuery("");
+                    else findRef.current?.blur();
+                  }
+                  if (e.key === "Enter" && onScreen[0]) void copy(onScreen[0].id);
+                }}
+              />
+              {query && (
+                <button
+                  className="auth-find-clear"
+                  onClick={() => setQuery("")}
+                  aria-label="Clear the search"
+                >
+                  <X size={11} />
+                </button>
               )}
             </div>
-          ) : (
-            <div className="auth-grid">
-              {onScreen.map((entry) => (
-                <AuthCard
-                  key={entry.id}
-                  entry={entry}
-                  code={codes[entry.id]}
-                  now={now}
-                  shown={
-                    prefs.alwaysReveal ||
-                    revealed(uncoveredAt[entry.id], now, prefs.revealSeconds)
-                  }
-                  copied={copied === entry.id}
-                  clipboardSeconds={prefs.clipboardSeconds}
-                  collectionName={
-                    view === entry.collectionId
-                      ? ""
-                      : collectionName(collections, entry.collectionId)
-                  }
-                  onCopy={() => void copy(entry.id)}
-                  onShow={() => uncover(entry.id)}
-                  onOpen={() => setOpenEntry(entry.id)}
-                  onAdvance={() => void store.getState().advance(entry.id)}
-                />
-              ))}
-            </div>
-          )}
+
+            <button
+              className="auth-btn primary"
+              onClick={() => setAdding(true)}
+              title="Add an account"
+            >
+              <Plus size={13} /> Add
+            </button>
+          </div>
+
+          <div className="auth-scroll">
+            {needsBackup && (
+                <div className="auth-banner">
+                <ShieldAlert size={14} />
+                <p>
+                  This vault has never been backed up. If this computer is lost,
+                  these codes go with it.
+                </p>
+                <button className="auth-btn" onClick={() => setTransferring(true)}>
+                  Back it up
+                </button>
+                <button
+                  className="auth-iconbtn"
+                  onClick={dismissBackupNotice}
+                  aria-label="Not now"
+                >
+                  <X size={13} />
+                </button>
+              </div>
+            )}
+            {!ready ? (
+              <p className="auth-empty">Opening the vault…</p>
+            ) : onScreen.length === 0 ? (
+              <div className="auth-empty">
+                {query ? (
+                  <p>Nothing matches “{query}”.</p>
+                ) : view === "trash" ? (
+                  <p>The trash is empty.</p>
+                ) : (
+                  <>
+                    <KeyRound size={22} className="auth-empty-mark" />
+                    <p>
+                      {current
+                        ? `No accounts in ${current.name} yet.`
+                        : "No accounts yet."}
+                    </p>
+                    <button className="auth-btn primary" onClick={() => setAdding(true)}>
+                      Add your first account
+                    </button>
+                    {/*
+                      Said once, where it cannot be missed, and not repeated
+                      afterwards. The decision behind it is §3 of the plan.
+                    */}
+                    <p className="auth-empty-note">
+                      Codes are kept in a database on this computer, as plain
+                      text. Anything that can read that file can generate these
+                      codes — keep anything that protects money or production on
+                      a phone.
+                    </p>
+                  </>
+                )}
+              </div>
+            ) : (
+              <div className="auth-grid">
+                {onScreen.map((entry) => (
+                  <AuthCard
+                    key={entry.id}
+                    entry={entry}
+                    code={codes[entry.id]}
+                    now={now}
+                    shown={
+                      prefs.alwaysReveal ||
+                      revealed(uncoveredAt[entry.id], now, prefs.revealSeconds)
+                    }
+                    copied={copied === entry.id}
+                    clipboardSeconds={prefs.clipboardSeconds}
+                    collectionName={
+                      view === entry.collectionId
+                        ? ""
+                        : collectionName(collections, entry.collectionId)
+                    }
+                    onCopy={() => void copy(entry.id)}
+                    onShow={() => uncover(entry.id)}
+                    onOpen={() => setOpenEntry(entry.id)}
+                    onAdvance={() => void store.getState().advance(entry.id)}
+                  />
+                ))}
+              </div>
+            )}
+          </div>
         </main>
       </div>
 
+      {/*
+        The bar along the bottom, holding what the other services keep down
+        here: what the window has, and the two doors that are about the vault
+        rather than about one account.
+
+        Settings and Import were in the title bar. Neither is something you do
+        to a *window*, and both the editor and Figy Man put this class of thing
+        in the footer — so this is where somebody already looks.
+      */}
       <div className="auth-status">
-        <span className="truncate" role="status">
-          {error ?? `${entries.length} account${entries.length === 1 ? "" : "s"}`}
+        <span className={`truncate ${error ? "auth-status-error" : ""}`} role="status">
+          {error ??
+            `${entries.length} account${entries.length === 1 ? "" : "s"}` +
+              (collections.length > 1 ? ` · ${collections.length} collections` : "")}
         </span>
         <div className="flex-1" />
+
         <label className="auth-status-toggle">
           <input
             type="checkbox"
@@ -466,6 +549,25 @@ export function AuthModal({ visible: shown, onClose, docked = false }: AuthModal
           />
           Show codes
         </label>
+
+        <span className="auth-status-rule" aria-hidden />
+
+        <button
+          className="auth-status-btn"
+          onClick={() => setTransferring(true)}
+          title="Import accounts, or write a backup"
+        >
+          <ArrowLeftRight size={11} />
+          Import &amp; export
+        </button>
+        <button
+          className="auth-status-btn"
+          onClick={() => setSettingsOpen(true)}
+          title="Figy Auth settings"
+        >
+          <SlidersHorizontal size={11} />
+          Settings
+        </button>
         {!docked && (
           <div
             className="editor-resize-handle"

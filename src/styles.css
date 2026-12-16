@@ -21775,6 +21775,65 @@ a.figy-view-page-url:hover {
   color: var(--ft-text-muted);
 }
 
+.auth-rail-search {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0 8px 6px;
+  padding: 0 6px;
+  height: 25px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: rgba(255, 255, 255, 0.05);
+  transition: border-color 0.12s, background 0.12s;
+}
+
+.auth-rail-search:focus-within {
+  border-color: var(--ft-accent);
+  background: var(--ft-bg);
+}
+
+.auth-rail-search-icon {
+  flex-shrink: 0;
+  color: var(--ft-text-muted);
+}
+
+.auth-rail-search-input {
+  flex: 1;
+  min-width: 0;
+  background: none;
+  border: none;
+  outline: none;
+  color: var(--ft-text);
+  font-size: 11.5px;
+}
+
+.auth-rail-search-input::placeholder {
+  color: var(--ft-text-muted);
+}
+
+.auth-rail-search-clear {
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  color: var(--ft-text-muted);
+}
+
+.auth-rail-search-clear:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: var(--ft-text);
+}
+
+.auth-rail-none {
+  padding: 8px 10px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--ft-text-muted);
+}
+
 .auth-rail-list {
   flex: 1;
   min-height: 0;
@@ -21851,6 +21910,82 @@ a.figy-view-page-url:hover {
 .auth-main {
   flex: 1;
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* ─── The toolbar over the grid ────────────────────────────────────────── */
+
+.auth-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--ft-border-subtle);
+}
+
+.auth-find {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid var(--ft-border);
+  background: var(--ft-bg);
+  transition: border-color 0.12s;
+}
+
+.auth-find:focus-within {
+  border-color: var(--ft-accent);
+}
+
+.auth-find-icon {
+  flex-shrink: 0;
+  color: var(--ft-text-muted);
+}
+
+.auth-find-input {
+  flex: 1;
+  min-width: 0;
+  background: none;
+  border: none;
+  outline: none;
+  color: var(--ft-text);
+  font-size: 12px;
+}
+
+.auth-find-input::placeholder {
+  color: var(--ft-text-muted);
+  /* The placeholder carries the one thing about this box that is not
+     obvious — that it crosses collections — so it has to survive a narrow
+     window rather than being clipped mid-sentence. */
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.auth-find-clear {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  color: var(--ft-text-muted);
+}
+
+.auth-find-clear:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--ft-text);
+}
+
+.auth-scroll {
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
   padding: 12px;
 }
@@ -22090,37 +22225,32 @@ a.figy-view-page-url:hover {
   cursor: pointer;
 }
 
-.auth-query {
+.auth-status-btn {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 2px 4px 2px 8px;
-  border-radius: 999px;
-  background: rgba(var(--ft-accent-rgb), 0.16);
-  color: var(--ft-text);
-  font-size: 11px;
+  gap: 4px;
+  height: 18px;
+  padding: 0 7px;
+  border-radius: 5px;
+  color: var(--ft-text-muted);
+  transition: background 0.12s, color 0.12s;
 }
 
-.auth-query-text {
-  max-width: 160px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.auth-query-clear {
-  display: grid;
-  place-items: center;
-  width: 15px;
-  height: 15px;
-  border-radius: 50%;
-  color: var(--ft-text-secondary);
-}
-
-.auth-query-clear:hover {
-  background: rgba(255, 255, 255, 0.12);
+.auth-status-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
   color: var(--ft-text);
 }
+
+.auth-status-rule {
+  width: 1px;
+  height: 12px;
+  background: var(--ft-border);
+}
+
+.auth-status-error {
+  color: var(--ft-error);
+}
+
 
 /* ─── Buttons ──────────────────────────────────────────────────────────── */
 
@@ -22598,8 +22728,14 @@ a.figy-view-page-url:hover {
 }
 
 .light .auth-iconbtn:hover:not(:disabled),
-.light .auth-query-clear:hover {
+.light .auth-find-clear:hover,
+.light .auth-rail-search-clear:hover,
+.light .auth-status-btn:hover {
   background: rgba(0, 0, 0, 0.07);
+}
+
+.light .auth-rail-search {
+  background: rgba(0, 0, 0, 0.05);
 }
 
 .light .auth-resync {

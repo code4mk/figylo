@@ -9,10 +9,21 @@
  * Dropping an entry on a row moves it there. That is the only move gesture on
  * the main screen; `EntryDialog` has the menu version, for keyboards and for
  * anyone who would rather not drag.
+ *
+ * # Two searches, not one
+ *
+ * The box at the top of this column finds a **client**. The box above the grid
+ * finds an **account**. They are different questions — "which of my forty
+ * clients is the one called Northwind" and "where is my AWS login" — and one
+ * box answering both would have to guess which was meant on every keystroke.
+ *
+ * Filtering clients never changes which accounts are on screen: the rail is
+ * navigation, and a navigation filter that silently emptied the grid would be
+ * a filter pretending to be a selection.
  */
 
-import { useState } from "react";
-import { Inbox, Pin, Plus, Trash2 } from "lucide-react";
+import { useMemo, useState } from "react";
+import { Inbox, Pin, Plus, Search, Trash2, X } from "lucide-react";
 import type { AuthCollection } from "../../types/auth";
 
 export interface AuthRailProps {
@@ -44,6 +55,25 @@ export function AuthRail({
 }: AuthRailProps) {
   /** The row a drag is currently over, so it can say it will accept. */
   const [over, setOver] = useState<string | null>(null);
+  const [filter, setFilter] = useState("");
+
+  const shown = useMemo(() => {
+    const needle = filter.trim().toLowerCase();
+    if (!needle) return collections;
+    return collections.filter(
+      (collection) =>
+        collection.name.toLowerCase().includes(needle) ||
+        collection.description.toLowerCase().includes(needle)
+    );
+  }, [collections, filter]);
+
+  /*
+    Dragging is turned off while the list is filtered. A rank is computed from
+    the row above the drop, and the row above in a filtered list is not the row
+    above in the real one — so a reorder made here would move the collection
+    somewhere nobody pointed at.
+  */
+  const sortable = filter.trim() === "";
 
   return (
     <nav className="auth-rail" aria-label="Collections">
@@ -59,8 +89,41 @@ export function AuthRail({
         </button>
       </div>
 
+      <div className="auth-rail-search">
+        <Search size={11} className="auth-rail-search-icon" aria-hidden />
+        <input
+          className="auth-rail-search-input"
+          value={filter}
+          placeholder="Find a client"
+          spellCheck={false}
+          aria-label="Find a collection"
+          onChange={(e) => setFilter(e.target.value)}
+          onKeyDown={(e) => {
+            // The window turns a printable key into an account search. In
+            // here the keystroke belongs to this box.
+            e.stopPropagation();
+            if (e.key === "Escape" && filter) {
+              e.preventDefault();
+              setFilter("");
+            }
+          }}
+        />
+        {filter && (
+          <button
+            className="auth-rail-search-clear"
+            onClick={() => setFilter("")}
+            aria-label="Clear"
+          >
+            <X size={10} />
+          </button>
+        )}
+      </div>
+
       <div className="auth-rail-list">
-        {collections.map((collection, index) => (
+        {shown.length === 0 && (
+          <p className="auth-rail-none">No client matches “{filter}”.</p>
+        )}
+        {shown.map((collection, index) => (
           <button
             key={collection.id}
             className={`auth-rail-row ${view === collection.id ? "on" : ""} ${
@@ -68,7 +131,7 @@ export function AuthRail({
             }`}
             onClick={() => onSelect(collection.id)}
             onDoubleClick={() => onEdit(collection)}
-            draggable
+            draggable={sortable}
             onDragStart={(e) => {
               e.dataTransfer.setData(COLLECTION_MIME, collection.id);
               e.dataTransfer.effectAllowed = "move";
@@ -94,14 +157,10 @@ export function AuthRail({
               }
 
               const moved = e.dataTransfer.getData(COLLECTION_MIME);
-              if (moved && moved !== collection.id) {
+              if (moved && moved !== collection.id && sortable) {
                 // Dropped *onto* a row means "take its place", so the new key
                 // goes between that row and the one above it.
-                onReorder(
-                  moved,
-                  collections[index - 1]?.rank ?? null,
-                  collection.rank
-                );
+                onReorder(moved, shown[index - 1]?.rank ?? null, collection.rank);
               }
             }}
             title={collection.description || collection.name}
