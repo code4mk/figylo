@@ -13,7 +13,10 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = ["unstable"] }
+# `protocol-asset` is what serves the welcome screen's wallpaper: a video read
+# through the IPC boundary would be a hundred megabytes of JSON, and this hands
+# the webview the file itself. Its reach is one directory — see `tauri.conf.json`.
+tauri = { version = "2", features = ["unstable", "protocol-asset"] }
 tauri-plugin-shell = "2"
 # The native folder picker behind "change workspace". A path typed into a text
 # box is not an acceptable way to choose a directory.

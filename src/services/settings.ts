@@ -19,12 +19,12 @@ export interface Settings {
   /** Version the user dismissed, so the same update doesn't nag every launch. */
   dismissedVersion: string | null;
   /**
-   * Where the welcome screen's picture came from, or null for no picture.
+   * Where the welcome screen's picture or video came from, or null for none.
    *
-   * The address, not the picture: the bytes are kept by the backend, and this
-   * is what says which one is in use and where to get it again.
+   * The address, not the file: the bytes are kept by the backend, and this is
+   * what says which one is in use and where to get it again.
    */
-  backgroundImage: string | null;
+  background: string | null;
 }
 
 /**
@@ -58,7 +58,7 @@ const DEFAULT_SETTINGS: Settings = {
   updateChannel: "stable",
   lastUpdateCheck: null,
   dismissedVersion: null,
-  backgroundImage: null,
+  background: null,
 };
 
 /**
@@ -85,6 +85,11 @@ export function loadSettings(): Settings {
       // carry the macOS stack. Only a value the user never chose is replaced.
       if (parsed.fontFamily === MAC_FONT) {
         merged.fontFamily = PLATFORM_FONT;
+      }
+      // Migrate: the field was `backgroundImage` while a picture was the only
+      // thing the welcome screen could be given.
+      if (!merged.background && typeof parsed.backgroundImage === "string") {
+        merged.background = parsed.backgroundImage;
       }
       return merged;
     }

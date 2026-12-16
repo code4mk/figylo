@@ -22866,13 +22866,27 @@ a.figy-view-page-url:hover {
    ──────────────────────────────────────────────────────────────────────────── */
 
 .services-wall {
+  position: relative;
   height: 100%;
   background-position: center;
   background-size: cover;
   background-repeat: no-repeat;
 }
 
+/* A video fills the same frame a picture would, cropped rather than letter-
+   boxed: bars around a wallpaper are a window that looks broken. The page
+   above it is positioned too, which is what keeps it above. */
+.services-wall-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
 .services-wall-page {
+  /* Positioned, so it paints over the video rather than under it. */
+  position: relative;
   background: linear-gradient(
     180deg,
     rgb(var(--ft-bg-rgb) / 0.58) 0%,
@@ -23000,13 +23014,17 @@ a.figy-view-page-url:hover {
   background: rgb(var(--ft-bg-rgb) / 0.7);
 }
 
-/* The one in use, in its settings page. A strip rather than the whole
-   picture: it is there to say which picture, not to be looked at. */
+/* The one in use, in its settings page. A strip rather than the whole thing:
+   it is there to say which wallpaper, not to be looked at. A `video` takes
+   the same rule, which is why the sizing is on the box and not the image. */
 .wallpaper-preview {
+  display: block;
+  width: 100%;
   height: 128px;
   border: 1px solid var(--ft-border-subtle);
   border-radius: 9px;
   background-position: center;
   background-size: cover;
   background-repeat: no-repeat;
+  object-fit: cover;
 }

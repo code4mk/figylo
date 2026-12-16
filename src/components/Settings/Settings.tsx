@@ -65,6 +65,7 @@ import {
   clearBackground,
   loadBackground,
   saveBackground,
+  type Background,
 } from "../../services/background";
 import {
   checkForUpdates,
@@ -735,9 +736,9 @@ function GeneralTab({
 /* ---------- Background ---------- */
 
 /**
- * The picture behind the welcome screen.
+ * The picture or video behind the welcome screen.
  *
- * Saving is work that goes out to the network and can fail — the picture is
+ * Saving is work that goes out to the network and can fail — the file is
  * downloaded and kept rather than fetched at every launch, see
  * `services/background` — so this page says what went wrong with the address
  * somebody typed rather than only that something did.
@@ -751,21 +752,21 @@ function BackgroundTab({
   updateSettings: (partial: Partial<SettingsType>) => void;
   section: Section;
 }) {
-  const current = settings.backgroundImage;
+  const current = settings.background;
   const [address, setAddress] = useState(current ?? "");
-  const [image, setImage] = useState<string | null>(null);
+  const [media, setMedia] = useState<Background | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
     if (!current) {
-      setImage(null);
+      setMedia(null);
       return;
     }
     let live = true;
     loadBackground(current)
       .then((stored) => {
-        if (live) setImage(stored);
+        if (live) setMedia(stored);
       })
       .catch(() => {});
     return () => {
@@ -777,11 +778,11 @@ function BackgroundTab({
     setSaving(true);
     setError("");
     try {
-      setImage(await saveBackground(url));
+      setMedia(await saveBackground(url));
       setAddress(url);
-      updateSettings({ backgroundImage: url });
+      updateSettings({ background: url });
     } catch (e) {
-      setError(e instanceof Error ? e.message : "That picture could not be saved.");
+      setError(typeof e === "string" ? e : "That file could not be saved.");
     }
     setSaving(false);
   }
@@ -790,31 +791,43 @@ function BackgroundTab({
     try {
       await clearBackground();
     } catch {}
-    setImage(null);
+    setMedia(null);
     setAddress("");
     setError("");
-    updateSettings({ backgroundImage: null });
+    updateSettings({ background: null });
   }
 
   return (
     <>
       <div {...section("background.image", true)}>
-        {image ? (
+        {media?.kind === "video" ? (
+          /* Muted and looping, as it is on the welcome screen: a preview that
+             played sound, or stopped, would be a preview of something else. */
+          <video
+            className="wallpaper-preview"
+            src={media.src}
+            autoPlay
+            loop
+            muted
+            playsInline
+            aria-label="The video the welcome screen is showing"
+          />
+        ) : media ? (
           <div
             className="wallpaper-preview"
-            style={{ backgroundImage: `url("${image}")` }}
+            style={{ backgroundImage: `url("${media.src}")` }}
             role="img"
             aria-label="The picture the welcome screen is showing"
           />
         ) : (
           <div className="figy-empty">
-            No picture — the welcome screen shows the window&rsquo;s own colour.
+            Nothing set — the welcome screen shows the window&rsquo;s own colour.
           </div>
         )}
 
         <div className="figy-form">
           <Field
-            label="Picture address"
+            label="Picture or video address"
             value={address}
             onChange={(value) => {
               setAddress(value);
@@ -822,7 +835,7 @@ function BackgroundTab({
             }}
             onSubmit={() => apply(address)}
             placeholder="https://raw.githubusercontent.com/…/wallpaper.webp"
-            hint="A PNG, JPEG, WebP, AVIF, GIF or BMP on the web. Saving downloads it and keeps the file, so the welcome screen draws it at launch and with no connection at all. A GitHub page address is turned into the file behind it."
+            hint="A PNG, JPEG, WebP, AVIF, GIF or BMP, or an MP4, WebM or OGG video. Saving downloads it and keeps the file, so the welcome screen draws it at launch and with no connection at all — a video plays there muted and on a loop. A GitHub page address is turned into the file behind it."
             note={error || undefined}
           />
         </div>
@@ -841,7 +854,7 @@ function BackgroundTab({
             )}
             Save
           </button>
-          {image && (
+          {media && (
             <button type="button" className="figy-button" onClick={remove} disabled={saving}>
               <Trash2 size={11} />
               Remove

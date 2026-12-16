@@ -19,7 +19,7 @@ import {
 } from "../../services/catalog";
 import { keys } from "../../services/shortcuts";
 import { AUTHOR, AUTHOR_URL, SITE_URL, currentYear } from "../../services/site";
-import { loadBackground } from "../../services/background";
+import { loadBackground, type Background } from "../../services/background";
 import { useSettingsStore } from "../../stores/settingsStore";
 
 /**
@@ -141,6 +141,17 @@ export function ServicesScreen({
    */
   const [bare, setBare] = useState(false);
 
+  /**
+   * Whether a video wallpaper holds still.
+   *
+   * A loop playing behind a page is motion nobody asked for, and the system
+   * has already been told. Read once, on open: this screen does not outlive
+   * the setting changing under it, and a listener for that would.
+   */
+  const [stillness] = useState(
+    () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false
+  );
+
   const onKeyDown = useCallback(
     (event: React.KeyboardEvent) => {
       /*
@@ -225,11 +236,11 @@ export function ServicesScreen({
    * also why the modal form goes without: raised over something being used, a
    * picker is in the way already.
    *
-   * The picture comes off disk; what settings hold is the address it was
-   * downloaded from. See `services/background`.
+   * It comes off disk, a picture or a video; what settings hold is the address
+   * it was downloaded from. See `services/background`.
    */
-  const address = useSettingsStore((state) => state.settings.backgroundImage);
-  const [wallpaper, setWallpaper] = useState<string | null>(null);
+  const address = useSettingsStore((state) => state.settings.background);
+  const [wallpaper, setWallpaper] = useState<Background | null>(null);
 
   useEffect(() => {
     if (asModal || !address) {
@@ -238,8 +249,8 @@ export function ServicesScreen({
     }
     let live = true;
     loadBackground(address)
-      .then((image) => {
-        if (live) setWallpaper(image);
+      .then((stored) => {
+        if (live) setWallpaper(stored);
       })
       .catch(() => {});
     return () => {
@@ -488,7 +499,34 @@ export function ServicesScreen({
   if (!asModal) {
     if (!wallpaper) return body;
     return (
-      <div className="services-wall" style={{ backgroundImage: `url("${wallpaper}")` }}>
+      <div
+        className="services-wall"
+        style={
+          wallpaper.kind === "image" ? { backgroundImage: `url("${wallpaper.src}")` } : undefined
+        }
+      >
+        {wallpaper.kind === "video" && (
+          /*
+            Decoration, and treated as such: no controls, no sound, no place
+            in the tab order, and nothing announced. `muted` is set on the
+            element as well as declared, because a video that reaches the
+            webview unmuted is a video the webview refuses to start.
+          */
+          <video
+            className="services-wall-video"
+            src={wallpaper.src}
+            ref={(video) => {
+              if (video) video.muted = true;
+            }}
+            autoPlay={!stillness}
+            loop
+            muted
+            playsInline
+            preload="auto"
+            aria-hidden="true"
+            tabIndex={-1}
+          />
+        )}
         {body}
       </div>
     );

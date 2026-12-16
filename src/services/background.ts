@@ -1,15 +1,15 @@
 /**
- * The picture behind the welcome screen.
+ * The picture or video behind the welcome screen.
  *
- * Stored rather than linked. A wallpaper fetched at every launch is a window
- * that opens grey on a slow connection and plain on none at all, so the bytes
- * are downloaded once and kept by the backend. What `settings` holds is only
- * the address they came from — enough to say which picture is in use, and to
- * fetch it again on a machine whose copy of the file is not there.
+ * Kept rather than linked. A wallpaper fetched at every launch is a window
+ * that opens plain on a slow connection and plainer on none at all, so it is
+ * downloaded once — by the backend, which has the network without having to
+ * carry the bytes through the IPC boundary — and read from disk afterwards.
+ * What `settings` hold is only the address it came from: enough to say which
+ * one is in use, and to fetch it again where the file never reached.
  */
 
-import { invoke } from "@tauri-apps/api/core";
-import { imageMimeFor } from "./editor-image";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 
 export interface BackgroundPick {
   label: string;
@@ -32,38 +32,26 @@ export const DEFAULT_BACKGROUNDS: BackgroundPick[] = [
   },
 ];
 
-/**
- * Past what a wallpaper ever needs to be.
- *
- * It is held in memory as base64 for as long as the window is open — a third
- * larger again than the file — so the cap is about the window's footprint, not
- * about the disk.
- */
-const MAX_BYTES = 12 * 1024 * 1024;
-
-/** Extension per `content-type`, for the formats every webview here draws. */
-const EXTENSION_BY_MIME: Record<string, string> = {
-  "image/png": "png",
-  "image/jpeg": "jpg",
-  "image/webp": "webp",
-  "image/avif": "avif",
-  "image/gif": "gif",
-  "image/bmp": "bmp",
-};
+export interface Background {
+  /** What an element can be pointed at: an asset URL, not a path. */
+  src: string;
+  kind: "image" | "video";
+}
 
 interface StoredBackground {
-  file: string;
-  data: string;
+  path: string;
+  kind: "image" | "video";
+  version: number;
 }
 
 /**
  * The file behind a GitHub page.
  *
  * `github.com/<owner>/<repo>/blob/<ref>/<path>` is what the address bar holds
- * while you are looking at a picture on GitHub, and so what gets pasted — and
- * it answers with a page of HTML rather than the picture.
+ * while you are looking at a file on GitHub, and so what gets pasted — and it
+ * answers with a page of HTML rather than the file.
  */
-export function rawImageUrl(address: string): string {
+export function rawFileUrl(address: string): string {
   const trimmed = address.trim();
   const match = trimmed.match(/^https:\/\/github\.com\/([^/\s]+)\/([^/\s]+)\/blob\/(\S+)$/);
   if (!match) return trimmed;
@@ -71,64 +59,38 @@ export function rawImageUrl(address: string): string {
   return `https://raw.githubusercontent.com/${owner}/${repo}/${path}`;
 }
 
-async function stored(): Promise<string | null> {
-  const image = await invoke<StoredBackground | null>("read_background_image");
-  if (!image) return null;
-  const mime = imageMimeFor(image.file);
-  return mime ? `data:${mime};base64,${image.data}` : null;
-}
-
 /**
- * Downloads the picture at `address`, keeps it, and gives it back as a `src`.
- *
- * Every failure carries a sentence worth showing: this is a box somebody typed
- * an address into, and "that didn't work" is not an answer to what is wrong
- * with what they typed.
+ * `version` is the file's own, so a wallpaper replaced by another of the same
+ * format — which keeps the path, there being one — is not answered out of the
+ * webview's cache.
  */
-export async function saveBackground(address: string): Promise<string | null> {
-  const url = rawImageUrl(address);
-
-  let response: Response;
-  try {
-    response = await fetch(url);
-  } catch {
-    throw new Error("That address could not be reached.");
-  }
-  if (!response.ok) throw new Error(`That address answered ${response.status}.`);
-
-  const mime = (response.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
-  const extension = EXTENSION_BY_MIME[mime];
-  if (!extension) {
-    throw new Error(
-      mime
-        ? `${mime} is not a picture Figylo can draw.`
-        : "That address did not answer with a picture."
-    );
-  }
-
-  const bytes = new Uint8Array(await response.arrayBuffer());
-  if (bytes.byteLength > MAX_BYTES) {
-    throw new Error(
-      `That picture is ${Math.round(bytes.byteLength / 1_048_576)} MB — the limit is ${
-        MAX_BYTES / 1_048_576
-      } MB.`
-    );
-  }
-
-  await invoke("save_background_image", { extension, data: Array.from(bytes) });
-  return stored();
+function served(stored: StoredBackground): Background {
+  return { src: `${convertFileSrc(stored.path)}?v=${stored.version}`, kind: stored.kind };
 }
 
 /**
- * The stored picture, downloading it again if the file is not there.
+ * Downloads what is at `address` and keeps it.
+ *
+ * Throws with a sentence worth showing. The backend decides what it will
+ * accept — it is the one that sees the `content-type` — and says why in words,
+ * because this is a box somebody typed an address into.
+ */
+export async function saveBackground(address: string): Promise<Background> {
+  return served(
+    await invoke<StoredBackground>("save_background", { url: rawFileUrl(address) })
+  );
+}
+
+/**
+ * What is stored, downloading it again if the file is not there.
  *
  * Settings travel between windows and machines; the file does not. The address
  * is what makes that recoverable — but it is the setting that decides whether
  * there is a wallpaper at all, so a caller with nothing set asks for nothing.
  */
-export async function loadBackground(address: string): Promise<string | null> {
-  const image = await stored();
-  if (image) return image;
+export async function loadBackground(address: string): Promise<Background | null> {
+  const stored = await invoke<StoredBackground | null>("read_background");
+  if (stored) return served(stored);
   try {
     return await saveBackground(address);
   } catch {
@@ -137,5 +99,5 @@ export async function loadBackground(address: string): Promise<string | null> {
 }
 
 export async function clearBackground(): Promise<void> {
-  await invoke("clear_background_image");
+  await invoke("clear_background");
 }

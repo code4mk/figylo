@@ -1,84 +1,191 @@
-//! The picture behind the welcome screen, kept on disk.
+//! The picture or video behind the welcome screen, kept on disk.
 //!
-//! The window does the downloading — it has the address, the network and the
-//! person waiting — and hands the bytes here, so every launch after the first
-//! draws the picture without going out to the internet for it.
+//! Downloaded here rather than in the window. A wallpaper is a few megabytes
+//! and a video can be a hundred, and every one of those bytes would otherwise
+//! cross the IPC boundary as a JSON array of numbers on its way to being
+//! written. What goes back is a path, which the asset protocol serves to the
+//! webview straight from disk — streamed, for a video, rather than held a
+//! second time in the window's memory.
 //!
-//! One picture at a time. The directory holds the one in use and nothing else,
-//! which is what lets a read happen without the window having to say which file
-//! it wants: settings remember an address, and an address is not a file name.
+//! One at a time: the directory holds what is in use and nothing else, which
+//! is what lets the window ask for it without knowing its name. Settings
+//! remember the address it came from, and an address is not a file name.
 
-use base64::engine::general_purpose::STANDARD as BASE64;
-use base64::Engine;
 use serde::Serialize;
 use std::fs;
 use std::path::PathBuf;
+use std::time::{Duration, UNIX_EPOCH};
+use tauri::{AppHandle, Manager};
 
-fn backgrounds_dir() -> PathBuf {
-    let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".to_string());
-    let dir = PathBuf::from(home).join(".figyterm").join("backgrounds");
-    if !dir.exists() {
-        let _ = fs::create_dir_all(&dir);
-    }
-    dir
-}
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+/// The whole download. A video over a hotel connection is a slow thing that is
+/// still working, and a wallpaper is never urgent.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(600);
 
-/// The stored picture, base64 so the window can make a `src` of it.
+/// Past any wallpaper, and short of a film somebody pointed this at by mistake.
+const MAX_BYTES: u64 = 256 * 1024 * 1024;
+
+/// What the welcome screen can draw: the `content-type` it arrives under, the
+/// extension it is kept as, and which element the window draws it with.
 ///
-/// `file` carries the extension it was saved under. The window turns that into
-/// a MIME type rather than this doing it, because the table of which formats a
-/// webview can draw is already there.
+/// Only formats every webview this ships on plays. QuickTime is missing for
+/// the reason the editor's preview leaves out TIFF: it plays in WKWebView and
+/// nowhere else, so allowing it would mean a wallpaper on macOS and a black
+/// rectangle on Linux.
+const MEDIA: &[(&str, &str, &str)] = &[
+    ("image/png", "png", "image"),
+    ("image/jpeg", "jpg", "image"),
+    ("image/webp", "webp", "image"),
+    ("image/avif", "avif", "image"),
+    ("image/gif", "gif", "image"),
+    ("image/bmp", "bmp", "image"),
+    ("video/mp4", "mp4", "video"),
+    ("video/webm", "webm", "video"),
+    ("video/ogg", "ogv", "video"),
+];
+
+/// The stored file, as the window needs it.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct StoredBackground {
-    pub file: String,
-    pub data: String,
+pub struct Background {
+    /// Where it is on disk; the window turns this into a URL the webview can
+    /// read. Inside the asset protocol's scope, and nothing else is.
+    pub path: String,
+    /// `image` or `video` — which element draws it.
+    pub kind: String,
+    /// When it was written. One picture replacing another keeps the path it
+    /// had, and a webview asked for a URL it has already seen is within its
+    /// rights to draw the old one.
+    pub version: u64,
 }
 
-/// The extension becomes a file name, so anything but a plain one would be the
-/// window choosing a path of its own.
-fn valid_extension(extension: &str) -> bool {
-    !extension.is_empty()
-        && extension.len() <= 5
-        && extension.chars().all(|c| c.is_ascii_alphanumeric())
+fn backgrounds_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    let home = app
+        .path()
+        .home_dir()
+        .map_err(|e| format!("Could not find your home folder: {e}"))?;
+    let dir = home.join(".figyterm").join("backgrounds");
+    fs::create_dir_all(&dir).map_err(|e| format!("Could not create {}: {e}", dir.display()))?;
+    Ok(dir)
 }
 
-fn stored_file() -> Option<PathBuf> {
-    fs::read_dir(backgrounds_dir())
+fn kind_for_extension(extension: &str) -> Option<&'static str> {
+    MEDIA
+        .iter()
+        .find(|(_, ext, _)| *ext == extension)
+        .map(|(_, _, kind)| *kind)
+}
+
+fn stored_file(app: &AppHandle) -> Option<PathBuf> {
+    fs::read_dir(backgrounds_dir(app).ok()?)
         .ok()?
         .filter_map(|entry| entry.ok())
         .map(|entry| entry.path())
         .find(|path| path.is_file())
 }
 
-#[tauri::command]
-pub fn save_background_image(extension: String, data: Vec<u8>) -> Result<(), String> {
-    if !valid_extension(&extension) {
-        return Err(format!("{extension} is not a picture format"));
-    }
-    clear_background_image()?;
-    fs::write(
-        backgrounds_dir().join(format!("background.{extension}")),
-        data,
-    )
-    .map_err(|e| e.to_string())
+fn written_at(path: &PathBuf) -> u64 {
+    fs::metadata(path)
+        .and_then(|meta| meta.modified())
+        .ok()
+        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+        .map(|since| since.as_millis() as u64)
+        .unwrap_or(0)
 }
 
-/// `async` because base64 over a few megabytes is long enough to be felt on the
-/// main thread, and a wallpaper is reliably a few megabytes.
-#[tauri::command(async)]
-pub fn read_background_image() -> Option<StoredBackground> {
-    let path = stored_file()?;
-    let bytes = fs::read(&path).ok()?;
-    Some(StoredBackground {
-        file: path.file_name()?.to_string_lossy().to_string(),
-        data: BASE64.encode(&bytes),
+fn describe(path: PathBuf) -> Option<Background> {
+    let kind = kind_for_extension(path.extension()?.to_str()?)?;
+    Some(Background {
+        version: written_at(&path),
+        path: path.to_string_lossy().to_string(),
+        kind: kind.to_string(),
     })
 }
 
+fn too_large(bytes: u64) -> String {
+    format!(
+        "That file is {} MB — the limit is {} MB.",
+        bytes / 1_048_576,
+        MAX_BYTES / 1_048_576
+    )
+}
+
+/// Downloads what is at `url` and keeps it, replacing whatever was there.
+///
+/// Every refusal is a sentence worth showing: an address somebody typed is
+/// wrong in a particular way, and "that didn't work" answers none of them.
+#[tauri::command(async)]
+pub async fn save_background(app: AppHandle, url: String) -> Result<Background, String> {
+    let client = reqwest::Client::builder()
+        .connect_timeout(CONNECT_TIMEOUT)
+        .timeout(REQUEST_TIMEOUT)
+        .user_agent(concat!("Figylo/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .map_err(|e| format!("Could not create HTTP client: {e}"))?;
+
+    let response = client.get(&url).send().await.map_err(|e| {
+        if e.is_timeout() {
+            "That address took too long to answer.".to_string()
+        } else if e.is_connect() {
+            "That address could not be reached.".to_string()
+        } else {
+            format!("That address could not be fetched: {e}")
+        }
+    })?;
+
+    let status = response.status();
+    if !status.is_success() {
+        return Err(format!("That address answered {}.", status.as_u16()));
+    }
+
+    let content_type = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(';').next())
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+
+    let Some((_, extension, _)) = MEDIA.iter().find(|(mime, _, _)| *mime == content_type) else {
+        return Err(if content_type.is_empty() {
+            "That address did not answer with a picture or a video.".to_string()
+        } else {
+            format!("{content_type} is not a picture or video Figylo can draw.")
+        });
+    };
+
+    // Before the body, when the server says so: the point of a limit is not
+    // having the thing in memory.
+    if let Some(length) = response.content_length() {
+        if length > MAX_BYTES {
+            return Err(too_large(length));
+        }
+    }
+
+    let bytes = response
+        .bytes()
+        .await
+        .map_err(|e| format!("That file could not be downloaded: {e}"))?;
+    if bytes.len() as u64 > MAX_BYTES {
+        return Err(too_large(bytes.len() as u64));
+    }
+
+    clear_background(app.clone())?;
+    let path = backgrounds_dir(&app)?.join(format!("background.{extension}"));
+    fs::write(&path, &bytes).map_err(|e| format!("Could not save that file: {e}"))?;
+
+    describe(path).ok_or_else(|| "That file could not be stored.".to_string())
+}
+
 #[tauri::command]
-pub fn clear_background_image() -> Result<(), String> {
-    let entries = fs::read_dir(backgrounds_dir()).map_err(|e| e.to_string())?;
+pub fn read_background(app: AppHandle) -> Option<Background> {
+    describe(stored_file(&app)?)
+}
+
+#[tauri::command]
+pub fn clear_background(app: AppHandle) -> Result<(), String> {
+    let entries = fs::read_dir(backgrounds_dir(&app)?).map_err(|e| e.to_string())?;
     for path in entries
         .filter_map(|entry| entry.ok())
         .map(|entry| entry.path())
