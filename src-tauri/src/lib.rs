@@ -80,6 +80,7 @@ pub fn run() {
         .manage(LspState::default())
         .manage(JsonState::default())
         .manage(ApiState::default())
+        .manage(commands::vault::ScanState::default())
         .manage(StoreState::default())
         .manage(VaultState::default())
         .manage(SyncState::default())
@@ -295,6 +296,10 @@ pub fn run() {
             commands::vault::vault_drift,
             commands::vault::vault_scan_screen,
             commands::vault::vault_scan_file,
+            commands::vault::vault_scan_region,
+            commands::vault::vault_scan_open,
+            commands::vault::vault_scan_close,
+            commands::vault::vault_scan_forget,
             commands::vault::vault_add_scanned,
             commands::api::api_send,
             commands::api::api_cancel,

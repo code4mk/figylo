@@ -20,9 +20,11 @@
 
 import { useEffect, useState } from "react";
 import { open as openFile } from "@tauri-apps/plugin-dialog";
+import { emit, listen } from "@tauri-apps/api/event";
 import { Image, Loader2, ScanLine } from "lucide-react";
 import { Field, Select, type Choice } from "../FigyCode/FigyFields";
 import * as vault from "../../services/auth/client";
+import { SCAN_AIM, SCAN_FOUND, SCAN_GONE } from "./ScanViewfinder";
 import type {
   AuthAlgorithm,
   AuthCollection,
@@ -36,8 +38,8 @@ export interface AddEntryDialogProps {
   defaultCollection: string;
   error: string | null;
   onAddUri: (collectionId: string, uri: string) => Promise<boolean>;
-  /** Re-scans and adds what is new; resolves with how many, or null. */
-  onAddScanned: (collectionId: string, path: string | null) => Promise<number | null>;
+  /** Adds what the held scan found; resolves with how many, or null. */
+  onAddScanned: (collectionId: string) => Promise<number | null>;
   onAddFields: (entry: {
     collectionId: string;
     issuer: string;
@@ -98,10 +100,10 @@ export function AddEntryDialog({
 
   /** What the last scan found, and where it looked. */
   const [scanned, setScanned] = useState<AuthScanned | null>(null);
-  /** The picture scanned, or null when it was the screen. */
-  const [picture, setPicture] = useState<string | null>(null);
   const [scanError, setScanError] = useState<string | null>(null);
   const [scanning, setScanning] = useState(false);
+  /** Whether the floating frame is up. */
+  const [framing, setFraming] = useState(false);
 
   /* A link pasted into the field is almost always the whole gesture, so it
      takes focus the moment that tab is shown. */
@@ -124,7 +126,6 @@ export function AddEntryDialog({
     setScanError(null);
     setScanned(null);
     try {
-      setPicture(from);
       setScanned(
         from === null
           ? await vault.scanScreen(collectionId)
@@ -134,6 +135,50 @@ export function AddEntryDialog({
       setScanError(vault.message(failure));
     } finally {
       setScanning(false);
+    }
+  }
+
+  /*
+    The frame is a window of its own, so what it finds arrives as an event
+    rather than as the result of a call. It reports what it read and closes
+    itself; the decoded text stays in Rust for the Add that may follow.
+  */
+  useEffect(() => {
+    const found = listen<AuthScanned>(SCAN_FOUND, (event) => {
+      setScanned(event.payload);
+      setScanError(null);
+      setFraming(false);
+    });
+    // The frame asks what it is aiming at the moment it is ready, because it
+    // opens before this dialog has told it.
+    const asked = listen("auth://scan-ready", () => void emit(SCAN_AIM, collectionId));
+    const gone = listen(SCAN_GONE, () => setFraming(false));
+    return () => {
+      void found.then((off) => off());
+      void asked.then((off) => off());
+      void gone.then((off) => off());
+    };
+  }, [collectionId]);
+
+  /* A frame left floating over somebody's desktop after the dialog it belongs
+     to has gone is a window with nothing behind it. */
+  useEffect(() => {
+    return () => {
+      void vault.scanClose();
+      void vault.scanForget();
+    };
+  }, []);
+
+  async function frame() {
+    setScanError(null);
+    setScanned(null);
+    setFraming(true);
+    try {
+      await vault.scanOpen();
+      await emit(SCAN_AIM, collectionId);
+    } catch (failure) {
+      setScanError(vault.message(failure));
+      setFraming(false);
     }
   }
 
@@ -151,7 +196,7 @@ export function AddEntryDialog({
 
     if (mode === "scan") {
       setBusy(true);
-      const added = await onAddScanned(collectionId, picture);
+      const added = await onAddScanned(collectionId);
       setBusy(false);
       if (added !== null) onClose();
       return;
@@ -243,19 +288,27 @@ export function AddEntryDialog({
             <div className="auth-scan-actions">
               <button
                 className="auth-btn primary"
-                onClick={() => void look(null)}
-                disabled={scanning || collectionId === ""}
+                onClick={() => void frame()}
+                disabled={scanning || framing || collectionId === ""}
               >
-                {scanning && picture === null ? (
-                  <Loader2 size={13} className="animate-spin" />
-                ) : (
-                  <ScanLine size={13} />
-                )}
-                {scanning && picture === null ? "Looking…" : "Scan the screen"}
+                <ScanLine size={13} />
+                {framing ? "Frame is open…" : "Scan with a frame"}
               </button>
               <button
                 className="auth-btn"
-                disabled={scanning || collectionId === ""}
+                onClick={() => void look(null)}
+                disabled={scanning || framing || collectionId === ""}
+              >
+                {scanning ? (
+                  <Loader2 size={13} className="animate-spin" />
+                ) : (
+                  <Image size={13} />
+                )}
+                {scanning ? "Looking…" : "Whole screen"}
+              </button>
+              <button
+                className="auth-btn"
+                disabled={scanning || framing || collectionId === ""}
                 onClick={async () => {
                   const chosen = await openFile({
                     multiple: false,
@@ -266,7 +319,7 @@ export function AddEntryDialog({
                   if (typeof chosen === "string") void look(chosen);
                 }}
               >
-                <Image size={13} /> Pick a picture
+                Pick a picture
               </button>
             </div>
 
@@ -274,11 +327,14 @@ export function AddEntryDialog({
               What this does, said before it is pressed rather than in a
               permission dialog the system shows afterwards with no context.
             */}
+            {/*
+              What this does to a desktop, said before the button rather than
+              in a system permission dialog that appears with no context.
+            */}
             <p className="auth-field-hint">
-              Leave the site&apos;s QR code visible on any screen and press
-              Scan — including a second monitor. The picture is examined and
-              discarded in the app; only what the QR says ever leaves it.
-              macOS will ask to allow screen recording the first time.
+              {framing
+                ? "Drag the frame over the QR code in your browser, then press Scan on it. Only what is inside the frame is read."
+                : "A frame floats over your browser; put it around the QR code and press Scan. Whole screen reads every code on every monitor instead. Either way the picture is examined and dropped inside the app — only what the QR says comes back. macOS will ask to allow screen recording the first time."}
             </p>
 
             {scanError && (
@@ -290,8 +346,12 @@ export function AddEntryDialog({
             {scanned && (
               <div className="auth-preview">
                 <p className="auth-preview-head">
-                  Found {scanned.rows.length} on{" "}
-                  {scanned.source === "screen" ? "screen" : scanned.source}
+                  Found {scanned.rows.length}{" "}
+                  {scanned.source === "frame"
+                    ? "in the frame"
+                    : scanned.source === "screen"
+                      ? "on screen"
+                      : `in ${scanned.source}`}
                   {scanned.newCount < scanned.rows.length &&
                     `, ${scanned.rows.length - scanned.newCount} already in the vault`}
                   .

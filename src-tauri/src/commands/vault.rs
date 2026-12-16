@@ -15,7 +15,8 @@
 //! touch SQLite behind a mutex, and running them on the main thread would let
 //! a slow disk block the window's event loop.
 
-use tauri::{AppHandle, State};
+use std::sync::Mutex;
+use tauri::{AppHandle, Manager, State};
 
 use crate::vault::model::{Algorithm, Code, Event, Kind, Snapshot};
 use crate::vault::queries::{self, NewAccount};
@@ -660,35 +661,110 @@ pub async fn vault_drift() -> VaultResult<Drift> {
 
 // ─── Scanning ────────────────────────────────────────────────────────────────
 
+/// The decoded text of the last scan, waiting to be added or dropped.
+///
+/// # Why this is held at all
+///
+/// A framed scan cannot be repeated. The viewfinder is gone by the time
+/// somebody reads the preview, and the screen behind it has moved on — the
+/// setup page may well have been closed. So "scan, look, decide" needs the
+/// one capture's text to survive the looking.
+///
+/// It stays in Rust. The window is told who the accounts are with and
+/// nothing else, which is the whole point of holding it here rather than
+/// handing it over and asking for it back.
+///
+/// It is dropped when it is used, when the dialog closes, and when the app
+/// stops — a secret kept no longer than the decision it is waiting on.
+#[derive(Default)]
+pub struct ScanState {
+    held: Mutex<Option<String>>,
+}
+
+impl ScanState {
+    fn keep(&self, text: String) {
+        if let Ok(mut held) = self.held.lock() {
+            *held = Some(text);
+        }
+    }
+
+    fn take(&self) -> Option<String> {
+        self.held.lock().ok().and_then(|mut held| held.take())
+    }
+
+    fn drop_it(&self) {
+        if let Ok(mut held) = self.held.lock() {
+            *held = None;
+        }
+    }
+}
+
 /// What a scan found, without saying what the secrets are.
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Scanned {
-    /// Who each account is with, in the order they will be added.
+    /// Who each account is with, in the order they would be added.
     pub rows: Vec<ImportRow>,
     /// How many are new, which is how many Add would add.
     pub new_count: usize,
-    /// The source, for the sentence on screen: `screen` or a file's name.
+    /// For the sentence on screen: `screen`, `frame`, or a file's name.
     pub source: String,
 }
 
-/// Scans every screen for QR codes and says what is on them.
-///
-/// The capture never leaves Rust. What crosses to the window is who the
-/// accounts are with and whether the vault already holds them — [`Scanned`]
-/// has no secret in it, and adding re-scans rather than being handed one
-/// back.
-///
-/// That costs a second capture. It is worth it: the alternative is every
-/// secret on somebody's screen making a round trip through a webview for no
-/// reason other than saving a function call.
+/// Reads the QR codes inside the viewfinder and holds what they say.
+#[tauri::command(async)]
+pub fn vault_scan_region(
+    app: AppHandle,
+    state: State<'_, VaultState>,
+    scans: State<'_, ScanState>,
+    collection_id: String,
+) -> VaultResult<Scanned> {
+    let frame = app
+        .get_webview_window(SCAN_LABEL)
+        .ok_or("The scanner is not open.")?;
+
+    /*
+      Hidden for the capture, because a window is in the picture taken of the
+      screen it is on — the viewfinder would photograph its own frame and the
+      dimmed glass inside it, and read nothing.
+
+      The sleep is the compositor's, not ours: `hide` returns when the window
+      is told to go, not when the screen has been redrawn without it. Without
+      the pause the capture catches the frame still there, which looks like a
+      QR code that will not read.
+    */
+    let _ = frame.hide();
+    std::thread::sleep(std::time::Duration::from_millis(120));
+
+    let geometry = frame
+        .outer_position()
+        .and_then(|position| frame.outer_size().map(|size| (position, size)));
+
+    let found = match geometry {
+        Ok((position, size)) => scan::region(position.x, position.y, size.width, size.height),
+        Err(_) => Err("The scanner's position could not be read.".to_string()),
+    };
+
+    let _ = frame.show();
+
+    let found = found?;
+    let described = describe(&app, &state, &found, "frame", collection_id)?;
+    scans.keep(found);
+    Ok(described)
+}
+
+/// Reads every QR code on every screen and holds what they say.
 #[tauri::command(async)]
 pub fn vault_scan_screen(
     app: AppHandle,
     state: State<'_, VaultState>,
+    scans: State<'_, ScanState>,
     collection_id: String,
 ) -> VaultResult<Scanned> {
-    describe(&app, &state, &scan::screen()?, "screen", collection_id)
+    let found = scan::screen()?;
+    let described = describe(&app, &state, &found, "screen", collection_id)?;
+    scans.keep(found);
+    Ok(described)
 }
 
 /// The same, for a picture somebody saved.
@@ -696,6 +772,7 @@ pub fn vault_scan_screen(
 pub fn vault_scan_file(
     app: AppHandle,
     state: State<'_, VaultState>,
+    scans: State<'_, ScanState>,
     collection_id: String,
     path: String,
 ) -> VaultResult<Scanned> {
@@ -703,8 +780,10 @@ pub fn vault_scan_file(
         .file_name()
         .map(|name| name.to_string_lossy().to_string())
         .unwrap_or_else(|| "that picture".to_string());
-    let text = scan::read(std::path::Path::new(&path))?;
-    describe(&app, &state, &text, &name, collection_id)
+    let found = scan::read(std::path::Path::new(&path))?;
+    let described = describe(&app, &state, &found, &name, collection_id)?;
+    scans.keep(found);
+    Ok(described)
 }
 
 /// Turns decoded QR text into rows the window may see.
@@ -726,14 +805,11 @@ fn describe(
 
         for entry in &found.entries {
             let existing = here.iter().find(|account| {
-                queries::reveal(connection, &account.id)
-                    .is_ok_and(|secret| secret == entry.secret)
+                queries::reveal(connection, &account.id).is_ok_and(|secret| secret == entry.secret)
             });
 
             let (status, collection) = match existing {
-                Some(account) if account.collection_id == collection_id => {
-                    ("here", String::new())
-                }
+                Some(account) if account.collection_id == collection_id => ("here", String::new()),
                 Some(account) => (
                     "elsewhere",
                     collections
@@ -764,17 +840,71 @@ fn describe(
     })
 }
 
-/// Scans again and adds what is new, in one transaction.
+/// Adds what the held scan found, and lets go of it.
 #[tauri::command(async)]
 pub fn vault_add_scanned(
     app: AppHandle,
     state: State<'_, VaultState>,
+    scans: State<'_, ScanState>,
     collection_id: String,
-    path: Option<String>,
 ) -> VaultResult<usize> {
-    let text = match &path {
-        Some(path) => scan::read(std::path::Path::new(path))?,
-        None => scan::screen()?,
-    };
-    vault_import_apply(app, state, collection_id, text, None)
+    let held = scans
+        .take()
+        .ok_or("That scan has expired. Scan again.".to_string())?;
+    vault_import_apply(app, state, collection_id, held, None)
+}
+
+/// Lets go of a held scan without adding it.
+#[tauri::command]
+pub fn vault_scan_forget(scans: State<'_, ScanState>) {
+    scans.drop_it();
+}
+
+// ─── The viewfinder ──────────────────────────────────────────────────────────
+
+/// Matches the capability file's `main-*`, so the viewfinder may talk back.
+const SCAN_LABEL: &str = "main-auth-scan";
+
+/// Opens the viewfinder: a small frame that floats over everything.
+///
+/// Transparent, undecorated and always on top, so it can be dragged over a
+/// QR code in a browser the way a magnifier is moved over print. It is not
+/// resizable by a system edge on every platform, so it carries its own
+/// corner grip.
+#[tauri::command(async)]
+pub fn vault_scan_open(app: AppHandle) -> VaultResult<()> {
+    if let Some(open) = app.get_webview_window(SCAN_LABEL) {
+        let _ = open.show();
+        let _ = open.set_focus();
+        return Ok(());
+    }
+
+    tauri::WebviewWindowBuilder::new(
+        &app,
+        SCAN_LABEL,
+        tauri::WebviewUrl::App("index.html?view=auth-scan".into()),
+    )
+    .title("Scan a QR code")
+    .inner_size(360.0, 420.0)
+    .min_inner_size(180.0, 240.0)
+    .resizable(true)
+    .decorations(false)
+    .transparent(true)
+    .always_on_top(true)
+    .shadow(false)
+    .skip_taskbar(true)
+    .center()
+    .build()
+    .map_err(|_| "The scanner could not be opened.".to_string())?;
+
+    Ok(())
+}
+
+/// Closes the viewfinder, if it is open.
+#[tauri::command(async)]
+pub fn vault_scan_close(app: AppHandle) -> VaultResult<()> {
+    if let Some(open) = app.get_webview_window(SCAN_LABEL) {
+        let _ = open.close();
+    }
+    Ok(())
 }

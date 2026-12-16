@@ -257,10 +257,33 @@ export function scanFile(collectionId: string, path: string): Promise<AuthScanne
   return invoke<AuthScanned>("vault_scan_file", { collectionId, path });
 }
 
-/** Scans again and adds what is new. Resolves with how many arrived. */
-export function addScanned(
-  collectionId: string,
-  path: string | null
-): Promise<number> {
-  return invoke<number>("vault_add_scanned", { collectionId, path });
+/** Reads the QR codes inside the viewfinder's frame. */
+export function scanRegion(collectionId: string): Promise<AuthScanned> {
+  return invoke<AuthScanned>("vault_scan_region", { collectionId });
+}
+
+/** Opens the floating viewfinder. */
+export function scanOpen(): Promise<void> {
+  return invoke<void>("vault_scan_open");
+}
+
+/** Closes it, if it is open. */
+export function scanClose(): Promise<void> {
+  return invoke<void>("vault_scan_close");
+}
+
+/**
+ * Lets go of the held scan.
+ *
+ * A scan's decoded text waits in Rust for the Add that may follow, so leaving
+ * a dialog without adding has to say so — otherwise somebody's secrets sit in
+ * memory until the app stops, for a decision they already made.
+ */
+export function scanForget(): Promise<void> {
+  return invoke<void>("vault_scan_forget");
+}
+
+/** Adds what the held scan found. Resolves with how many arrived. */
+export function addScanned(collectionId: string): Promise<number> {
+  return invoke<number>("vault_add_scanned", { collectionId });
 }

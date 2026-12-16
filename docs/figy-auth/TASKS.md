@@ -297,9 +297,11 @@ without being asked.
 - [x] **Scan a QR code** as the first tab of Add an account, which is the
       gesture that matches what is happening: the site is showing a QR in a
       browser right now
+- [x] A **floating viewfinder**: its own transparent, always-on-top window,
+      dragged over the QR in a browser. Only what is inside the frame is read
 - [x] The scan preview carries no secret — who the accounts are with and
-      whether the vault has them. Adding scans again rather than being handed
-      one back, which costs a second capture and is worth it
+      whether the vault has them. The decoded text waits in Rust for the Add
+      that may follow, and is dropped when used or when the dialog closes
 - [ ] Sync. Not without end-to-end encryption the server cannot undo, and not
       without its own document
 

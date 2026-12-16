@@ -87,8 +87,8 @@ interface AuthState {
   qr: (id: string) => Promise<string | null>;
   /** Moves a drifted counter to where a code off the token says it is. */
   resync: (id: string, code: string) => Promise<number | null>;
-  /** Re-scans and adds what is new; null if nothing could be added. */
-  addScanned: (collectionId: string, path: string | null) => Promise<number | null>;
+  /** Adds what the held scan found; null if nothing could be added. */
+  addScanned: (collectionId: string) => Promise<number | null>;
 
   addUri: (collectionId: string, uri: string) => Promise<boolean>;
   addEntry: (entry: Omit<vault.NewEntry, "rank">) => Promise<boolean>;
@@ -258,10 +258,10 @@ export const useAuthStore = create<AuthState>((set, get) => {
         return gone === undefined ? state : { uncoveredAt: rest };
       }),
 
-    addScanned: async (collectionId, path) => {
+    addScanned: async (collectionId) => {
       set({ error: null });
       try {
-        const added = await vault.addScanned(collectionId, path);
+        const added = await vault.addScanned(collectionId);
         await get().hydrate();
         return added;
       } catch (error) {

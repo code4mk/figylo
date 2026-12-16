@@ -86,6 +86,70 @@ pub fn read(path: &Path) -> VaultResult<String> {
     Ok(found.join("\n"))
 }
 
+/// Every QR code inside one rectangle of the desktop, one per line.
+///
+/// The rectangle is in **physical** pixels, which is what a capture is in.
+/// Converting from the logical coordinates a window reports is the caller's
+/// job, because only the caller knows which window and therefore which scale
+/// factor applies — getting that wrong on a Retina display scans a quarter of
+/// what the person framed, which looks exactly like a QR that will not read.
+pub fn region(x: i32, y: i32, width: u32, height: u32) -> VaultResult<String> {
+    if width < 16 || height < 16 {
+        return Err("That area is too small to hold a QR code.".into());
+    }
+
+    let monitors = xcap::Monitor::all()
+        .map_err(|_| "This computer's screens could not be read.".to_string())?;
+
+    // The screen the rectangle's middle sits on. A viewfinder straddling two
+    // monitors is read from the one holding most of it, which is the one the
+    // person is looking at.
+    let (middle_x, middle_y) = (x + width as i32 / 2, y + height as i32 / 2);
+    let monitor = monitors
+        .into_iter()
+        .find(|monitor| {
+            let (Ok(mx), Ok(my), Ok(mw), Ok(mh)) = (
+                monitor.x(),
+                monitor.y(),
+                monitor.width(),
+                monitor.height(),
+            ) else {
+                return false;
+            };
+            middle_x >= mx
+                && middle_y >= my
+                && middle_x < mx + mw as i32
+                && middle_y < my + mh as i32
+        })
+        .ok_or("That area is not on any screen.")?;
+
+    let origin = (
+        monitor.x().unwrap_or(0),
+        monitor.y().unwrap_or(0),
+    );
+    let picture = monitor
+        .capture_image()
+        .map_err(|_| "That screen could not be read. On macOS, Figylo needs permission to record the screen.".to_string())?;
+
+    // Clamped to the capture rather than trusted: a window can be dragged
+    // partly off a screen, and cropping past the edge would panic.
+    let left = (x - origin.0).max(0) as u32;
+    let top = (y - origin.1).max(0) as u32;
+    if left >= picture.width() || top >= picture.height() {
+        return Err("That area is off the edge of the screen.".into());
+    }
+    let crop_w = width.min(picture.width() - left);
+    let crop_h = height.min(picture.height() - top);
+
+    let cropped = image::imageops::crop_imm(&picture, left, top, crop_w, crop_h).to_image();
+    let found = codes_in(&image::DynamicImage::ImageRgba8(cropped).to_luma8());
+
+    if found.is_empty() {
+        return Err("No QR code in the frame. Move it over the code, or make it bigger.".into());
+    }
+    Ok(found.join("\n"))
+}
+
 /// Every QR code on every screen, one per line.
 ///
 /// # What this does to a desktop
@@ -266,6 +330,31 @@ mod tests {
         assert_eq!(found, vec![LINK.to_string()]);
 
         let _ = std::fs::remove_file(path);
+    }
+
+    /// The size floor, which is the one branch of `region` that can be
+    /// reached without a desktop to photograph.
+    #[test]
+    fn a_frame_too_small_to_hold_a_code_says_so_before_capturing() {
+        let message = region(0, 0, 8, 8).unwrap_err();
+        assert!(message.contains("too small"), "{message}");
+
+        let message = region(0, 0, 400, 4).unwrap_err();
+        assert!(message.contains("too small"), "{message}");
+    }
+
+    /// A frame nowhere near a screen must be a sentence, not a panic from
+    /// cropping past the edge of a capture.
+    #[test]
+    fn a_frame_off_every_screen_is_a_message_rather_than_a_crash() {
+        if let Err(message) = region(-900_000, -900_000, 300, 300) {
+            assert!(
+                message.contains("not on any screen")
+                    || message.contains("could not be read")
+                    || message.contains("off the edge"),
+                "{message}"
+            );
+        }
     }
 
     #[test]
