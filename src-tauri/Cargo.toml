@@ -13,11 +13,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-# `macos-private-api` is what lets a window be transparent on macOS, which the
-# QR viewfinder is: a frame you see the browser through. Apple rejects App
-# Store submissions that use it; Figylo is signed ad-hoc and ships through its
-# own updater, so that is not a door this closes.
-tauri = { version = "2", features = ["unstable", "macos-private-api"] }
+tauri = { version = "2", features = ["unstable"] }
 tauri-plugin-shell = "2"
 # The native folder picker behind "change workspace". A path typed into a text
 # box is not an acceptable way to choose a directory.
@@ -159,13 +155,6 @@ httpdate = "1"
 # not meet.
 rqrr = { version = "0.11", default-features = false }
 
-# Capturing the screen, so a QR shown in a browser can be read without saving
-# a screenshot first. Figy Auth's "scan the screen" and nothing else — the app
-# takes no other picture of your desktop, ever.
-#
-# `image` is on so a capture arrives as the same buffer type the file reader
-# already produces, which keeps one decode path rather than two.
-xcap = { version = "0.10", features = ["image"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 chacha20poly1305 = "0.11"
 qrcode = { version = "0.15", default-features = false, features = ["svg", "image"] }

@@ -10,14 +10,13 @@ Figy Auth is the eighth service, opens on `⌘⇧O`, and no longer wears a
 `Preview` badge. A rail of clients that filters and collapses, a grid of
 codes, and `⌘K` → three letters → Enter when the window is not even open.
 Searching stays inside the client you picked; `All` is the view that crosses
-them. Accounts come in by QR — a viewfinder dragged over a browser, the whole
-screen, or a saved picture — or from Google Authenticator, Aegis, 2FAS,
-Bitwarden, a pasted link or typed fields; and go out as an encrypted backup, a
+them. Accounts come in from a pasted link, a picture of a QR code, typed fields, or
+a Google Authenticator, Aegis, 2FAS or Bitwarden export; and go out as an encrypted backup, a
 QR for a phone, or, behind a typed word, plain links. Codes cover themselves,
 the clipboard empties itself, drifted counters can be found again, and the
 Settings pane says in as many words what plain storage means.
 
-`cargo test --lib` is 1259 passing, `npm test` passes, `tsc` is clean in both
+`cargo test --lib` is 1256 passing, `npm test` passes, `tsc` is clean in both
 the app and the site, and clippy is quiet across `vault/`.
 
 Two phase-8 items were **dropped rather than deferred**, at the user's
@@ -295,14 +294,11 @@ without being asked.
       on it is two accounts, through the file-of-links path the importer
       already had. A Google export QR works for free: it decodes to an
       `otpauth-migration://` link
-- [x] QR from a **screen capture**, through `xcap` — every monitor, on a
-      button press, never on a timer. The capture is turned to greyscale,
-      scanned and dropped inside Rust; only decoded QR text comes back
-- [x] **Scan a QR code** as the first tab of Add an account, which is the
-      gesture that matches what is happening: the site is showing a QR in a
-      browser right now
-- [x] A **floating viewfinder**: its own transparent, always-on-top window,
-      dragged over the QR in a browser. Only what is inside the frame is read
+- [ ] QR from a **screen capture**. Built, then **removed at the user's
+      direction** — `xcap` needs PipeWire ≥ 0.3.65 on Linux, ubuntu-22.04
+      ships 0.3.48, and the choices were a newer runner (which raises the
+      glibc floor on every Linux artifact) or no capture. Reading a picture
+      somebody saved is a decoder and nothing else, and stays
 - [x] The scan preview carries no secret — who the accounts are with and
       whether the vault has them. The decoded text waits in Rust for the Add
       that may follow, and is dropped when used or when the dialog closes

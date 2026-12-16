@@ -16,7 +16,7 @@
 //! a slow disk block the window's event loop.
 
 use std::sync::Mutex;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, State};
 
 use crate::vault::model::{Algorithm, Code, Event, Kind, Snapshot};
 use crate::vault::queries::{self, NewAccount};
@@ -665,14 +665,11 @@ pub async fn vault_drift() -> VaultResult<Drift> {
 ///
 /// # Why this is held at all
 ///
-/// A framed scan cannot be repeated. The viewfinder is gone by the time
-/// somebody reads the preview, and the screen behind it has moved on — the
-/// setup page may well have been closed. So "scan, look, decide" needs the
-/// one capture's text to survive the looking.
-///
 /// It stays in Rust. The window is told who the accounts are with and
 /// nothing else, which is the whole point of holding it here rather than
-/// handing it over and asking for it back.
+/// handing a secret over and asking for it back. Reading the picture again
+/// at Add time would do as well, but it would mean the file has to still be
+/// there, and the decision has already been made by then.
 ///
 /// It is dropped when it is used, when the dialog closes, and when the app
 /// stops — a secret kept no longer than the decision it is waiting on.
@@ -707,58 +704,11 @@ pub struct Scanned {
     pub rows: Vec<ImportRow>,
     /// How many are new, which is how many Add would add.
     pub new_count: usize,
-    /// For the sentence on screen: `screen`, `frame`, or a file's name.
+    /// For the sentence on screen: the picture's file name.
     pub source: String,
 }
 
-/// Reads the QR codes inside the viewfinder and holds what they say.
-#[tauri::command(async)]
-pub fn vault_scan_region(
-    app: AppHandle,
-    state: State<'_, VaultState>,
-    scans: State<'_, ScanState>,
-    collection_id: String,
-) -> VaultResult<Scanned> {
-    // Read before anything is hidden: a hidden window's geometry is not
-    // reliably its last on-screen geometry on every platform.
-    let here = app.clone();
-    let geometry = on_main(&app, move || {
-        let frame = here
-            .get_webview_window(SCAN_LABEL)
-            .ok_or_else(|| "The scanner is not open.".to_string())?;
-        let position = frame
-            .outer_position()
-            .map_err(|_| "The scanner's position could not be read.".to_string())?;
-        let size = frame
-            .outer_size()
-            .map_err(|_| "The scanner's size could not be read.".to_string())?;
-        Ok::<_, String>((position, size))
-    })??;
-
-    let (position, size) = geometry;
-    let found = out_of_shot(&app, || {
-        scan::region(position.x, position.y, size.width, size.height)
-    })?;
-    let described = describe(&app, &state, &found, "frame", collection_id)?;
-    scans.keep(found);
-    Ok(described)
-}
-
-/// Reads every QR code on every screen and holds what they say.
-#[tauri::command(async)]
-pub fn vault_scan_screen(
-    app: AppHandle,
-    state: State<'_, VaultState>,
-    scans: State<'_, ScanState>,
-    collection_id: String,
-) -> VaultResult<Scanned> {
-    let found = out_of_shot(&app, scan::screen)?;
-    let described = describe(&app, &state, &found, "screen", collection_id)?;
-    scans.keep(found);
-    Ok(described)
-}
-
-/// The same, for a picture somebody saved.
+/// Reads the QR codes in a picture and holds what they say.
 #[tauri::command(async)]
 pub fn vault_scan_file(
     app: AppHandle,
@@ -775,73 +725,6 @@ pub fn vault_scan_file(
     let described = describe(&app, &state, &found, &name, collection_id)?;
     scans.keep(found);
     Ok(described)
-}
-
-/// Runs a capture with every Figylo window off the screen.
-///
-/// # Why all of them, not just the frame
-///
-/// A capture photographs what is in front of the person, and Figylo is in
-/// front of them: the Add dialog they pressed the button in is sitting over
-/// the browser holding the QR. The frame hiding itself is not enough, because
-/// the window behind the frame is the one covering the code.
-///
-/// Clicking anything in the viewfinder also makes Figylo the active
-/// application, and macOS brings an activated app's windows forward as a
-/// group — so by the moment Scan is pressed, the main window may have risen
-/// over the browser even if it was behind it a second earlier.
-///
-/// So the screen is cleared of this app and nothing else. Every other app is
-/// left exactly as it is, which is the point: what gets read is the browser,
-/// the password manager, the terminal — whatever is actually showing the
-/// code.
-///
-/// Windows already hidden stay hidden; only what was showing is put back.
-fn out_of_shot<T>(app: &AppHandle, work: impl FnOnce() -> VaultResult<T>) -> VaultResult<T> {
-    // Labels rather than windows, because what is hidden here is shown again
-    // from another closure on another thread, and a label is the part of a
-    // window that travels.
-    let here = app.clone();
-    let showing: Vec<String> = on_main(app, move || {
-        let showing: Vec<String> = here
-            .webview_windows()
-            .into_iter()
-            .filter(|(_, window)| window.is_visible().unwrap_or(false))
-            .map(|(label, _)| label)
-            .collect();
-
-        for label in &showing {
-            if let Some(window) = here.get_webview_window(label) {
-                let _ = window.hide();
-            }
-        }
-        showing
-    })?;
-
-    /*
-      The compositor's pause, not ours, and the reason the capture stays off
-      the main thread: `hide` returns when a window has been told to go, not
-      when the screen has been drawn again without it. A capture taken too
-      early catches the windows still there, which looks exactly like a QR
-      code that will not read — and sleeping on the main thread would be
-      sleeping on the thread that has to do the redrawing.
-    */
-    std::thread::sleep(std::time::Duration::from_millis(140));
-
-    let outcome = work();
-
-    // Put back before the result is unwrapped: a capture that found nothing
-    // must not leave somebody's windows hidden on the way out.
-    let here = app.clone();
-    let _ = on_main(app, move || {
-        for label in showing {
-            if let Some(window) = here.get_webview_window(&label) {
-                let _ = window.show();
-            }
-        }
-    });
-
-    outcome
 }
 
 /// Turns decoded QR text into rows the window may see.
@@ -916,139 +799,4 @@ pub fn vault_add_scanned(
 #[tauri::command]
 pub fn vault_scan_forget(scans: State<'_, ScanState>) {
     scans.drop_it();
-}
-
-// ─── The viewfinder ──────────────────────────────────────────────────────────
-
-/// Matches the capability file's `main-*`, so the viewfinder may talk back.
-const SCAN_LABEL: &str = "main-auth-scan";
-
-/// Runs `work` on the main thread and waits for its answer.
-///
-/// # Why this exists
-///
-/// `#[tauri::command(async)]` runs on a tokio worker, and AppKit refuses to
-/// be touched from anywhere but the main thread — it does not fail politely,
-/// it traps, which stops the whole app with `Must only be used from the main
-/// thread` and no window left to report it in.
-///
-/// Most of Tauri's window calls are safe from any thread because they post a
-/// message to the event loop and wait. Creating a window and talking to a raw
-/// `NSWindow` are not: those run where they are called.
-///
-/// The wait is the point — the caller needs the result — and it is only ever
-/// done from a worker. Calling this *from* the main thread would wait for a
-/// thread that is already busy waiting, so it must not be used in a
-/// synchronous command.
-fn on_main<T: Send + 'static>(
-    app: &AppHandle,
-    work: impl FnOnce() -> T + Send + 'static,
-) -> VaultResult<T> {
-    let (done, wait) = std::sync::mpsc::channel();
-    app.run_on_main_thread(move || {
-        let _ = done.send(work());
-    })
-    .map_err(|_| "The window could not be reached.".to_string())?;
-
-    wait.recv()
-        .map_err(|_| "The window did not answer.".to_string())
-}
-
-/// Opens the viewfinder: a small frame that floats over everything.
-///
-/// Transparent, undecorated and always on top, so it can be dragged over a
-/// QR code in a browser the way a magnifier is moved over print. It is not
-/// resizable by a system edge on every platform, so it carries its own
-/// corner grip.
-#[tauri::command(async)]
-pub fn vault_scan_open(app: AppHandle) -> VaultResult<()> {
-    let here = app.clone();
-    on_main(&app, move || build_viewfinder(&here))?
-}
-
-fn build_viewfinder(app: &AppHandle) -> VaultResult<()> {
-    if let Some(open) = app.get_webview_window(SCAN_LABEL) {
-        let _ = open.show();
-        let _ = open.set_focus();
-        return Ok(());
-    }
-
-    tauri::WebviewWindowBuilder::new(
-        app,
-        SCAN_LABEL,
-        tauri::WebviewUrl::App("index.html?view=auth-scan".into()),
-    )
-    .title("Scan a QR code")
-    .inner_size(360.0, 420.0)
-    .min_inner_size(180.0, 240.0)
-    .resizable(true)
-    .decorations(false)
-    .transparent(true)
-    .always_on_top(true)
-    /*
-      Over the whole machine, not over Figylo. Without this the frame lives on
-      the desktop it was born on: switch to the space holding the browser, or
-      to a full-screen Chrome, and the thing you are supposed to aim has
-      stayed behind. A viewfinder you cannot carry to the thing you are
-      pointing it at is not a viewfinder.
-    */
-    .visible_on_all_workspaces(true)
-    .shadow(false)
-    .skip_taskbar(true)
-    .center()
-    .build()
-    .map_err(|_| "The scanner could not be opened.".to_string())?;
-
-    #[cfg(target_os = "macos")]
-    float_over_fullscreen(app);
-
-    Ok(())
-}
-
-/// Lets the frame sit over a full-screen app as well as an ordinary one.
-///
-/// Tauri's `visible_on_all_workspaces` sets `CanJoinAllSpaces` and stops
-/// there, which covers ordinary desktops and misses the case that matters
-/// most: a browser in full screen gets a Space of its own, and only a window
-/// marked `FullScreenAuxiliary` may float there. Without this the frame is
-/// usable over a windowed Chrome and invisible over a full-screen one, which
-/// is a confusing thing to hand somebody.
-///
-/// The two bits are added to whatever behaviour the window already has rather
-/// than replacing it, so nothing Tauri set is quietly dropped.
-///
-/// Main thread only, which is why its one caller is already there.
-#[cfg(target_os = "macos")]
-fn float_over_fullscreen(app: &AppHandle) {
-    use objc2::runtime::AnyObject;
-
-    const CAN_JOIN_ALL_SPACES: usize = 1 << 0;
-    const FULL_SCREEN_AUXILIARY: usize = 1 << 8;
-
-    let Some(frame) = app.get_webview_window(SCAN_LABEL) else {
-        return;
-    };
-    let Ok(handle) = frame.ns_window() else {
-        return;
-    };
-
-    let ns_window = handle as *mut AnyObject;
-    unsafe {
-        let behaviour: usize = objc2::msg_send![ns_window, collectionBehavior];
-        let _: () = objc2::msg_send![
-            ns_window,
-            setCollectionBehavior: behaviour | CAN_JOIN_ALL_SPACES | FULL_SCREEN_AUXILIARY
-        ];
-    }
-}
-
-/// Closes the viewfinder, if it is open.
-#[tauri::command(async)]
-pub fn vault_scan_close(app: AppHandle) -> VaultResult<()> {
-    let here = app.clone();
-    on_main(&app, move || {
-        if let Some(open) = here.get_webview_window(SCAN_LABEL) {
-            let _ = open.close();
-        }
-    })
 }

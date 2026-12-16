@@ -242,34 +242,13 @@ export function drift(): Promise<AuthDrift> {
 // ─── Scanning ────────────────────────────────────────────────────────────────
 
 /**
- * Looks for QR codes on every screen and says what is on them.
+ * Reads the QR codes in a picture and says what is on them.
  *
- * The capture never leaves Rust — what comes back is who the accounts are
- * with and whether the vault already has them, never a secret. Adding scans
- * again rather than being handed one back.
+ * The picture never leaves Rust — what comes back is who the accounts are
+ * with and whether the vault already has them, never a secret.
  */
-export function scanScreen(collectionId: string): Promise<AuthScanned> {
-  return invoke<AuthScanned>("vault_scan_screen", { collectionId });
-}
-
-/** The same, for a picture somebody saved. */
 export function scanFile(collectionId: string, path: string): Promise<AuthScanned> {
   return invoke<AuthScanned>("vault_scan_file", { collectionId, path });
-}
-
-/** Reads the QR codes inside the viewfinder's frame. */
-export function scanRegion(collectionId: string): Promise<AuthScanned> {
-  return invoke<AuthScanned>("vault_scan_region", { collectionId });
-}
-
-/** Opens the floating viewfinder. */
-export function scanOpen(): Promise<void> {
-  return invoke<void>("vault_scan_open");
-}
-
-/** Closes it, if it is open. */
-export function scanClose(): Promise<void> {
-  return invoke<void>("vault_scan_close");
 }
 
 /**

@@ -373,8 +373,7 @@ jobs:
 
       # WebKitGTK is the webview on Linux, and none of this is preinstalled.
       # libfuse2 is for the bundler, not the app: appimagetool ships as an
-      # AppImage itself and needs FUSE to run. PipeWire is what `xcap` builds
-      # its Wayland screen capture against, for the QR scanner.
+      # AppImage itself and needs FUSE to run.
       - name: Install system dependencies
         run: |
           sudo apt-get update
@@ -385,7 +384,6 @@ jobs:
             librsvg2-dev \
             libssl-dev \
             libxdo-dev \
-            libpipewire-0.3-dev \
             build-essential \
             curl wget file patchelf libfuse2
 

@@ -1,12 +1,10 @@
 /**
  * Enrolling an account.
  *
- * Three ways in. **Scanning the screen** is first because it is the one that
- * matches what is actually happening: the site is showing a QR code in a
- * browser window right now, and every other route asks somebody to find the
- * "can't scan?" link, or to read a base32 secret off the screen and type it.
- * Pasting the link is second, for sites that show one. Typing the fields is
- * for the ones that print a secret and nothing else.
+ * Three ways in, and the first is the one nearly everybody uses: paste the
+ * `otpauth://` link a site's QR code encodes. A screenshot of the QR itself
+ * is second, for the sites that show a square and hide the link. Typing the
+ * fields is for the ones that print a secret and nothing else.
  *
  * Which collection it joins is asked here and is not guessable: an entry
  * belongs to a client, and a dialog that quietly picked one would be the
@@ -20,11 +18,9 @@
 
 import { useEffect, useState } from "react";
 import { open as openFile } from "@tauri-apps/plugin-dialog";
-import { emit, listen } from "@tauri-apps/api/event";
-import { Image, Keyboard, Link2, Loader2, ScanLine } from "lucide-react";
+import { Image, Keyboard, Link2, Loader2 } from "lucide-react";
 import { Field, Select, type Choice } from "../FigyCode/FigyFields";
 import * as vault from "../../services/auth/client";
-import { SCAN_AIM, SCAN_FOUND, SCAN_GONE } from "./ScanViewfinder";
 import type {
   AuthAlgorithm,
   AuthCollection,
@@ -68,16 +64,16 @@ const ALGORITHMS: Choice<AuthAlgorithm>[] = [
 
 const WAYS = [
   {
-    id: "scan" as const,
-    icon: ScanLine,
-    name: "Scan a QR code",
-    when: "It is on screen now",
-  },
-  {
     id: "link" as const,
     icon: Link2,
     name: "Paste a link",
     when: "From “can’t scan?”",
+  },
+  {
+    id: "scan" as const,
+    icon: Image,
+    name: "Read a QR picture",
+    when: "A screenshot of it",
   },
   {
     id: "fields" as const,
@@ -102,7 +98,7 @@ export function AddEntryDialog({
   onAddFields,
   onClose,
 }: AddEntryDialogProps) {
-  const [mode, setMode] = useState<"scan" | "link" | "fields">("scan");
+  const [mode, setMode] = useState<"link" | "scan" | "fields">("link");
   const [collectionId, setCollectionId] = useState(
     collections.some((c) => c.id === defaultCollection)
       ? defaultCollection
@@ -123,8 +119,6 @@ export function AddEntryDialog({
   const [scanned, setScanned] = useState<AuthScanned | null>(null);
   const [scanError, setScanError] = useState<string | null>(null);
   const [scanning, setScanning] = useState(false);
-  /** Whether the floating frame is up. */
-  const [framing, setFraming] = useState(false);
 
   /* A link pasted into the field is almost always the whole gesture, so it
      takes focus the moment that tab is shown. */
@@ -141,17 +135,13 @@ export function AddEntryDialog({
     setScanError(null);
   }, [collectionId]);
 
-  async function look(from: string | null) {
+  async function look(from: string) {
     if (scanning) return;
     setScanning(true);
     setScanError(null);
     setScanned(null);
     try {
-      setScanned(
-        from === null
-          ? await vault.scanScreen(collectionId)
-          : await vault.scanFile(collectionId, from)
-      );
+      setScanned(await vault.scanFile(collectionId, from));
     } catch (failure) {
       setScanError(vault.message(failure));
     } finally {
@@ -159,49 +149,14 @@ export function AddEntryDialog({
     }
   }
 
-  /*
-    The frame is a window of its own, so what it finds arrives as an event
-    rather than as the result of a call. It reports what it read and closes
-    itself; the decoded text stays in Rust for the Add that may follow.
-  */
-  useEffect(() => {
-    const found = listen<AuthScanned>(SCAN_FOUND, (event) => {
-      setScanned(event.payload);
-      setScanError(null);
-      setFraming(false);
-    });
-    // The frame asks what it is aiming at the moment it is ready, because it
-    // opens before this dialog has told it.
-    const asked = listen("auth://scan-ready", () => void emit(SCAN_AIM, collectionId));
-    const gone = listen(SCAN_GONE, () => setFraming(false));
-    return () => {
-      void found.then((off) => off());
-      void asked.then((off) => off());
-      void gone.then((off) => off());
-    };
-  }, [collectionId]);
-
-  /* A frame left floating over somebody's desktop after the dialog it belongs
-     to has gone is a window with nothing behind it. */
+  /* A read's decoded text waits in Rust for the Add that may follow, so
+     leaving without adding has to say so — otherwise somebody's secrets sit
+     in memory until the app stops, for a decision they already made. */
   useEffect(() => {
     return () => {
-      void vault.scanClose();
       void vault.scanForget();
     };
   }, []);
-
-  async function frame() {
-    setScanError(null);
-    setScanned(null);
-    setFraming(true);
-    try {
-      await vault.scanOpen();
-      await emit(SCAN_AIM, collectionId);
-    } catch (failure) {
-      setScanError(vault.message(failure));
-      setFraming(false);
-    }
-  }
 
   const ready =
     collectionId !== "" &&
@@ -323,56 +278,31 @@ export function AddEntryDialog({
         >
         {mode === "scan" ? (
           <div className="auth-scan">
-            <div className="auth-scan-actions">
-              <button
-                className="auth-btn primary"
-                onClick={() => void frame()}
-                disabled={scanning || framing || collectionId === ""}
-              >
-                <ScanLine size={13} />
-                {framing ? "Frame is open…" : "Scan with a frame"}
-              </button>
-              <button
-                className="auth-btn"
-                onClick={() => void look(null)}
-                disabled={scanning || framing || collectionId === ""}
-              >
-                {scanning ? (
-                  <Loader2 size={13} className="animate-spin" />
-                ) : (
-                  <Image size={13} />
-                )}
-                {scanning ? "Looking…" : "Whole screen"}
-              </button>
-              <button
-                className="auth-btn"
-                disabled={scanning || framing || collectionId === ""}
-                onClick={async () => {
-                  const chosen = await openFile({
-                    multiple: false,
-                    filters: [
-                      { name: "Pictures", extensions: ["png", "jpg", "jpeg", "webp"] },
-                    ],
-                  });
-                  if (typeof chosen === "string") void look(chosen);
-                }}
-              >
-                Pick a picture
-              </button>
-            </div>
+            <button
+              className="auth-btn primary auth-scan-pick"
+              disabled={scanning || collectionId === ""}
+              onClick={async () => {
+                const chosen = await openFile({
+                  multiple: false,
+                  filters: [
+                    { name: "Pictures", extensions: ["png", "jpg", "jpeg", "webp"] },
+                  ],
+                });
+                if (typeof chosen === "string") void look(chosen);
+              }}
+            >
+              {scanning ? (
+                <Loader2 size={13} className="animate-spin" />
+              ) : (
+                <Image size={13} />
+              )}
+              {scanning ? "Reading…" : "Choose a picture"}
+            </button>
 
-            {/*
-              What this does, said before it is pressed rather than in a
-              permission dialog the system shows afterwards with no context.
-            */}
-            {/*
-              What this does to a desktop, said before the button rather than
-              in a system permission dialog that appears with no context.
-            */}
             <p className="auth-field-hint">
-              {framing
-                ? "Switch to your browser — the frame stays on top, across desktops and full screen — put it around the QR code, and press Scan on it. Figylo's own windows step out of the picture, so only the app behind the frame is read."
-                : "A frame floats over everything on the machine — any app, any browser, any desktop. Put it around the QR code and press Scan. Whole screen reads every code on every monitor instead. Either way the picture is examined and dropped inside the app, and only what the QR says comes back. macOS will ask to allow screen recording the first time."}
+              A screenshot or photo of the QR code — PNG, JPEG or WebP. It is
+              read inside the app and nothing but what the code says comes
+              back out of it.
             </p>
 
             {scanError && (
@@ -384,12 +314,7 @@ export function AddEntryDialog({
             {scanned && (
               <div className="auth-preview">
                 <p className="auth-preview-head">
-                  Found {scanned.rows.length}{" "}
-                  {scanned.source === "frame"
-                    ? "in the frame"
-                    : scanned.source === "screen"
-                      ? "on screen"
-                      : `in ${scanned.source}`}
+                  Found {scanned.rows.length} in {scanned.source}
                   {scanned.newCount < scanned.rows.length &&
                     `, ${scanned.rows.length - scanned.newCount} already in the vault`}
                   .
