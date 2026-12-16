@@ -99,9 +99,10 @@ export function AuthRail({
           aria-label="Find a collection"
           onChange={(e) => setFilter(e.target.value)}
           onKeyDown={(e) => {
-            // The window turns a printable key into an account search. In
-            // here the keystroke belongs to this box.
-            e.stopPropagation();
+            // The window turns a printable key into an account search, so
+            // plain typing has to stop here. A chord is still the window's —
+            // ⌘B must hide this column even when the cursor is in it.
+            if (!e.metaKey && !e.ctrlKey && !e.altKey) e.stopPropagation();
             if (e.key === "Escape" && filter) {
               e.preventDefault();
               setFilter("");

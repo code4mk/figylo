@@ -22269,6 +22269,13 @@ a.figy-view-page-url:hover {
   color: var(--ft-text);
 }
 
+/* Pressed-in, for a button that reports a state rather than firing once —
+   the sidebar toggle, as the Claude window and the harness draw theirs. */
+.auth-iconbtn.on {
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--ft-text);
+}
+
 .auth-btn {
   display: inline-flex;
   align-items: center;
@@ -22725,6 +22732,10 @@ a.figy-view-page-url:hover {
 
 .light .auth-tabs {
   background: rgba(0, 0, 0, 0.05);
+}
+
+.light .auth-iconbtn.on {
+  background: rgba(0, 0, 0, 0.08);
 }
 
 .light .auth-iconbtn:hover:not(:disabled),

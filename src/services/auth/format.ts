@@ -78,10 +78,15 @@ export function matches(entry: AuthEntry, query: string): boolean {
 /**
  * What the grid shows, in the order it shows it.
  *
- * Searching looks across **every** collection, not the selected one. A code
- * you need is a code you need, and remembering which client it was filed
- * under is precisely the work this window should not make somebody do. The
- * card says where an out-of-collection match lives.
+ * **A search stays inside the view it was typed in.** Choosing a client is a
+ * decision, and a search that quietly reached past it would undo that
+ * decision on the first keystroke — you would ask "what is in Acme called
+ * admin" and be answered with every `admin` you own, in four clients, with no
+ * way to ask the narrower question at all.
+ *
+ * All is the view that means everything, so a search there searches
+ * everything. That is what it is for, it is one click away, and it is where
+ * the card's collection chip earns its place.
  *
  * Pinned first, then by rank, which is where dragging put them.
  */
@@ -90,12 +95,10 @@ export function visible(
   view: string,
   query: string
 ): AuthEntry[] {
-  const searching = query.trim().length > 0;
-
   const scope = entries.filter((entry) => {
     if (view === "trash") return entry.deletedAt !== null;
     if (entry.deletedAt !== null) return false;
-    if (searching || view === "all") return true;
+    if (view === "all") return true;
     if (view === "pinned") return entry.pinned;
     return entry.collectionId === view;
   });

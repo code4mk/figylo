@@ -22,8 +22,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeftRight,
   KeyRound,
-  PanelLeftClose,
-  PanelLeftOpen,
+  PanelLeft,
   Plus,
   Search,
   ShieldAlert,
@@ -35,6 +34,7 @@ import { ServiceTitle } from "../Shared/ServiceTitle";
 import { PrimaryHome } from "../AppShell/PrimaryChrome";
 import { OverlayPortal } from "../Overlay/OverlayPortal";
 import { claimFront, releaseFront } from "../../services/overlay-stack";
+import { isMac } from "../../services/platform";
 import { useOverlayZSync } from "../../hooks/useOverlayZSync";
 import { fullscreenRect, useDraggableModal } from "../../hooks/useDraggableModal";
 import { BASE_SLOT_Z, useBaseSlot } from "../../hooks/useBaseSlot";
@@ -112,6 +112,7 @@ export function AuthModal({ visible: shown, onClose, docked = false }: AuthModal
     }
   });
   const findRef = useRef<HTMLInputElement>(null);
+  const navChord = isMac ? "⌘B" : "Ctrl+Shift+B";
 
   useEffect(() => {
     try {
@@ -270,6 +271,18 @@ export function AuthModal({ visible: shown, onClose, docked = false }: AuthModal
         return;
       }
 
+      // ⌘B / Ctrl+Shift+B shows and hides the sidebar, the same chord the
+      // Claude window and the harness use for theirs.
+      if (
+        e.key.toLowerCase() === "b" &&
+        (isMac ? e.metaKey && !e.shiftKey : e.ctrlKey && e.shiftKey)
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+        setRailOpen((open) => !open);
+        return;
+      }
+
       // ⌘F / Ctrl+F goes to the search box, as it does everywhere else.
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
         e.preventDefault();
@@ -294,7 +307,18 @@ export function AuthModal({ visible: shown, onClose, docked = false }: AuthModal
         findRef.current?.focus();
       }
     },
-    [anyDialog, query, docked, onClose, onScreen, prefs, uncoveredAt, uncover, copy, setQuery]
+    [
+      anyDialog,
+      query,
+      docked,
+      onClose,
+      onScreen,
+      prefs,
+      uncoveredAt,
+      uncover,
+      copy,
+      setQuery,
+    ]
   );
 
   if (!shown && !docked) return null;
@@ -338,6 +362,20 @@ export function AuthModal({ visible: shown, onClose, docked = false }: AuthModal
           onPointerDown={(e) => e.stopPropagation()}
         >
           {docked && <PrimaryHome />}
+          {/*
+            Beside the title, as Claude Code's and the harness's are, on the
+            same ⌘B. Three windows had it in three places; a chord somebody
+            learns in one of them should land in the same spot in all of them.
+          */}
+          <button
+            className={`auth-iconbtn ${railOpen ? "on" : ""}`}
+            onClick={() => setRailOpen((open) => !open)}
+            title={`${railOpen ? "Hide" : "Show"} the sidebar (${navChord})`}
+            aria-label={`${railOpen ? "Hide" : "Show"} the sidebar`}
+            aria-pressed={railOpen}
+          >
+            <PanelLeft size={13} />
+          </button>
           <ServiceTitle id="figy-auth" />
         </div>
 
@@ -391,28 +429,28 @@ export function AuthModal({ visible: shown, onClose, docked = false }: AuthModal
             change.
           */}
           <div className="auth-toolbar">
-            <button
-              className="auth-iconbtn"
-              onClick={() => setRailOpen((open) => !open)}
-              title={railOpen ? "Hide the collections" : "Show the collections"}
-              aria-label="Toggle the collections"
-              aria-expanded={railOpen}
-            >
-              {railOpen ? <PanelLeftClose size={14} /> : <PanelLeftOpen size={14} />}
-            </button>
-
             <div className="auth-find">
               <Search size={12} className="auth-find-icon" aria-hidden />
               <input
                 ref={findRef}
                 className="auth-find-input"
                 value={query}
-                placeholder="Search accounts in every collection"
+                placeholder={
+                  view === "all"
+                    ? "Search every collection"
+                    : `Search ${heading}`
+                }
                 spellCheck={false}
                 aria-label="Search accounts"
                 onChange={(e) => setQuery(e.target.value)}
                 onKeyDown={(e) => {
-                  e.stopPropagation();
+                  /*
+                    Plain typing is this box's; a chord is the window's. Without
+                    the test, ⌘B and ⌘F stopped working the moment the cursor
+                    was in here — which is most of the time somebody would
+                    reach for them.
+                  */
+                  if (!e.metaKey && !e.ctrlKey && !e.altKey) e.stopPropagation();
                   if (e.key === "Escape") {
                     e.preventDefault();
                     if (query) setQuery("");

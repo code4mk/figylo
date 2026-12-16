@@ -123,12 +123,23 @@ test("the trash is shown only when it is asked for", () => {
 });
 
 /*
-  The point of searching here at all: a code you need is a code you need, and
-  remembering which client it was filed under is the work this window exists
-  to remove.
+  Choosing a client is a decision, and a search that reached past it would
+  undo that decision on the first keystroke — leaving no way to ask the
+  narrower question at all.
 */
-test("a search crosses every collection, not the selected one", () => {
-  assert.deepEqual(visible(all, "acme", "bank").map((e) => e.id), ["3"]);
+test("a search stays inside the collection it was typed in", () => {
+  // "bank" is in another client; asking for it from inside Acme finds
+  // nothing, because that is what was asked.
+  assert.deepEqual(visible(all, "acme", "bank"), []);
+  assert.deepEqual(visible(all, "acme", "aws").map((e) => e.id), ["2"]);
+});
+
+test("All is the view that means everything, so a search there crosses clients", () => {
+  assert.deepEqual(visible(all, "all", "bank").map((e) => e.id), ["3"]);
+});
+
+test("a search inside Pinned stays inside Pinned", () => {
+  assert.deepEqual(visible(all, "pinned", "aws"), [], "aws is not pinned");
 });
 
 test("a search still does not reach into the trash", () => {
