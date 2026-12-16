@@ -42,6 +42,7 @@
 
 pub mod model;
 pub mod otp;
+pub mod queries;
 pub mod schema;
 pub mod uri;
 

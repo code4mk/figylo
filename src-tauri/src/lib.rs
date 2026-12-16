@@ -27,6 +27,7 @@ use lsp::registry::LspState;
 use state::app_state::AppState;
 use commands::sync::SyncState;
 use store::StoreState;
+use vault::VaultState;
 use tauri::{AppHandle, Manager, RunEvent};
 use updater::UpdaterState;
 
@@ -80,6 +81,7 @@ pub fn run() {
         .manage(JsonState::default())
         .manage(ApiState::default())
         .manage(StoreState::default())
+        .manage(VaultState::default())
         .manage(SyncState::default())
         .manage(UpdaterState::default())
         .setup(|app| {
@@ -261,6 +263,26 @@ pub fn run() {
             commands::lsp::lsp_send,
             commands::lsp::lsp_stop,
             commands::lsp::lsp_status,
+            commands::vault::vault_bootstrap,
+            commands::vault::vault_path,
+            commands::vault::vault_collection_create,
+            commands::vault::vault_collection_update,
+            commands::vault::vault_collection_delete,
+            commands::vault::vault_collection_restore,
+            commands::vault::vault_collection_reorder,
+            commands::vault::vault_collection_select,
+            commands::vault::vault_add,
+            commands::vault::vault_add_uri,
+            commands::vault::vault_update,
+            commands::vault::vault_move,
+            commands::vault::vault_reorder,
+            commands::vault::vault_delete,
+            commands::vault::vault_restore,
+            commands::vault::vault_codes,
+            commands::vault::vault_used,
+            commands::vault::vault_advance,
+            commands::vault::vault_resync,
+            commands::vault::vault_reveal,
             commands::api::api_send,
             commands::api::api_cancel,
             commands::api::api_bootstrap,

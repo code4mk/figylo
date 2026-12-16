@@ -19,4 +19,6 @@ pub mod specs;
 pub mod sync;
 pub mod system;
 pub mod terminal;
+/// Figy Auth's vault, which is a database of its own — see `src/vault/`.
+pub mod vault;
 pub mod window;

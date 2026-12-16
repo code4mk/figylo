@@ -3,16 +3,16 @@
 The design in [`README.md`](./README.md), in build order. Checked means written
 **and tested**; a task with no test is not done.
 
-**Where it stands (2026-12-16): phases 1 and 3 are in, on branch `figy-auth`,
-and phase 2 is in as far as it has anything to attach to.**
+**Where it stands (2026-12-16): phases 1 to 4 are in, on branch `figy-auth`.**
 
-`src-tauri/src/vault/` is the database, its schema, its types, the code
-generator and the `otpauth://` reader — 54 tests over them, `cargo test --lib`
-at 1187 passing, clippy clean in the new files. The RFC 6238 and RFC 4226
-vectors both pass, which is the claim everything above this rests on.
+The vault is complete behind the boundary: database, schema, types, the code
+generator, the `otpauth://` reader, every query, and twenty commands registered
+in `lib.rs`. 76 tests over it, `cargo test --lib` at 1209 passing, clippy clean
+in the new files. The RFC 6238 and RFC 4226 vectors both pass, which is the
+claim everything above this rests on.
 
-Nothing in it is reachable from the window yet: no commands, no state
-registered, nothing on screen. Phase 4 is next.
+**Nothing is on screen.** No catalogue entry, no window, no store, no chord —
+the commands exist and no TypeScript calls them. That is phase 5.
 
 The order is chosen so that the thing which can lose someone's second factor is
 never the newest code in the tree. The vault is built before the window, and
@@ -86,33 +86,41 @@ free and therefore not optional.
 
 ## 4 · Queries and the IPC surface
 
-- [ ] `vault/queries.rs` — snapshot, create, update, delete (tombstone),
-      restore, reorder by fractional rank, move between collections, tags,
-      event log + prune
-- [ ] Collection delete: tombstones the collection **and its live entries** in
+- [x] `vault/queries.rs` — snapshot, create, update, delete (tombstone),
+      restore, reorder by fractional rank, move between collections, the event
+      log and its prune at 90 days
+- [x] Collection delete: tombstones the collection **and its live entries** in
       one transaction, writing a `collection_delete` event with their ids
-- [ ] Collection restore: puts back exactly the entries that event names, and
+- [x] Collection restore: puts back exactly the entries that event names, and
       nothing an entry-level delete had already taken down
-- [ ] Tests for both, and for a restore after the collection was emptied by
+- [x] Tests for both, and for a restore after the collection was emptied by
       hand first
-- [ ] The last collection cannot be deleted; renaming it is how you get rid of
+- [x] Restoring an entry brings its collection back too, so what is restored is
+      never somewhere invisible
+- [x] The last collection cannot be deleted; renaming it is how you get rid of
       *Personal*
-- [ ] HOTP advance in a transaction that commits **before** the code is returned
-- [ ] `commands/vault.rs`:
-      `vault_bootstrap`, `vault_codes`, `vault_collection_create`,
-      `vault_collection_update`, `vault_collection_delete`,
-      `vault_collection_restore`, `vault_collection_reorder`, `vault_add`,
-      `vault_add_uri`, `vault_update`, `vault_move`, `vault_delete`,
-      `vault_restore`, `vault_reorder`, `vault_hotp_advance`, `vault_reveal`
-- [ ] `vault_add` and `vault_add_uri` take a `collection_id` and refuse without
+- [x] HOTP advance in a transaction that commits **before** the code is returned
+- [x] `resync()` writes back where the token actually is, and leaves the counter
+      alone when it finds nothing
+- [x] `codes()` leaves out an entry it cannot generate rather than failing the
+      batch — one hand-edited row must not blank every card in the window
+- [x] `commands/vault.rs` — twenty commands, all `(async)` as the store's are:
+      `vault_bootstrap`, `vault_path`, the five `vault_collection_*` plus
+      `vault_collection_select`, `vault_add`, `vault_add_uri`, `vault_update`,
+      `vault_move`, `vault_reorder`, `vault_delete`, `vault_restore`,
+      `vault_codes`, `vault_used`, `vault_advance`, `vault_resync`,
+      `vault_reveal`
+- [x] `vault_add` and `vault_add_uri` take a `collection_id` and refuse without
       one — no server-side "put it somewhere sensible"
-- [ ] `vault_codes(ids)` returns `{ id, code, next_code, expires_at }` per
-      account, in one call
-- [ ] `vault_reveal` writes an `events` row every time, without exception
-- [ ] Register in `commands/mod.rs`, `lib.rs` (`manage` + handler list)
-- [ ] `hmac`, `sha1` and `data-encoding` in Cargo.toml, each with the comment
+- [x] `vault_codes(ids)` returns `{ id, code, next, expiresAt }` per entry, in
+      one call, with the clock read in Rust rather than sent by the webview
+- [x] `vault_reveal` writes an `events` row every time, without exception
+- [x] Register in `commands/mod.rs`, `lib.rs` (`manage` + handler list)
+- [x] `hmac`, `sha1` and `data-encoding` in Cargo.toml, each with the comment
       that says why it is there, as every other dependency in that file has.
       No crypto crate until phase 6, and then only for the export file
+- [ ] Tags: the table, the join and the read are in; nothing writes one yet.
+      With phase 5's rail, which is what would show them
 
 ## 5 · The window
 
