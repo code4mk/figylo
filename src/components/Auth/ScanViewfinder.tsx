@@ -16,11 +16,14 @@
  * back is text. In the one window whose job is holding secrets, that is worth
  * a second window.
  *
- * # The window hides itself to look
+ * # Figylo steps out of the picture to look
  *
- * A window is in the picture taken of the screen it is on, so the frame would
- * otherwise photograph its own border and the dimmed glass inside it. Rust
- * hides it, waits for the compositor, captures, and shows it again.
+ * A capture photographs what is in front of somebody, and this app is in
+ * front of them. So Rust hides every Figylo window for the moment of the
+ * capture — not just the frame, because the window *behind* the frame is the
+ * one covering the browser — waits for the compositor, captures, and puts
+ * back what was showing. Every other app is left exactly as it is, which is
+ * the point.
  */
 
 import { useEffect, useState } from "react";
@@ -113,7 +116,7 @@ export function ScanViewfinder() {
       </div>
 
       <div className="scan-frame-foot">
-        <span className="scan-frame-hint">Drag to move · drag an edge to resize</span>
+        <span className="scan-frame-hint">Drag to move · edges resize · stays on top</span>
         <button
           className="scan-frame-go"
           onClick={() => void look()}

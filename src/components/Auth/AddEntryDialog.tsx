@@ -333,8 +333,8 @@ export function AddEntryDialog({
             */}
             <p className="auth-field-hint">
               {framing
-                ? "Drag the frame over the QR code in your browser, then press Scan on it. Only what is inside the frame is read."
-                : "A frame floats over your browser; put it around the QR code and press Scan. Whole screen reads every code on every monitor instead. Either way the picture is examined and dropped inside the app — only what the QR says comes back. macOS will ask to allow screen recording the first time."}
+                ? "Switch to your browser — the frame stays on top, across desktops and full screen — put it around the QR code, and press Scan on it. Figylo's own windows step out of the picture, so only the app behind the frame is read."
+                : "A frame floats over everything on the machine — any app, any browser, any desktop. Put it around the QR code and press Scan. Whole screen reads every code on every monitor instead. Either way the picture is examined and dropped inside the app, and only what the QR says comes back. macOS will ask to allow screen recording the first time."}
             </p>
 
             {scanError && (

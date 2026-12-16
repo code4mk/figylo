@@ -723,29 +723,18 @@ pub fn vault_scan_region(
         .get_webview_window(SCAN_LABEL)
         .ok_or("The scanner is not open.")?;
 
-    /*
-      Hidden for the capture, because a window is in the picture taken of the
-      screen it is on — the viewfinder would photograph its own frame and the
-      dimmed glass inside it, and read nothing.
-
-      The sleep is the compositor's, not ours: `hide` returns when the window
-      is told to go, not when the screen has been redrawn without it. Without
-      the pause the capture catches the frame still there, which looks like a
-      QR code that will not read.
-    */
-    let _ = frame.hide();
-    std::thread::sleep(std::time::Duration::from_millis(120));
-
+    // Read before anything is hidden: a hidden window's geometry is not
+    // reliably its last on-screen geometry on every platform.
     let geometry = frame
         .outer_position()
         .and_then(|position| frame.outer_size().map(|size| (position, size)));
 
     let found = match geometry {
-        Ok((position, size)) => scan::region(position.x, position.y, size.width, size.height),
+        Ok((position, size)) => out_of_shot(&app, || {
+            scan::region(position.x, position.y, size.width, size.height)
+        }),
         Err(_) => Err("The scanner's position could not be read.".to_string()),
     };
-
-    let _ = frame.show();
 
     let found = found?;
     let described = describe(&app, &state, &found, "frame", collection_id)?;
@@ -761,7 +750,7 @@ pub fn vault_scan_screen(
     scans: State<'_, ScanState>,
     collection_id: String,
 ) -> VaultResult<Scanned> {
-    let found = scan::screen()?;
+    let found = out_of_shot(&app, scan::screen)?;
     let described = describe(&app, &state, &found, "screen", collection_id)?;
     scans.keep(found);
     Ok(described)
@@ -784,6 +773,55 @@ pub fn vault_scan_file(
     let described = describe(&app, &state, &found, &name, collection_id)?;
     scans.keep(found);
     Ok(described)
+}
+
+/// Runs a capture with every Figylo window off the screen.
+///
+/// # Why all of them, not just the frame
+///
+/// A capture photographs what is in front of the person, and Figylo is in
+/// front of them: the Add dialog they pressed the button in is sitting over
+/// the browser holding the QR. The frame hiding itself is not enough, because
+/// the window behind the frame is the one covering the code.
+///
+/// Clicking anything in the viewfinder also makes Figylo the active
+/// application, and macOS brings an activated app's windows forward as a
+/// group — so by the moment Scan is pressed, the main window may have risen
+/// over the browser even if it was behind it a second earlier.
+///
+/// So the screen is cleared of this app and nothing else. Every other app is
+/// left exactly as it is, which is the point: what gets read is the browser,
+/// the password manager, the terminal — whatever is actually showing the
+/// code.
+///
+/// Windows already hidden stay hidden; only what was showing is put back.
+fn out_of_shot<T>(app: &AppHandle, work: impl FnOnce() -> VaultResult<T>) -> VaultResult<T> {
+    let showing: Vec<_> = app
+        .webview_windows()
+        .into_values()
+        .filter(|window| window.is_visible().unwrap_or(false))
+        .collect();
+
+    for window in &showing {
+        let _ = window.hide();
+    }
+
+    /*
+      The compositor's pause, not ours. `hide` returns when the window has
+      been told to go, not when the screen has been drawn again without it,
+      and a capture taken too early catches the windows still there — which
+      looks exactly like a QR code that will not read.
+    */
+    std::thread::sleep(std::time::Duration::from_millis(140));
+
+    let outcome = work();
+
+    // Put back before the result is unwrapped: a capture that found nothing
+    // must not leave somebody's windows hidden on the way out.
+    for window in &showing {
+        let _ = window.show();
+    }
+    outcome
 }
 
 /// Turns decoded QR text into rows the window may see.
@@ -891,13 +929,59 @@ pub fn vault_scan_open(app: AppHandle) -> VaultResult<()> {
     .decorations(false)
     .transparent(true)
     .always_on_top(true)
+    /*
+      Over the whole machine, not over Figylo. Without this the frame lives on
+      the desktop it was born on: switch to the space holding the browser, or
+      to a full-screen Chrome, and the thing you are supposed to aim has
+      stayed behind. A viewfinder you cannot carry to the thing you are
+      pointing it at is not a viewfinder.
+    */
+    .visible_on_all_workspaces(true)
     .shadow(false)
     .skip_taskbar(true)
     .center()
     .build()
     .map_err(|_| "The scanner could not be opened.".to_string())?;
 
+    #[cfg(target_os = "macos")]
+    float_over_fullscreen(&app);
+
     Ok(())
+}
+
+/// Lets the frame sit over a full-screen app as well as an ordinary one.
+///
+/// Tauri's `visible_on_all_workspaces` sets `CanJoinAllSpaces` and stops
+/// there, which covers ordinary desktops and misses the case that matters
+/// most: a browser in full screen gets a Space of its own, and only a window
+/// marked `FullScreenAuxiliary` may float there. Without this the frame is
+/// usable over a windowed Chrome and invisible over a full-screen one, which
+/// is a confusing thing to hand somebody.
+///
+/// The two bits are added to whatever behaviour the window already has rather
+/// than replacing it, so nothing Tauri set is quietly dropped.
+#[cfg(target_os = "macos")]
+fn float_over_fullscreen(app: &AppHandle) {
+    use objc2::runtime::AnyObject;
+
+    const CAN_JOIN_ALL_SPACES: usize = 1 << 0;
+    const FULL_SCREEN_AUXILIARY: usize = 1 << 8;
+
+    let Some(frame) = app.get_webview_window(SCAN_LABEL) else {
+        return;
+    };
+    let Ok(handle) = frame.ns_window() else {
+        return;
+    };
+
+    let ns_window = handle as *mut AnyObject;
+    unsafe {
+        let behaviour: usize = objc2::msg_send![ns_window, collectionBehavior];
+        let _: () = objc2::msg_send![
+            ns_window,
+            setCollectionBehavior: behaviour | CAN_JOIN_ALL_SPACES | FULL_SCREEN_AUXILIARY
+        ];
+    }
 }
 
 /// Closes the viewfinder, if it is open.
