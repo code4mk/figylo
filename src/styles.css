@@ -22850,11 +22850,20 @@ a.figy-view-page-url:hover {
 
 /* ─── The welcome screen's picture ──────────────────────────────────────────
 
-   The picture is the whole backdrop; the page over it is the window's own
-   colour thinned, rather than a dark wash, so a light window stays light and
-   nothing on the page loses contrast against what happens to be in the
-   photograph. The cards are thinner still, which is what makes them read as
-   sitting on the picture rather than hiding it.
+   The picture is the whole backdrop, and barely veiled: the page over it is
+   the window's own colour thinned to a glaze — the window's own, rather than
+   a dark wash, so a light window stays light. The cards are glass over the
+   same picture, holding their shape by blurring what is behind them instead
+   of by covering it, which is the one way a card can be nearly transparent
+   and still have a line of text sit on it.
+
+   The seam between cards is drawn in the text colour rather than the border
+   token, because the border tokens are opaque: a slab of one behind glass is
+   a slab, not a hairline, and the picture stops at the edge of the grid.
+
+   Light over a dark photograph is the case that decides the numbers. Its
+   scrim is the page's own near-white, so thinning it as far as the dark one
+   leaves dark text standing on a photograph; it keeps more of itself.
    ──────────────────────────────────────────────────────────────────────────── */
 
 .services-wall {
@@ -22865,15 +22874,36 @@ a.figy-view-page-url:hover {
 }
 
 .services-wall-page {
-  background: rgb(var(--ft-bg-rgb) / 0.78);
+  background: rgb(var(--ft-bg-rgb) / 0.3);
+  /* For the headings and the footer, which have only the glaze under them. */
+  text-shadow: 0 1px 2px rgb(0 0 0 / 0.35);
+}
+
+.services-wall-page .services-grid {
+  background: rgb(var(--ft-text-rgb) / 0.12);
+  border-color: rgb(var(--ft-text-rgb) / 0.14);
 }
 
 .services-wall-page .services-card {
-  background: rgb(var(--ft-bg-rgb) / 0.6);
+  background: rgb(var(--ft-bg-rgb) / 0.26);
+  backdrop-filter: blur(16px) saturate(140%);
 }
 
 .services-wall-page .services-card:hover {
-  background: rgb(var(--ft-bg-rgb) / 0.82);
+  background: rgb(var(--ft-bg-rgb) / 0.46);
+}
+
+.light .services-wall-page {
+  background: rgb(var(--ft-bg-rgb) / 0.52);
+  text-shadow: 0 1px 2px rgb(255 255 255 / 0.5);
+}
+
+.light .services-wall-page .services-card {
+  background: rgb(var(--ft-bg-rgb) / 0.46);
+}
+
+.light .services-wall-page .services-card:hover {
+  background: rgb(var(--ft-bg-rgb) / 0.66);
 }
 
 /* The one in use, in its settings page. A strip rather than the whole

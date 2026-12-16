@@ -321,7 +321,7 @@ export function ServicesScreen({
         */}
         <div
           ref={gridRef}
-          className="grid grid-cols-1 gap-px overflow-hidden rounded-xl border border-ft-border-subtle bg-ft-border-subtle sm:grid-cols-2 lg:grid-cols-3"
+          className="services-grid grid grid-cols-1 gap-px overflow-hidden rounded-xl border border-ft-border-subtle bg-ft-border-subtle sm:grid-cols-2 lg:grid-cols-3"
         >
           {options.map((def) => {
             const isCurrent = def.id === current;
