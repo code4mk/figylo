@@ -34,6 +34,15 @@ import type {
   AuthSnapshot,
 } from "../types/auth";
 
+/**
+ * The pending clipboard wipe, if any.
+ *
+ * Module state rather than store state: it is a timer handle, nothing renders
+ * from it, and putting it in the store would make every copy a re-render of
+ * every card.
+ */
+let clipboardTimer: ReturnType<typeof setTimeout> | null = null;
+
 interface AuthState {
   ready: boolean;
   /** The last thing Rust refused, in its own words. Cleared on the next act. */
@@ -87,6 +96,17 @@ interface AuthState {
   moveEntry: (id: string, collectionId: string) => Promise<boolean>;
   deleteEntry: (id: string) => Promise<boolean>;
   restoreEntry: (id: string) => Promise<boolean>;
+  /**
+   * Puts an entry's code in the clipboard, and takes it back out later.
+   *
+   * Here rather than in the window because the command palette copies codes
+   * too, and the clearing, the "last used" write and the business of not
+   * wiping a clipboard somebody has since filled are one behaviour, not two
+   * copies of one behaviour.
+   *
+   * Resolves with the code, so a caller can show a tick — or `null` if there
+   * was nothing to copy or the clipboard refused.
+   */
   copyCode: (id: string) => Promise<string | null>;
   advance: (id: string) => Promise<boolean>;
   reveal: (id: string) => Promise<string | null>;
@@ -311,13 +331,57 @@ export const useAuthStore = create<AuthState>((set, get) => {
      * card already knows what it wants to do with the string.
      */
     copyCode: async (id) => {
-      const code = get().codes[id]?.code ?? null;
-      if (code) {
-        void vault.used(id).then(
-          () => get().hydrate(),
-          () => {}
-        );
+      /*
+        The cached code if the window has one, and a fresh one otherwise: the
+        palette copies entries that are not on screen and so were never in the
+        last tick.
+      */
+      let code = get().codes[id]?.code ?? null;
+      if (code === null) {
+        try {
+          const [fresh] = await vault.codes([id]);
+          code = fresh?.code ?? null;
+          if (fresh) set((state) => ({ codes: { ...state.codes, [id]: fresh } }));
+        } catch (error) {
+          set({ error: vault.message(error) });
+          return null;
+        }
       }
+      if (code === null) return null;
+
+      try {
+        await navigator.clipboard.writeText(code);
+      } catch {
+        // A webview that refuses the clipboard still shows the code on the
+        // card. Saying nothing beats a dialog about a permission nobody can
+        // grant from here.
+        return null;
+      }
+
+      void vault.used(id).then(
+        () => get().hydrate(),
+        () => {}
+      );
+
+      const after = get().preferences.clipboardSeconds;
+      if (after <= 0) return code;
+
+      if (clipboardTimer !== null) clearTimeout(clipboardTimer);
+      clipboardTimer = setTimeout(async () => {
+        try {
+          /*
+            Only if it is still ours. Wiping a clipboard somebody has since
+            filled with something they care about would be a far worse bug
+            than a code left lying in it.
+          */
+          if ((await navigator.clipboard.readText()) === code) {
+            await navigator.clipboard.writeText("");
+          }
+        } catch {
+          // Reading the clipboard can be refused where writing is not.
+        }
+      }, after * 1000);
+
       return code;
     },
 

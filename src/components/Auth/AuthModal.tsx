@@ -190,52 +190,15 @@ export function AuthModal({ visible: shown, onClose, docked = false }: AuthModal
 
   // ─── Copying ─────────────────────────────────────────────────────────────
 
-  const clipboardTimer = useRef<number | null>(null);
-
+  /* The copying itself is the store's, because the command palette does it
+     too; what is left here is the tick on the card. */
   const copy = useCallback(
     async (id: string) => {
-      const code = await store.getState().copyCode(id);
-      if (!code) return;
-
-      try {
-        await navigator.clipboard.writeText(code);
-      } catch {
-        // A webview that refuses the clipboard still shows the code; the
-        // person can read it. Saying nothing is better than a dialog about
-        // a permission they cannot grant from here.
-        return;
-      }
-
+      if (!(await store.getState().copyCode(id))) return;
       setCopied(id);
       window.setTimeout(() => setCopied((at) => (at === id ? null : at)), COPIED_MS);
-
-      const after = store.getState().preferences.clipboardSeconds;
-      if (after <= 0) return;
-
-      /*
-        Clear it later, but only if it is still ours: wiping a clipboard
-        somebody has since filled with something they care about would be a
-        far worse bug than a code left lying in it.
-      */
-      if (clipboardTimer.current) window.clearTimeout(clipboardTimer.current);
-      clipboardTimer.current = window.setTimeout(async () => {
-        try {
-          if ((await navigator.clipboard.readText()) === code) {
-            await navigator.clipboard.writeText("");
-          }
-        } catch {
-          // Reading the clipboard can be refused even where writing is not.
-        }
-      }, after * 1000);
     },
     [store]
-  );
-
-  useEffect(
-    () => () => {
-      if (clipboardTimer.current) window.clearTimeout(clipboardTimer.current);
-    },
-    []
   );
 
   // ─── Keyboard ────────────────────────────────────────────────────────────

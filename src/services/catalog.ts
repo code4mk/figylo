@@ -173,7 +173,7 @@ export const SERVICES: ServiceDef[] = [
     accent: "#fbbf24",
     icon: ShieldCheck,
     shortcut: "otp",
-    badge: "Preview",
+    badge: "New",
     available: true,
   },
   {

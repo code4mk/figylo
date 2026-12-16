@@ -8,6 +8,8 @@ import { SystemMonitor } from "../Terminal/SystemMonitor";
 import { BrowserModal } from "../Browser/BrowserModal";
 import { OverlayBoundary } from "../Overlay/OverlayBoundary";
 import { useDrawingStore } from "../../stores/drawingStore";
+import { useAuthStore } from "../../stores/authStore";
+import { title as otpTitle } from "../../services/auth/format";
 import { CommandPalette } from "../CommandPalette/CommandPalette";
 import { Settings, type SettingsScope } from "../Settings/Settings";
 import { UpdateModal } from "../Updates/UpdateModal";
@@ -119,6 +121,8 @@ interface TabInstance {
 
 export function AppShell() {
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  /** The vault's entries, for the palette's "Copy code for…". */
+  const otpEntries = useAuthStore((s) => s.entries);
   const [settingsOpen, setSettingsOpen] = useState(false);
   /**
    * Whose settings are open: the app's, or the service's that asked.
@@ -585,6 +589,19 @@ export function AppShell() {
   useEffect(() => {
     if (authOpen) setAuthMounted(true);
   }, [authOpen]);
+
+  /*
+    Reading the vault when the palette opens, so "Copy code for…" is there the
+    first time rather than only after the window has been opened once.
+
+    On opening the palette and not at startup: it is one SQLite read, but it
+    is a read of the file holding every second factor, and it should happen
+    because somebody asked for something rather than because the app launched.
+    `hydrate` is idempotent, so reopening the palette costs a snapshot.
+  */
+  useEffect(() => {
+    if (commandPaletteOpen) void useAuthStore.getState().hydrate();
+  }, [commandPaletteOpen]);
 
   /**
    * Read by the ⌘W listener, which is registered once and must not be torn
@@ -1272,6 +1289,21 @@ export function AppShell() {
         void useDrawingStore.getState().create();
       },
     },
+    /*
+      A code without opening the window: ⌘K, three letters of the issuer,
+      Enter. That is the sequence this whole service exists to shorten, and
+      making somebody open a window first to reach it would put the window
+      back in the way.
+
+      Named "Copy code for X" rather than just X so the palette still reads as
+      a list of actions — and so typing an issuer's name finds it without
+      every account outranking the commands above.
+    */
+    ...otpEntries.map((entry) => ({
+      id: `otp-${entry.id}`,
+      label: `Copy code for ${otpTitle(entry)}`,
+      action: () => void useAuthStore.getState().copyCode(entry.id),
+    })),
     { id: "monitor", label: "System Monitor", shortcut: keys(SHORTCUTS.monitor), action: () => setMonitorOpen(true) },
     { id: "settings", label: "Settings", shortcut: keys(SHORTCUTS.settings), action: () => openSettings() },
     { id: "check-updates", label: "Check for Updates", action: handleOpenUpdates },

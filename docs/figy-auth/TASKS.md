@@ -3,20 +3,25 @@
 The design in [`README.md`](./README.md), in build order. Checked means written
 **and tested**; a task with no test is not done.
 
-**Where it stands (2026-12-16): phases 1 to 7 are in, on branch `figy-auth`.**
+**Where it stands (2026-12-16): phases 1 to 8 are in, on branch `figy-auth`.**
 
-Figy Auth is the eighth service and opens on `⌘⇧O`. A rail of clients, a grid
-of codes, type-to-search across every collection, trash and restore. Accounts
-come in from Google Authenticator, Aegis, 2FAS, Bitwarden or a pasted link,
-and go out as an encrypted backup, a QR for a phone, or — behind a typed word
-— plain links. Codes cover themselves, the clipboard empties itself, drifted
-counters can be found again, and a Settings pane says in as many words what
-plain storage means. `cargo test --lib` is 1248 passing, `npm test` passes,
-`tsc` is clean and clippy is quiet across `vault/`.
+Figy Auth is the eighth service, opens on `⌘⇧O`, and no longer wears a
+`Preview` badge. A rail of clients, a grid of codes, type-to-search across
+every collection, and `⌘K` → three letters → Enter when the window is not even
+open. Accounts come in from Google Authenticator, Aegis, 2FAS, Bitwarden or a
+pasted link, and go out as an encrypted backup, a QR for a phone, or — behind
+a typed word — plain links. Codes cover themselves, the clipboard empties
+itself, drifted counters can be found again, and the Settings pane says in as
+many words what plain storage means.
 
-What is **not** there: phase 8 — the command palette, `{{otp:name}}` in Figy
-Man, inserting a code into the browser, and the marketing site. The `Preview`
-badge comes off at the end of that.
+`cargo test --lib` is 1248 passing, `npm test` passes, `tsc` is clean in both
+the app and the site, and clippy is quiet across `vault/`.
+
+Two phase-8 items were **dropped rather than deferred**, at the user's
+direction: `{{otp:name}}` in Figy Man, and inserting a code into the browser
+pane. Neither Figy Man nor Figy Browser reaches into the vault.
+
+What is left is phase 9, all of which is gated on somebody wanting it.
 
 The order is chosen so that the thing which can lose someone's second factor is
 never the newest code in the tree. The vault is built before the window, and
@@ -246,14 +251,31 @@ disk.
 
 ## 8 · Earning its place in this app
 
-- [ ] Command palette: Open Figy Auth, and Copy code for… across every
-      collection
-- [ ] `{{otp:name}}` resolved in Figy Man's send path, opt-in per collection
-- [ ] "Insert code" into the focused field of the browser pane — triggered by
-      the user, never automatic
-- [ ] `frontend/lib/services.ts` and `frontend/app/page.tsx`, when it ships
-- [ ] Drop the `Preview` badge once phase 6 is in — a vault you cannot export
-      is a vault in preview
+- [x] Command palette: Open Figy Auth, and **Copy code for…** across every
+      collection. ⌘K, three letters of the issuer, Enter — without opening the
+      window at all, which is the sequence this service exists to shorten
+- [x] The vault is read when the palette opens, not at startup: one SQLite
+      read, of the file holding every second factor, and it happens because
+      somebody asked rather than because the app launched
+- [x] The clipboard path moved into the store, so the palette and the window
+      copy by one route rather than two — including the clearing and the
+      not-wiping-a-clipboard-somebody-has-since-filled
+- [x] `frontend/lib/services.ts`, its screenshots, the home page showcase, and
+      every "seven services" on the site
+- [x] The `Preview` badge is off. A vault you can back up, export and walk
+      away from is not in preview
+- [ ] `{{otp:name}}` in Figy Man's send path. **Dropped at the user's
+      direction**, not deferred: nothing in Figy Man or Figy Browser is to
+      reach into the vault. The seam exists if that is ever revisited —
+      `executeRequest` already unshifts a scope before resolution, and the
+      template grammar already accepts a colon in a name
+- [ ] "Insert code" into the browser pane's focused field. Same direction, and
+      it would have meant a new command that runs script in a page you have
+      open. Copying a code and pasting it is two keystrokes and already works
+
+`README.md` and `docs/figylo-rebrand.md` in `frontend/` still say seven
+services. Both are documentation, and this plan does not edit documentation
+without being asked.
 
 ## 9 · Gated on someone wanting it
 
