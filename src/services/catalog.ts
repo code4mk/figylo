@@ -3,6 +3,7 @@ import {
   Globe,
   PenLine,
   Send,
+  ShieldCheck,
   Sparkles,
   Terminal as TerminalIcon,
   Wand2,
@@ -46,7 +47,8 @@ export type ServiceId =
   | "figy-code-editor"
   | "figy-man"
   | "figy-drawing"
-  | "figy-browser";
+  | "figy-browser"
+  | "figy-auth";
 
 export interface ServiceDef {
   id: ServiceId;
@@ -160,6 +162,18 @@ export const SERVICES: ServiceDef[] = [
     icon: PenLine,
     shortcut: "drawing",
     badge: "New",
+    available: true,
+  },
+  {
+    id: "figy-auth",
+    name: "Figy Auth",
+    short: "Auth",
+    tagline:
+      "Two-factor codes for every client you work for, in a vault of your own rather than on a phone face down beside the keyboard.",
+    accent: "#fbbf24",
+    icon: ShieldCheck,
+    shortcut: "otp",
+    badge: "Preview",
     available: true,
   },
   {

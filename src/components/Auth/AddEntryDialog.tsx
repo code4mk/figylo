@@ -1,0 +1,282 @@
+/**
+ * Enrolling an account.
+ *
+ * Two ways in, and the first is the one nearly everybody uses: paste the
+ * `otpauth://` link a site's QR code encodes. Typing the fields by hand is for
+ * the sites that print a secret and no link.
+ *
+ * Which collection it joins is asked here and is not guessable: an entry
+ * belongs to a client, and a dialog that quietly picked one would be the
+ * beginning of a vault nobody can navigate.
+ *
+ * The controls are `FigyFields`' — the same `Field`, `Select` and `Toggle`
+ * the two settings screens are built from. A dialog with its own text boxes
+ * is a second design to keep in step, and this one has nothing to say that
+ * those cannot.
+ */
+
+import { useEffect, useState } from "react";
+import { Field, Select, type Choice } from "../FigyCode/FigyFields";
+import type { AuthAlgorithm, AuthCollection, AuthKind } from "../../types/auth";
+
+export interface AddEntryDialogProps {
+  collections: AuthCollection[];
+  /** Where the window is now — the collection this opens on. */
+  defaultCollection: string;
+  error: string | null;
+  onAddUri: (collectionId: string, uri: string) => Promise<boolean>;
+  onAddFields: (entry: {
+    collectionId: string;
+    issuer: string;
+    label: string;
+    kind: AuthKind;
+    secret: string;
+    algorithm: AuthAlgorithm;
+    digits: number;
+    period: number;
+    counter: number;
+    notes: string;
+  }) => Promise<boolean>;
+  onClose: () => void;
+}
+
+const KINDS: Choice<AuthKind>[] = [
+  { value: "totp", label: "Time-based", hint: "Changes every 30 seconds" },
+  { value: "hotp", label: "Counter-based", hint: "Changes when you ask" },
+];
+
+const ALGORITHMS: Choice<AuthAlgorithm>[] = [
+  { value: "SHA1", label: "SHA-1", hint: "What almost every site uses" },
+  { value: "SHA256", label: "SHA-256" },
+  { value: "SHA512", label: "SHA-512" },
+];
+
+const DIGITS: Choice<string>[] = [
+  { value: "6", label: "6 digits" },
+  { value: "7", label: "7 digits" },
+  { value: "8", label: "8 digits" },
+];
+
+export function AddEntryDialog({
+  collections,
+  defaultCollection,
+  error,
+  onAddUri,
+  onAddFields,
+  onClose,
+}: AddEntryDialogProps) {
+  const [mode, setMode] = useState<"link" | "fields">("link");
+  const [collectionId, setCollectionId] = useState(
+    collections.some((c) => c.id === defaultCollection)
+      ? defaultCollection
+      : (collections[0]?.id ?? "")
+  );
+  const [uri, setUri] = useState("");
+  const [issuer, setIssuer] = useState("");
+  const [label, setLabel] = useState("");
+  const [secret, setSecret] = useState("");
+  const [kind, setKind] = useState<AuthKind>("totp");
+  const [algorithm, setAlgorithm] = useState<AuthAlgorithm>("SHA1");
+  const [digits, setDigits] = useState("6");
+  const [period, setPeriod] = useState("30");
+  const [advanced, setAdvanced] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  /* A link pasted into the field is almost always the whole gesture, so it
+     takes focus the moment the dialog opens. */
+  useEffect(() => {
+    const field = document.getElementById("auth-add-link");
+    if (field instanceof HTMLElement) field.focus();
+  }, [mode]);
+
+  const ready =
+    collectionId !== "" &&
+    (mode === "link"
+      ? uri.trim().length > 0
+      : secret.trim().length > 0 && (label.trim() !== "" || issuer.trim() !== ""));
+
+  async function submit() {
+    if (!ready || busy) return;
+    setBusy(true);
+    const done =
+      mode === "link"
+        ? await onAddUri(collectionId, uri.trim())
+        : await onAddFields({
+            collectionId,
+            issuer: issuer.trim(),
+            label: label.trim(),
+            kind,
+            secret: secret.trim(),
+            algorithm,
+            digits: Number(digits),
+            period: Number(period),
+            counter: 0,
+            notes: "",
+          });
+    setBusy(false);
+    if (done) onClose();
+  }
+
+  const collectionChoices: Choice<string>[] = collections.map((collection) => ({
+    value: collection.id,
+    label: collection.name,
+    hint: collection.count === 0 ? "Empty" : `${collection.count} already`,
+  }));
+
+  return (
+    <div className="auth-dialog-scrim" onMouseDown={onClose}>
+      <div
+        className="auth-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Add an account"
+        onMouseDown={(e) => e.stopPropagation()}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            e.stopPropagation();
+            onClose();
+          }
+          if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void submit();
+        }}
+      >
+        <h2 className="auth-dialog-title">Add an account</h2>
+
+        <div className="auth-tabs" role="tablist">
+          <button
+            role="tab"
+            aria-selected={mode === "link"}
+            className={`auth-tab ${mode === "link" ? "on" : ""}`}
+            onClick={() => setMode("link")}
+          >
+            Paste a link
+          </button>
+          <button
+            role="tab"
+            aria-selected={mode === "fields"}
+            className={`auth-tab ${mode === "fields" ? "on" : ""}`}
+            onClick={() => setMode("fields")}
+          >
+            Type it in
+          </button>
+        </div>
+
+        <div className="auth-dialog-row">
+          <span className="auth-dialog-row-label">Collection</span>
+          <Select
+            value={collectionId}
+            options={collectionChoices}
+            onChange={setCollectionId}
+            ariaLabel="Which collection this account joins"
+          />
+        </div>
+
+        {mode === "link" ? (
+          <label className="auth-field">
+            <span className="auth-field-label">Setup link</span>
+            <textarea
+              id="auth-add-link"
+              className="auth-area"
+              value={uri}
+              onChange={(e) => setUri(e.target.value)}
+              placeholder="otpauth://totp/GitHub:you@example.com?secret=…"
+              spellCheck={false}
+              rows={3}
+            />
+            <span className="auth-field-hint">
+              Most sites show this under the QR code, as “enter this code
+              manually” or “can’t scan?”.
+            </span>
+          </label>
+        ) : (
+          <>
+            <Field
+              label="Issuer"
+              value={issuer}
+              onChange={setIssuer}
+              placeholder="GitHub"
+            />
+            <Field
+              label="Account"
+              value={label}
+              onChange={setLabel}
+              placeholder="you@example.com"
+            />
+            <Field
+              label="Secret"
+              value={secret}
+              onChange={setSecret}
+              placeholder="JBSW Y3DP EHPK 3PXP"
+              note="Spaces and capitals do not matter."
+            />
+
+            <button
+              className="auth-disclosure"
+              onClick={() => setAdvanced((on) => !on)}
+              aria-expanded={advanced}
+            >
+              {advanced ? "Hide" : "Show"} advanced settings
+            </button>
+
+            {/*
+              Behind a disclosure because the issuer decides these, not the
+              person enrolling: changing one without being told to is how an
+              account enrols and then never works.
+            */}
+            {advanced && (
+              <>
+                <div className="auth-dialog-row">
+                  <span className="auth-dialog-row-label">Type</span>
+                  <Select value={kind} options={KINDS} onChange={setKind} />
+                </div>
+                <div className="auth-dialog-row">
+                  <span className="auth-dialog-row-label">Algorithm</span>
+                  <Select
+                    value={algorithm}
+                    options={ALGORITHMS}
+                    onChange={setAlgorithm}
+                  />
+                </div>
+                <div className="auth-dialog-row">
+                  <span className="auth-dialog-row-label">Code length</span>
+                  <Select value={digits} options={DIGITS} onChange={setDigits} />
+                </div>
+                {kind === "totp" && (
+                  <div className="auth-dialog-row">
+                    <span className="auth-dialog-row-label">Changes every</span>
+                    <Select
+                      value={period}
+                      options={[
+                        { value: "30", label: "30 seconds" },
+                        { value: "60", label: "60 seconds" },
+                      ]}
+                      onChange={setPeriod}
+                    />
+                  </div>
+                )}
+              </>
+            )}
+          </>
+        )}
+
+        {error && (
+          <p className="auth-dialog-error" role="alert">
+            {error}
+          </p>
+        )}
+
+        <div className="auth-dialog-actions">
+          <button className="auth-btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button
+            className="auth-btn primary"
+            onClick={() => void submit()}
+            disabled={!ready || busy}
+          >
+            {busy ? "Adding…" : "Add"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -22,6 +22,7 @@ pub const MENU_CLAUDE: &str = "shell_claude";
 pub const MENU_FIGY_CODE: &str = "shell_figy_code";
 pub const MENU_DRAWING: &str = "shell_drawing";
 pub const MENU_API: &str = "shell_api";
+pub const MENU_AUTH: &str = "shell_auth";
 pub const MENU_MONITOR: &str = "shell_monitor";
 pub const MENU_SETTINGS: &str = "shell_settings";
 pub const MENU_TOGGLE_THEME: &str = "shell_toggle_theme";
@@ -45,6 +46,7 @@ const EVENT_CLAUDE: &str = "menu://claude";
 const EVENT_FIGY_CODE: &str = "menu://figy-code";
 const EVENT_DRAWING: &str = "menu://drawing";
 const EVENT_API: &str = "menu://api";
+const EVENT_AUTH: &str = "menu://auth";
 const EVENT_MONITOR: &str = "menu://monitor";
 const EVENT_SETTINGS: &str = "menu://settings";
 const EVENT_TOGGLE_THEME: &str = "menu://toggle-theme";
@@ -199,6 +201,13 @@ pub fn build_app_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         true,
         accel("CmdOrCtrl+Shift+H", "Ctrl+Shift+H"),
     )?;
+    let auth = MenuItem::with_id(
+        app,
+        MENU_AUTH,
+        label("Figy Auth", "Ctrl+Shift+O"),
+        true,
+        accel("CmdOrCtrl+Shift+O", "Ctrl+Shift+O"),
+    )?;
     let monitor = MenuItem::with_id(
         app,
         MENU_MONITOR,
@@ -308,6 +317,7 @@ pub fn build_app_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
             &figy_code,
             &drawing,
             &api,
+            &auth,
             &sep1,
             &monitor,
             &toggle_theme,
@@ -535,6 +545,7 @@ pub fn handle_menu_event(app: &AppHandle, event: MenuEvent) {
         MENU_FIGY_CODE => emit_focused(app, EVENT_FIGY_CODE),
         MENU_DRAWING => emit_focused(app, EVENT_DRAWING),
         MENU_API => emit_focused(app, EVENT_API),
+        MENU_AUTH => emit_focused(app, EVENT_AUTH),
         MENU_MONITOR => emit_focused(app, EVENT_MONITOR),
         MENU_SETTINGS => emit_focused(app, EVENT_SETTINGS),
         MENU_TOGGLE_THEME => emit_focused(app, EVENT_TOGGLE_THEME),

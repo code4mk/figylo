@@ -95,6 +95,9 @@ const DrawingModal = lazy(() =>
 const ApiModal = lazy(() =>
   import("../Api/ApiModal").then((module) => ({ default: module.ApiModal }))
 );
+const AuthModal = lazy(() =>
+  import("../Auth/AuthModal").then((module) => ({ default: module.AuthModal }))
+);
 
 /**
  * ⌘1-9 / Ctrl+1-9 jumps to a tab by position. It lives here rather than in the
@@ -156,6 +159,10 @@ export function AppShell() {
   const [apiOpen, setApiOpen] = useState(false);
   /** Latches on the first open, so a request in progress survives closing. */
   const [apiMounted, setApiMounted] = useState(false);
+  const [authOpen, setAuthOpen] = useState(false);
+  /** Latches on the first open; the vault then stays open and its timer with
+   * it, so reopening does not re-run every HMAC. */
+  const [authMounted, setAuthMounted] = useState(false);
   /** Counts the ⌘W presses handed to the Claude window. */
   const [claudeCloseTab, setClaudeCloseTab] = useState(0);
   /** Conversations with a live process, reported by the Claude window. */
@@ -575,6 +582,10 @@ export function AppShell() {
     if (apiOpen) setApiMounted(true);
   }, [apiOpen]);
 
+  useEffect(() => {
+    if (authOpen) setAuthMounted(true);
+  }, [authOpen]);
+
   /**
    * Read by the ⌘W listener, which is registered once and must not be torn
    * down and rebuilt every time the editor is toggled.
@@ -630,6 +641,9 @@ export function AppShell() {
         break;
       case "figy-drawing":
         setDrawingOpen(open);
+        break;
+      case "figy-auth":
+        setAuthOpen(open);
         break;
     }
   }, []);
@@ -702,6 +716,7 @@ export function AppShell() {
       "figy-harness": figyOpen,
       "figy-man": apiOpen,
       "figy-drawing": drawingOpen,
+      "figy-auth": authOpen,
     };
     setMinimized((ids) => {
       const next = ids.filter((id) => !open[id] && id !== storedBase);
@@ -715,6 +730,7 @@ export function AppShell() {
     figyOpen,
     apiOpen,
     drawingOpen,
+    authOpen,
     storedBase,
   ]);
 
@@ -866,6 +882,20 @@ export function AppShell() {
     if (apiOpenRef.current) closeApi();
     else setApiOpen(true);
   }, [closeApi]);
+
+  /** Read by the shortcut and menu handlers, which are registered once. */
+  const authOpenRef = useRef(authOpen);
+  authOpenRef.current = authOpen;
+
+  const closeAuth = useCallback(() => {
+    setAuthOpen(false);
+    focusActivePane();
+  }, [focusActivePane]);
+
+  const toggleAuth = useCallback(() => {
+    if (authOpenRef.current) closeAuth();
+    else setAuthOpen(true);
+  }, [closeAuth]);
 
   /** The editor's undo/redo, while it is mounted and holding the keyboard. */
   /** The editor's handler for the chords the native menu owns; see `runMenuChord`. */
@@ -1024,6 +1054,7 @@ export function AppShell() {
       listenToSelf("menu://figy-code", () => toggleFigy()),
       listenToSelf("menu://drawing", () => toggleDrawing()),
       listenToSelf("menu://api", () => toggleApi()),
+      listenToSelf("menu://auth", () => toggleAuth()),
       listenToSelf("menu://monitor", () => setMonitorOpen((open) => !open)),
       listenToSelf("menu://settings", () => openSettings()),
       listenToSelf("menu://toggle-theme", () => toggleTheme()),
@@ -1069,6 +1100,7 @@ export function AppShell() {
     toggleFigy,
     toggleDrawing,
     toggleApi,
+    toggleAuth,
     runMenuChord,
   ]);
 
@@ -1128,6 +1160,9 @@ export function AppShell() {
       } else if (matches(e, SHORTCUTS.api)) {
         e.preventDefault();
         toggleApi();
+      } else if (matches(e, SHORTCUTS.otp)) {
+        e.preventDefault();
+        toggleAuth();
       } else if (matches(e, SHORTCUTS.splitDown)) {
         e.preventDefault();
         handleSplitPane("vertical");
@@ -1151,7 +1186,7 @@ export function AppShell() {
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [handleNewTab, handleNewTabInSameDir, handleClosePane, handleClearTerminal, switchToNextTab, switchToPreviousTab, handleSplitPane, handleSwitchTab, tabs, toggleTheme, toggleTerminal, toggleEditor, toggleClaude, toggleFigy, toggleDrawing, toggleApi]);
+  }, [handleNewTab, handleNewTabInSameDir, handleClosePane, handleClearTerminal, switchToNextTab, switchToPreviousTab, handleSplitPane, handleSwitchTab, tabs, toggleTheme, toggleTerminal, toggleEditor, toggleClaude, toggleFigy, toggleDrawing, toggleApi, toggleAuth]);
 
   const activeTab = tabs.find((t) => t.id === activeTabId);
 
@@ -1224,6 +1259,9 @@ export function AppShell() {
     ...(baseId !== "figy-man"
       ? [{ id: "api", label: "Open Figy Man", shortcut: keys(SHORTCUTS.api), action: () => setApiOpen(true) }]
       : []),
+    ...(baseId !== "figy-auth"
+      ? [{ id: "auth", label: "Open Figy Auth", shortcut: keys(SHORTCUTS.otp), action: () => setAuthOpen(true) }]
+      : []),
     {
       id: "drawing-new",
       label: "New Drawing",
@@ -1250,6 +1288,7 @@ export function AppShell() {
         ["figy-harness", figyOpen],
         ["figy-man", apiOpen],
         ["figy-drawing", drawingOpen],
+        ["figy-auth", authOpen],
       ] as const
     )
       .filter(([, open]) => open)
@@ -1461,6 +1500,17 @@ export function AppShell() {
               visible={windowVisible("figy-man", apiOpen)}
               docked={baseId === "figy-man"}
               onClose={closeApi}
+            />
+          </Suspense>
+        </OverlayBoundary>
+      )}
+      {(authMounted || baseId === "figy-auth") && (
+        <OverlayBoundary label="Figy Auth" onDismiss={closeAuth}>
+          <Suspense fallback={null}>
+            <AuthModal
+              visible={windowVisible("figy-auth", authOpen)}
+              docked={baseId === "figy-auth"}
+              onClose={closeAuth}
             />
           </Suspense>
         </OverlayBoundary>

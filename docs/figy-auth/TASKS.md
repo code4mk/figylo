@@ -3,16 +3,16 @@
 The design in [`README.md`](./README.md), in build order. Checked means written
 **and tested**; a task with no test is not done.
 
-**Where it stands (2026-12-16): phases 1 to 4 are in, on branch `figy-auth`.**
+**Where it stands (2026-12-16): phases 1 to 5 are in, on branch `figy-auth`.**
 
-The vault is complete behind the boundary: database, schema, types, the code
-generator, the `otpauth://` reader, every query, and twenty commands registered
-in `lib.rs`. 76 tests over it, `cargo test --lib` at 1209 passing, clippy clean
-in the new files. The RFC 6238 and RFC 4226 vectors both pass, which is the
-claim everything above this rests on.
+Figy Auth is the eighth service and opens on `⌘⇧O`. A rail of clients, a grid
+of codes, type-to-search across every collection, add by pasted link or by
+hand, trash and restore. `cargo test --lib` is 1209 passing, `npm test` passes
+with 22 more over the ticker and the list, and `tsc` is clean.
 
-**Nothing is on screen.** No catalogue entry, no window, no store, no chord —
-the commands exist and no TypeScript calls them. That is phase 5.
+What is **not** there: import from other authenticators, any export at all,
+and the Settings pane. Which means a vault here cannot yet be backed up —
+hence the `Preview` badge, and hence phase 6 next.
 
 The order is chosen so that the thing which can lose someone's second factor is
 never the newest code in the tree. The vault is built before the window, and
@@ -124,37 +124,57 @@ free and therefore not optional.
 
 ## 5 · The window
 
-- [ ] `catalog.ts` entry and the `ServiceId` union
-- [ ] `shortcuts.ts` — `otp`, `⌘⇧O` / `Ctrl+Shift+O`
-- [ ] `menu.rs` — label and accelerator beside the other seven
-- [ ] `AppShell.tsx` — the seven touch points listed in §6.1
-- [ ] `services/auth/client.ts` — typed wrappers, one per command
-- [ ] `stores/authStore.ts` — collections, entries, the selected rail row,
-      search
-- [ ] The selected collection remembered in `meta`, so the window reopens where
-      it was left
-- [ ] `services/auth/ticker.ts` — one timer per distinct period, rollover
-      scheduled from `expires_at`, re-sync after a system-clock jump
-- [ ] Ticker tests: a boundary crossing, a clock jumped forward, a clock jumped
-      back, a tab that was backgrounded for an hour
-- [ ] `AuthRail`: the collections with their counts and accents, then All,
-      Pinned, tags, Trash
-- [ ] `CollectionDialog`: new and edit — name, description, accent
-- [ ] Collections reordered by dragging in the rail
-- [ ] `AuthModal` + `AuthList` + `AuthCard`: the selected collection's entries,
-      code, countdown ring, click to copy, amber in the last five seconds
-- [ ] The empty state: *Personal*, and one card that adds the first account
-- [ ] Type-to-search across every collection, `Enter` copying the top match,
+- [x] `catalog.ts` entry and the `ServiceId` union
+- [x] `shortcuts.ts` — `otp`, `⌘⇧O` / `Ctrl+Shift+O`
+- [x] `menu.rs` — label and accelerator beside the other seven, and the
+      `menu://auth` event the shell listens for
+- [x] `AppShell.tsx` — the seven touch points in §6.1, plus the lazy import
+      and the chord
+- [x] `types/auth.ts` — one type per `serde` struct, and no secret in any
+- [x] `services/auth/client.ts` — typed wrappers, one per command
+- [x] `stores/authStore.ts` — collections, entries, trash, the selected rail
+      row, search, codes. Writes are **not** optimistic: Rust can refuse a
+      duplicate, the last collection, an entry already gone, and a list that
+      moved before the refusal arrived would have to be put back
+- [x] `services/auth/ticker.ts` — one timer for every card, scheduled from the
+      soonest expiry rather than run once a second
+- [x] Ticker tests: a boundary crossing, a clock jumped forward, a clock jumped
+      back, a window hidden for an hour. The floor on the delay is the one that
+      matters — without it a laptop waking up asks for codes as fast as the IPC
+      will carry it
+- [x] `services/auth/format.ts` and its tests — what is on screen, in what
+      order, and how each card reads
+- [x] `AuthRail`: the collections with their counts and accents, then All,
+      Pinned, Trash
+- [x] `CollectionDialog`: new and edit — name, note, colour — and the delete
+      that says how many accounts go with it
+- [x] Collections reordered by dragging in the rail, through `between()` from
+      the API client's tested rank module
+- [x] `AuthModal` + `AuthCard`: the selected collection's entries, the code
+      drawn larger than anything else, a countdown ring, click anywhere to
+      copy, amber in the last five seconds with the next code offered
+- [x] The empty state, and the one sentence about what plain storage means
+- [x] Type-to-search across every collection, `Enter` copying the top match,
       out-of-collection matches labelled with where they live
-- [ ] Drag an entry onto a rail collection to move it; the same move in
-      `AccountPane` for keyboards
-- [ ] Codes hidden until revealed, with the setting that changes the default
-- [ ] Trash: entries under the collection they came from, restore for both
+- [x] Drag an entry onto a rail collection to move it; the same move in
+      `EntryDialog` for keyboards
+- [x] Codes hidden until revealed, with the setting that changes the default —
+      in `localStorage`, read before the database opens, so a first paint never
+      flashes every code at a shared office
+- [x] Trash: entries under the collection they came from, restore for both
+- [x] The selected collection remembered in `meta`, so the window reopens there
+- [x] The dialogs are built from `FigyFields` — the same `Field`, `Select` and
+      `Toggle` the settings screens use, never a native `<select>`
+- [ ] A separate `AuthList`. The grid is twenty lines inside `AuthModal` and a
+      component that only maps an array would be a file to open on the way to
+      the one that matters. Split it when it earns the split
 
 ## 6 · In and out — before this is pretty
 
-- [ ] Add by pasted `otpauth://` URI, into the chosen collection
-- [ ] Add by hand, advanced fields behind a disclosure
+- [x] Add by pasted `otpauth://` URI, into the chosen collection — brought
+      forward from this phase, because a window nothing can be added to cannot
+      be tried at all
+- [x] Add by hand, advanced fields behind a disclosure
 - [ ] Every import picks its destination collection first, offering a new one
       named after the source
 - [ ] `vault/import.rs` — `otpauth-migration://` payload, varints decoded by

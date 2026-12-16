@@ -21700,3 +21700,684 @@ a.figy-view-page-url:hover {
   background: rgba(255, 255, 255, 0.92);
   border-color: #d8dee4;
 }
+
+/* ────────────────────────────────────────────────────────────────────────────
+   Figy Auth
+
+   The vault window: a rail of clients, a grid of cards, and on each card one
+   code drawn larger than anything else on screen — because the code is the
+   only thing anybody opened this window for.
+
+   The frame is `.service-window`, which all eight wear, and the header is
+   44px to match the other seven by agreement rather than by inheritance. The
+   controls inside dialogs are `figy-` figures from `FigyFields`, so the forms
+   here are the same forms the settings screens draw.
+
+   Everything reads from the `--ft-*` tokens; light mode is the one block at
+   the end.
+   ──────────────────────────────────────────────────────────────────────────── */
+
+.auth-modal {
+  position: relative;
+  background: var(--ft-bg);
+  isolation: isolate;
+}
+
+.auth-header {
+  position: relative;
+  z-index: 3;
+  height: 44px;
+  flex-shrink: 0;
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.05),
+    rgba(255, 255, 255, 0.012)
+  );
+  border-bottom: 1px solid var(--ft-border-subtle);
+}
+
+.auth-header-crumb {
+  font-size: 11.5px;
+  color: var(--ft-text-secondary);
+  min-width: 0;
+}
+
+.auth-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+/* ─── The rail ─────────────────────────────────────────────────────────── */
+
+.auth-rail {
+  width: 176px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--ft-border-subtle);
+  background: rgba(0, 0, 0, 0.12);
+  padding: 6px 0;
+}
+
+.auth-rail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 8px 6px 10px;
+}
+
+.auth-rail-title {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ft-text-muted);
+}
+
+.auth-rail-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 6px;
+}
+
+.auth-rail-views {
+  border-top: 1px solid var(--ft-border-subtle);
+  margin-top: 6px;
+  padding: 6px 6px 0;
+}
+
+.auth-rail-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--ft-text-secondary);
+  text-align: left;
+  transition: background 0.12s, color 0.12s;
+}
+
+.auth-rail-row:hover {
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--ft-text);
+}
+
+.auth-rail-row.on {
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--ft-text);
+}
+
+/* A row that will take what is being dragged says so before the drop, not
+   after it. */
+.auth-rail-row.over {
+  background: rgba(var(--ft-accent-rgb), 0.18);
+  box-shadow: inset 0 0 0 1px rgba(var(--ft-accent-rgb), 0.55);
+  color: var(--ft-text);
+}
+
+.auth-rail-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--ft-text-muted);
+}
+
+.auth-rail-icon {
+  flex-shrink: 0;
+  opacity: 0.8;
+}
+
+.auth-rail-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.auth-rail-count {
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ft-text-muted);
+}
+
+/* ─── The grid ─────────────────────────────────────────────────────────── */
+
+.auth-main {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  padding: 12px;
+}
+
+.auth-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(236px, 1fr));
+  gap: 10px;
+}
+
+.auth-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 11px 9px;
+  border-radius: 10px;
+  border: 1px solid var(--ft-border-subtle);
+  background: var(--ft-surface);
+}
+
+.auth-card.urgent {
+  border-color: rgba(var(--ft-warning-rgb), 0.5);
+}
+
+.auth-card.gone {
+  opacity: 0.6;
+}
+
+.auth-card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.auth-card-names {
+  flex: 1;
+  min-width: 0;
+}
+
+.auth-card-title {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ft-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.auth-card-pin {
+  flex-shrink: 0;
+  color: var(--ft-text-muted);
+}
+
+.auth-card-sub {
+  font-size: 11px;
+  color: var(--ft-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The code, and the whole reason for the window. Tabular figures so the
+   digits do not shuffle sideways as they change. */
+.auth-code {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 4px 0;
+  border-radius: 7px;
+  cursor: pointer;
+}
+
+.auth-code:hover:not(:disabled) .auth-code-mark {
+  opacity: 1;
+}
+
+.auth-code:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.auth-code-digits {
+  flex: 1;
+  text-align: left;
+  font-family: var(--ft-font-mono, ui-monospace, monospace);
+  font-size: 23px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  color: var(--ft-text);
+}
+
+.auth-card.urgent .auth-code-digits {
+  color: var(--ft-warning);
+}
+
+.auth-code.covered .auth-code-digits {
+  color: var(--ft-text-muted);
+  letter-spacing: 0.1em;
+}
+
+.auth-code-mark {
+  flex-shrink: 0;
+  color: var(--ft-text-muted);
+  opacity: 0.55;
+  transition: opacity 0.12s;
+}
+
+.auth-card-foot {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 10.5px;
+  color: var(--ft-text-muted);
+}
+
+.auth-card-spacer {
+  flex: 1;
+}
+
+.auth-card-where {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--ft-text-secondary);
+  max-width: 96px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.auth-card-next {
+  font-family: var(--ft-font-mono, ui-monospace, monospace);
+  font-variant-numeric: tabular-nums;
+  color: var(--ft-warning);
+}
+
+.auth-countdown {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.auth-countdown-text {
+  font-variant-numeric: tabular-nums;
+}
+
+.auth-ring {
+  transform: rotate(-90deg);
+}
+
+.auth-ring-track {
+  fill: none;
+  stroke: var(--ft-border);
+  stroke-width: 2.5;
+}
+
+.auth-ring-run {
+  fill: none;
+  stroke: var(--ft-accent);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.5s linear;
+}
+
+.auth-card.urgent .auth-ring-run {
+  stroke: var(--ft-warning);
+}
+
+.auth-advance {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--ft-border);
+  color: var(--ft-text-secondary);
+}
+
+.auth-advance:hover {
+  border-color: var(--ft-accent);
+  color: var(--ft-text);
+}
+
+/* ─── Empty states ─────────────────────────────────────────────────────── */
+
+.auth-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  height: 100%;
+  padding: 24px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--ft-text-muted);
+}
+
+.auth-empty-mark {
+  color: var(--ft-text-muted);
+  opacity: 0.6;
+}
+
+/* The one sentence about what plain storage means. Said here, once, where a
+   first-run vault cannot miss it. */
+.auth-empty-note {
+  max-width: 420px;
+  font-size: 11px;
+  line-height: 1.55;
+  color: var(--ft-text-muted);
+  opacity: 0.85;
+}
+
+/* ─── Status bar ───────────────────────────────────────────────────────── */
+
+.auth-status {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 26px;
+  flex-shrink: 0;
+  padding: 0 4px 0 10px;
+  border-top: 1px solid var(--ft-border-subtle);
+  background: rgba(0, 0, 0, 0.14);
+  font-size: 10.5px;
+  color: var(--ft-text-muted);
+}
+
+.auth-status-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+}
+
+.auth-query {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 4px 2px 8px;
+  border-radius: 999px;
+  background: rgba(var(--ft-accent-rgb), 0.16);
+  color: var(--ft-text);
+  font-size: 11px;
+}
+
+.auth-query-text {
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.auth-query-clear {
+  display: grid;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  color: var(--ft-text-secondary);
+}
+
+.auth-query-clear:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: var(--ft-text);
+}
+
+/* ─── Buttons ──────────────────────────────────────────────────────────── */
+
+.auth-iconbtn {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  color: var(--ft-text-secondary);
+  transition: background 0.12s, color 0.12s;
+}
+
+.auth-iconbtn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--ft-text);
+}
+
+.auth-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 11px;
+  border-radius: 7px;
+  border: 1px solid var(--ft-border);
+  background: var(--ft-elevated);
+  color: var(--ft-text-secondary);
+  font-size: 12px;
+}
+
+.auth-btn:hover:not(:disabled) {
+  border-color: var(--ft-accent);
+  color: var(--ft-text);
+}
+
+.auth-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.auth-btn.primary {
+  background: var(--ft-accent);
+  border-color: var(--ft-accent);
+  color: #fff;
+}
+
+.auth-btn.primary:hover:not(:disabled) {
+  background: var(--ft-accent-hover);
+}
+
+.auth-btn.danger:hover:not(:disabled) {
+  border-color: var(--ft-error);
+  color: var(--ft-error);
+}
+
+.auth-disclosure {
+  align-self: flex-start;
+  font-size: 11px;
+  color: var(--ft-text-secondary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* ─── Dialogs ──────────────────────────────────────────────────────────── */
+
+.auth-dialog-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  display: grid;
+  place-items: center;
+  background: rgba(0, 0, 0, 0.45);
+  padding: 18px;
+}
+
+.auth-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(460px, 100%);
+  max-height: 100%;
+  overflow-y: auto;
+  padding: 16px;
+  border-radius: 12px;
+  border: 1px solid var(--ft-border);
+  background: var(--ft-surface);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.45);
+}
+
+.auth-dialog-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ft-text);
+}
+
+.auth-dialog-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.auth-dialog-row-label {
+  font-size: 11.5px;
+  color: var(--ft-text-secondary);
+}
+
+.auth-dialog-actions {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding-top: 4px;
+}
+
+.auth-dialog-error {
+  padding: 7px 9px;
+  border-radius: 7px;
+  border: 1px solid rgba(var(--ft-error-rgb), 0.35);
+  background: rgba(var(--ft-error-rgb), 0.1);
+  color: var(--ft-error);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.auth-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.auth-field-label {
+  font-size: 11.5px;
+  color: var(--ft-text-secondary);
+}
+
+.auth-field-hint {
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: var(--ft-text-muted);
+}
+
+.auth-area {
+  width: 100%;
+  padding: 7px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--ft-border);
+  background: var(--ft-bg);
+  color: var(--ft-text);
+  font-family: var(--ft-font-mono, ui-monospace, monospace);
+  font-size: 11.5px;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.auth-area:focus {
+  outline: none;
+  border-color: var(--ft-accent);
+}
+
+.auth-tabs {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.22);
+  align-self: flex-start;
+}
+
+.auth-tab {
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  color: var(--ft-text-secondary);
+}
+
+.auth-tab.on {
+  background: var(--ft-elevated);
+  color: var(--ft-text);
+}
+
+.auth-swatches {
+  display: flex;
+  gap: 5px;
+}
+
+.auth-swatch {
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+}
+
+.auth-swatch.on {
+  border-color: var(--ft-text);
+}
+
+.auth-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  font-size: 10.5px;
+  color: var(--ft-text-muted);
+}
+
+.auth-facts span {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.auth-secret {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 9px;
+  border-radius: 8px;
+  border: 1px dashed var(--ft-border);
+}
+
+.auth-secret-text {
+  flex: 1;
+  font-family: var(--ft-font-mono, ui-monospace, monospace);
+  font-size: 12px;
+  color: var(--ft-text);
+  word-break: break-all;
+  user-select: all;
+}
+
+/* ─── Light mode ───────────────────────────────────────────────────────── */
+
+.light .auth-rail,
+.light .auth-status {
+  background: rgba(0, 0, 0, 0.03);
+}
+
+.light .auth-header {
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.025), rgba(0, 0, 0, 0.005));
+}
+
+.light .auth-rail-row:hover {
+  background: rgba(0, 0, 0, 0.05);
+}
+
+.light .auth-rail-row.on {
+  background: rgba(0, 0, 0, 0.07);
+}
+
+.light .auth-card-where,
+.light .auth-facts span {
+  background: rgba(0, 0, 0, 0.05);
+}
+
+.light .auth-tabs {
+  background: rgba(0, 0, 0, 0.05);
+}
+
+.light .auth-iconbtn:hover:not(:disabled),
+.light .auth-query-clear:hover {
+  background: rgba(0, 0, 0, 0.07);
+}

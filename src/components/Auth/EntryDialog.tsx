@@ -1,0 +1,211 @@
+/**
+ * One entry, up close: rename it, pin it, move it to another client, reveal
+ * its secret, or throw it away.
+ *
+ * The secret is behind a button and stays behind one until it is asked for,
+ * every time this opens — there is no "keep showing it". Revealing writes an
+ * event in the vault, which is the point: the one screen that shows a secret
+ * should be the one screen that remembers it did.
+ *
+ * Moving is here as well as by dragging, because a keyboard cannot drag and
+ * because a client with forty accounts is a long way to drag anything.
+ */
+
+import { useState } from "react";
+import { Eye, EyeOff } from "lucide-react";
+import { Field, Select, Toggle, type Choice } from "../FigyCode/FigyFields";
+import { lastUsed, title } from "../../services/auth/format";
+import type { AuthCollection, AuthEntry } from "../../types/auth";
+
+export interface EntryDialogProps {
+  entry: AuthEntry;
+  collections: AuthCollection[];
+  error: string | null;
+  onSave: (
+    next: Pick<AuthEntry, "id" | "issuer" | "label" | "notes" | "icon" | "pinned">
+  ) => Promise<boolean>;
+  onMove: (id: string, collectionId: string) => Promise<boolean>;
+  onDelete: (id: string) => Promise<boolean>;
+  onRestore: (id: string) => Promise<boolean>;
+  onReveal: (id: string) => Promise<string | null>;
+  onClose: () => void;
+}
+
+export function EntryDialog({
+  entry,
+  collections,
+  error,
+  onSave,
+  onMove,
+  onDelete,
+  onRestore,
+  onReveal,
+  onClose,
+}: EntryDialogProps) {
+  const [issuer, setIssuer] = useState(entry.issuer);
+  const [label, setLabel] = useState(entry.label);
+  const [notes, setNotes] = useState(entry.notes);
+  const [pinned, setPinned] = useState(entry.pinned);
+  const [secret, setSecret] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  const choices: Choice<string>[] = collections.map((collection) => ({
+    value: collection.id,
+    label: collection.name,
+    current: collection.id === entry.collectionId,
+  }));
+
+  async function save() {
+    if (busy) return;
+    setBusy(true);
+    const done = await onSave({
+      id: entry.id,
+      issuer: issuer.trim(),
+      label: label.trim(),
+      notes,
+      icon: entry.icon,
+      pinned,
+    });
+    setBusy(false);
+    if (done) onClose();
+  }
+
+  return (
+    <div className="auth-dialog-scrim" onMouseDown={onClose}>
+      <div
+        className="auth-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-label={title(entry)}
+        onMouseDown={(e) => e.stopPropagation()}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            e.stopPropagation();
+            onClose();
+          }
+          if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void save();
+        }}
+      >
+        <h2 className="auth-dialog-title">{title(entry)}</h2>
+
+        {entry.deletedAt ? (
+          <>
+            <p className="auth-field-hint">
+              This is in the trash. Nothing generates codes from it while it is
+              here.
+            </p>
+            <div className="auth-dialog-actions">
+              <span className="auth-card-spacer" />
+              <button className="auth-btn" onClick={onClose}>
+                Close
+              </button>
+              <button
+                className="auth-btn primary"
+                onClick={async () => {
+                  if (await onRestore(entry.id)) onClose();
+                }}
+              >
+                Put it back
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            <Field label="Issuer" value={issuer} onChange={setIssuer} placeholder="GitHub" />
+            <Field
+              label="Account"
+              value={label}
+              onChange={setLabel}
+              placeholder="you@example.com"
+            />
+            <Field label="Note" value={notes} onChange={setNotes} placeholder="" />
+
+            <Toggle
+              on={pinned}
+              label="Pin to the top"
+              note="Pinned accounts come first, in every collection and in Pinned."
+              onClick={() => setPinned((on) => !on)}
+            />
+
+            <div className="auth-dialog-row">
+              <span className="auth-dialog-row-label">Collection</span>
+              <Select
+                value={entry.collectionId}
+                options={choices}
+                onChange={(id) => {
+                  if (id !== entry.collectionId) void onMove(entry.id, id);
+                }}
+                ariaLabel="Move to another collection"
+              />
+            </div>
+
+            <div className="auth-facts">
+              <span>{entry.kind === "hotp" ? "Counter-based" : `Every ${entry.period}s`}</span>
+              <span>{entry.digits} digits</span>
+              <span>{entry.algorithm.replace("SHA", "SHA-")}</span>
+              <span>{lastUsed(entry.lastUsedAt, Date.now())}</span>
+            </div>
+
+            {/*
+              The secret, and only when asked. Shown as text rather than a QR
+              for now — a QR is phase 6, with the rest of what leaves the
+              vault.
+            */}
+            <div className="auth-secret">
+              {secret ? (
+                <>
+                  <code className="auth-secret-text">{secret}</code>
+                  <button
+                    className="auth-btn"
+                    onClick={() => setSecret(null)}
+                    aria-label="Hide the secret"
+                  >
+                    <EyeOff size={13} /> Hide
+                  </button>
+                </>
+              ) : (
+                <button
+                  className="auth-btn"
+                  onClick={async () => setSecret(await onReveal(entry.id))}
+                >
+                  <Eye size={13} /> Show the secret
+                </button>
+              )}
+            </div>
+
+            {error && (
+              <p className="auth-dialog-error" role="alert">
+                {error}
+              </p>
+            )}
+
+            <div className="auth-dialog-actions">
+              {!confirming ? (
+                <button className="auth-btn danger" onClick={() => setConfirming(true)}>
+                  Delete
+                </button>
+              ) : (
+                <button
+                  className="auth-btn danger"
+                  onClick={async () => {
+                    if (await onDelete(entry.id)) onClose();
+                  }}
+                >
+                  Move it to the trash
+                </button>
+              )}
+              <span className="auth-card-spacer" />
+              <button className="auth-btn" onClick={onClose}>
+                Cancel
+              </button>
+              <button className="auth-btn primary" onClick={() => void save()} disabled={busy}>
+                Save
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
