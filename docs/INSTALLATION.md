@@ -295,7 +295,8 @@ Figylo doesn't modify your shell config, so there's nothing to undo in `.zshrc`,
 See the [README](../README.md#build-from-source). You'll need Rust and Node 20+, plus
 the Xcode command line tools on macOS or the WebKitGTK development packages on Linux
 (`libwebkit2gtk-4.1-dev`, `libgtk-3-dev`, `librsvg2-dev`, `libxdo-dev`,
-`libayatana-appindicator3-dev`, `libssl-dev`, `patchelf`).
+`libayatana-appindicator3-dev`, `libssl-dev`, `libpipewire-0.3-dev`,
+`patchelf`).
 
 Related: [`UPDATE-SYSTEM.md`](./UPDATE-SYSTEM.md) for how updates work internally, and
 [`RELEASING.md`](./RELEASING.md) for cutting a release.

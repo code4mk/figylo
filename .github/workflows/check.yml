@@ -52,6 +52,10 @@ jobs:
       # WebKitGTK is the webview on Linux and none of it is preinstalled.
       # The library still links against Tauri, so a test run needs the same
       # dependencies a build does.
+      #
+      # PipeWire is the Wayland screen capture `xcap` builds against, for the
+      # QR scanner. It is not optional on Linux: the crate has no feature to
+      # turn it off, so without the headers the build stops at `libspa-sys`.
       - name: Install system dependencies
         run: |
           sudo apt-get update
@@ -62,6 +66,7 @@ jobs:
             librsvg2-dev \
             libssl-dev \
             libxdo-dev \
+            libpipewire-0.3-dev \
             build-essential
 
       - uses: dtolnay/rust-toolchain@stable
