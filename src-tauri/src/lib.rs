@@ -13,6 +13,7 @@ pub mod store;
 pub mod sync;
 pub mod terminal;
 pub mod updater;
+pub mod vault;
 
 use agent::workspace::Workspace;
 use commands::agent::AgentState;
@@ -26,6 +27,7 @@ use lsp::registry::LspState;
 use state::app_state::AppState;
 use commands::sync::SyncState;
 use store::StoreState;
+use vault::VaultState;
 use tauri::{AppHandle, Manager, RunEvent};
 use updater::UpdaterState;
 
@@ -78,7 +80,9 @@ pub fn run() {
         .manage(LspState::default())
         .manage(JsonState::default())
         .manage(ApiState::default())
+        .manage(commands::vault::ScanState::default())
         .manage(StoreState::default())
+        .manage(VaultState::default())
         .manage(SyncState::default())
         .manage(UpdaterState::default())
         .setup(|app| {
@@ -199,6 +203,10 @@ pub fn run() {
             commands::specs::save_spec_icon,
             commands::specs::remove_spec,
             commands::specs::get_spec_icon_path,
+            commands::background::save_background,
+            commands::background::read_background,
+            commands::background::remove_background,
+            commands::background::prune_backgrounds,
             commands::system::get_system_stats,
             commands::browser::browser_open_tab,
             commands::browser::browser_close_tab,
@@ -260,6 +268,39 @@ pub fn run() {
             commands::lsp::lsp_send,
             commands::lsp::lsp_stop,
             commands::lsp::lsp_status,
+            commands::vault::vault_bootstrap,
+            commands::vault::vault_path,
+            commands::vault::vault_collection_create,
+            commands::vault::vault_collection_update,
+            commands::vault::vault_collection_delete,
+            commands::vault::vault_collection_restore,
+            commands::vault::vault_collection_reorder,
+            commands::vault::vault_collection_select,
+            commands::vault::vault_add,
+            commands::vault::vault_add_uri,
+            commands::vault::vault_update,
+            commands::vault::vault_move,
+            commands::vault::vault_reorder,
+            commands::vault::vault_delete,
+            commands::vault::vault_restore,
+            commands::vault::vault_codes,
+            commands::vault::vault_used,
+            commands::vault::vault_advance,
+            commands::vault::vault_resync,
+            commands::vault::vault_reveal,
+            commands::vault::vault_import_preview,
+            commands::vault::vault_import_apply,
+            commands::vault::vault_export_backup,
+            commands::vault::vault_restore_backup,
+            commands::vault::vault_export_plain,
+            commands::vault::vault_qr,
+            commands::vault::vault_backed_up_at,
+            commands::vault::vault_events,
+            commands::vault::vault_event_days,
+            commands::vault::vault_drift,
+            commands::vault::vault_scan_file,
+            commands::vault::vault_scan_forget,
+            commands::vault::vault_add_scanned,
             commands::api::api_send,
             commands::api::api_cancel,
             commands::api::api_bootstrap,

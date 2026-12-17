@@ -95,6 +95,11 @@ export const SHORTCUTS = define({
   // macOS keeps Hide on ⌘H and Hide Others on ⌥⌘H, neither of which is this,
   // and the shell's Ctrl+H is backspace, where this is Ctrl+Shift+H.
   api: { key: "h", label: "H", mac: MOD_SHIFT, other: CTRL_SHIFT },
+  // `O` for one-time password. Every letter with a better claim is taken —
+  // `A` by Claude, `G` by the harness, `S` by the terminal, `H` by Figy Man —
+  // and `O` is free in both schemes: readline's own Ctrl+O is
+  // operate-and-get-next, where this is Ctrl+Shift+O.
+  otp: { key: "o", label: "O", mac: MOD_SHIFT, other: CTRL_SHIFT },
   find: { key: "f", label: "F", mac: MOD_ONLY, other: CTRL_SHIFT },
   history: { key: "r", label: "R", mac: MOD_ONLY, other: CTRL_SHIFT },
   copy: { key: "c", label: "C", mac: MOD_ONLY, other: CTRL_SHIFT },

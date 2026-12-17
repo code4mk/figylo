@@ -1,4 +1,5 @@
 import { platform } from "./platform";
+import { DEFAULT_BACKGROUNDS, type BackgroundPick } from "./background";
 
 export interface Settings {
   theme: string;
@@ -18,6 +19,21 @@ export interface Settings {
   lastUpdateCheck: number | null;
   /** Version the user dismissed, so the same update doesn't nag every launch. */
   dismissedVersion: string | null;
+  /**
+   * The wallpaper the welcome screen is showing, by id, or null for none.
+   *
+   * An id and not an address: the file is on disk under it, and the entry it
+   * names is either one of Figylo's or one of `backgrounds`.
+   */
+  background: string | null;
+  /**
+   * The wallpapers somebody added: a name and an address each.
+   *
+   * The files are the backend's business. This is the list — what is in it,
+   * what the things in it are called — which is why it travels with the rest
+   * of the settings and the megabytes do not.
+   */
+  backgrounds: BackgroundPick[];
 }
 
 /**
@@ -51,6 +67,8 @@ const DEFAULT_SETTINGS: Settings = {
   updateChannel: "stable",
   lastUpdateCheck: null,
   dismissedVersion: null,
+  background: null,
+  backgrounds: [],
 };
 
 /**
@@ -77,6 +95,21 @@ export function loadSettings(): Settings {
       // carry the macOS stack. Only a value the user never chose is replaced.
       if (parsed.fontFamily === MAC_FONT) {
         merged.fontFamily = PLATFORM_FONT;
+      }
+      // Migrate: the wallpaper was an address, back when there was one of
+      // them. It names an entry now, so the address becomes an entry — a
+      // picture somebody chose is not worth losing to a change of shape.
+      const address = parsed.background ?? parsed.backgroundImage;
+      if (typeof address === "string" && address.startsWith("http")) {
+        const shipped = DEFAULT_BACKGROUNDS.find((pick) => pick.url === address);
+        const pick = shipped ?? { id: "wallpaper", label: "Wallpaper", url: address };
+        if (!shipped) {
+          merged.backgrounds = [
+            pick,
+            ...merged.backgrounds.filter((entry: BackgroundPick) => entry.id !== pick.id),
+          ];
+        }
+        merged.background = pick.id;
       }
       return merged;
     }

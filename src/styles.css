@@ -21700,3 +21700,1351 @@ a.figy-view-page-url:hover {
   background: rgba(255, 255, 255, 0.92);
   border-color: #d8dee4;
 }
+
+/* ────────────────────────────────────────────────────────────────────────────
+   Figy Auth
+
+   The vault window: a rail of clients, a grid of cards, and on each card one
+   code drawn larger than anything else on screen — because the code is the
+   only thing anybody opened this window for.
+
+   The frame is `.service-window`, which all eight wear, and the header is
+   44px to match the other seven by agreement rather than by inheritance. The
+   controls inside dialogs are `figy-` figures from `FigyFields`, so the forms
+   here are the same forms the settings screens draw.
+
+   Everything reads from the `--ft-*` tokens; light mode is the one block at
+   the end.
+   ──────────────────────────────────────────────────────────────────────────── */
+
+.auth-modal {
+  position: relative;
+  background: var(--ft-bg);
+  isolation: isolate;
+}
+
+.auth-header {
+  position: relative;
+  z-index: 3;
+  height: 44px;
+  flex-shrink: 0;
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.05),
+    rgba(255, 255, 255, 0.012)
+  );
+  border-bottom: 1px solid var(--ft-border-subtle);
+}
+
+.auth-header-crumb {
+  font-size: 11.5px;
+  color: var(--ft-text-secondary);
+  min-width: 0;
+}
+
+.auth-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+/* ─── The rail ─────────────────────────────────────────────────────────── */
+
+.auth-rail {
+  width: 176px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--ft-border-subtle);
+  background: rgba(0, 0, 0, 0.12);
+  padding: 6px 0;
+}
+
+.auth-rail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 8px 6px 10px;
+}
+
+.auth-rail-title {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ft-text-muted);
+}
+
+.auth-rail-search {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0 8px 6px;
+  padding: 0 6px;
+  height: 25px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: rgba(255, 255, 255, 0.05);
+  transition: border-color 0.12s, background 0.12s;
+}
+
+.auth-rail-search:focus-within {
+  border-color: var(--ft-accent);
+  background: var(--ft-bg);
+}
+
+.auth-rail-search-icon {
+  flex-shrink: 0;
+  color: var(--ft-text-muted);
+}
+
+.auth-rail-search-input {
+  flex: 1;
+  min-width: 0;
+  background: none;
+  border: none;
+  outline: none;
+  color: var(--ft-text);
+  font-size: 11.5px;
+}
+
+.auth-rail-search-input::placeholder {
+  color: var(--ft-text-muted);
+}
+
+.auth-rail-search-clear {
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  color: var(--ft-text-muted);
+}
+
+.auth-rail-search-clear:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: var(--ft-text);
+}
+
+.auth-rail-none {
+  padding: 8px 10px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--ft-text-muted);
+}
+
+.auth-rail-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 6px;
+}
+
+.auth-rail-views {
+  border-top: 1px solid var(--ft-border-subtle);
+  margin-top: 6px;
+  padding: 6px 6px 0;
+}
+
+.auth-rail-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--ft-text-secondary);
+  text-align: left;
+  transition: background 0.12s, color 0.12s;
+}
+
+.auth-rail-row:hover {
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--ft-text);
+}
+
+.auth-rail-row.on {
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--ft-text);
+}
+
+/* A row that will take what is being dragged says so before the drop, not
+   after it. */
+.auth-rail-row.over {
+  background: rgba(var(--ft-accent-rgb), 0.18);
+  box-shadow: inset 0 0 0 1px rgba(var(--ft-accent-rgb), 0.55);
+  color: var(--ft-text);
+}
+
+.auth-rail-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--ft-text-muted);
+}
+
+.auth-rail-icon {
+  flex-shrink: 0;
+  opacity: 0.8;
+}
+
+.auth-rail-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.auth-rail-count {
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ft-text-muted);
+}
+
+/* ─── The grid ─────────────────────────────────────────────────────────── */
+
+.auth-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* ─── The toolbar over the grid ────────────────────────────────────────── */
+
+.auth-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--ft-border-subtle);
+}
+
+.auth-find {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid var(--ft-border);
+  background: var(--ft-bg);
+  transition: border-color 0.12s;
+}
+
+.auth-find:focus-within {
+  border-color: var(--ft-accent);
+}
+
+.auth-find-icon {
+  flex-shrink: 0;
+  color: var(--ft-text-muted);
+}
+
+.auth-find-input {
+  flex: 1;
+  min-width: 0;
+  background: none;
+  border: none;
+  outline: none;
+  color: var(--ft-text);
+  font-size: 12px;
+}
+
+.auth-find-input::placeholder {
+  color: var(--ft-text-muted);
+  /* The placeholder carries the one thing about this box that is not
+     obvious — that it crosses collections — so it has to survive a narrow
+     window rather than being clipped mid-sentence. */
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.auth-find-clear {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  color: var(--ft-text-muted);
+}
+
+.auth-find-clear:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--ft-text);
+}
+
+.auth-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px;
+}
+
+.auth-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(236px, 1fr));
+  gap: 10px;
+}
+
+.auth-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 11px 9px;
+  border-radius: 10px;
+  border: 1px solid var(--ft-border-subtle);
+  background: var(--ft-surface);
+}
+
+.auth-card.urgent {
+  border-color: rgba(var(--ft-warning-rgb), 0.5);
+}
+
+.auth-card.gone {
+  opacity: 0.6;
+}
+
+.auth-card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.auth-card-names {
+  flex: 1;
+  min-width: 0;
+}
+
+.auth-card-title {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ft-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.auth-card-pin {
+  flex-shrink: 0;
+  color: var(--ft-text-muted);
+}
+
+.auth-card-sub {
+  font-size: 11px;
+  color: var(--ft-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The code, and the whole reason for the window. Tabular figures so the
+   digits do not shuffle sideways as they change. */
+.auth-code {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 4px 0;
+  border-radius: 7px;
+  cursor: pointer;
+}
+
+.auth-code:hover:not(:disabled) .auth-code-mark {
+  opacity: 1;
+}
+
+.auth-code:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.auth-code-digits {
+  flex: 1;
+  text-align: left;
+  font-family: var(--ft-font-mono, ui-monospace, monospace);
+  font-size: 23px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  color: var(--ft-text);
+}
+
+.auth-card.urgent .auth-code-digits {
+  color: var(--ft-warning);
+}
+
+.auth-code.covered .auth-code-digits {
+  color: var(--ft-text-muted);
+  letter-spacing: 0.1em;
+}
+
+.auth-code-mark {
+  flex-shrink: 0;
+  color: var(--ft-text-muted);
+  opacity: 0.55;
+  transition: opacity 0.12s;
+}
+
+.auth-card-foot {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 10.5px;
+  color: var(--ft-text-muted);
+}
+
+.auth-card-spacer {
+  flex: 1;
+}
+
+.auth-card-where {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--ft-text-secondary);
+  max-width: 96px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.auth-card-next {
+  font-family: var(--ft-font-mono, ui-monospace, monospace);
+  font-variant-numeric: tabular-nums;
+  color: var(--ft-warning);
+}
+
+.auth-countdown {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.auth-countdown-text {
+  font-variant-numeric: tabular-nums;
+}
+
+.auth-ring {
+  transform: rotate(-90deg);
+}
+
+.auth-ring-track {
+  fill: none;
+  stroke: var(--ft-border);
+  stroke-width: 2.5;
+}
+
+.auth-ring-run {
+  fill: none;
+  stroke: var(--ft-accent);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.5s linear;
+}
+
+.auth-card.urgent .auth-ring-run {
+  stroke: var(--ft-warning);
+}
+
+.auth-advance {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--ft-border);
+  color: var(--ft-text-secondary);
+}
+
+.auth-advance:hover {
+  border-color: var(--ft-accent);
+  color: var(--ft-text);
+}
+
+/* ─── Empty states ─────────────────────────────────────────────────────── */
+
+.auth-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  height: 100%;
+  padding: 24px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--ft-text-muted);
+}
+
+.auth-empty-mark {
+  color: var(--ft-text-muted);
+  opacity: 0.6;
+}
+
+/* The one sentence about what plain storage means. Said here, once, where a
+   first-run vault cannot miss it. */
+.auth-empty-note {
+  max-width: 420px;
+  font-size: 11px;
+  line-height: 1.55;
+  color: var(--ft-text-muted);
+  opacity: 0.85;
+}
+
+/* ─── Status bar ───────────────────────────────────────────────────────── */
+
+.auth-status {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 26px;
+  flex-shrink: 0;
+  padding: 0 4px 0 10px;
+  border-top: 1px solid var(--ft-border-subtle);
+  background: rgba(0, 0, 0, 0.14);
+  font-size: 10.5px;
+  color: var(--ft-text-muted);
+}
+
+.auth-status-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+}
+
+.auth-status-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 18px;
+  padding: 0 7px;
+  border-radius: 5px;
+  color: var(--ft-text-muted);
+  transition: background 0.12s, color 0.12s;
+}
+
+.auth-status-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--ft-text);
+}
+
+.auth-status-rule {
+  width: 1px;
+  height: 12px;
+  background: var(--ft-border);
+}
+
+.auth-status-error {
+  color: var(--ft-error);
+}
+
+
+/* ─── Buttons ──────────────────────────────────────────────────────────── */
+
+.auth-iconbtn {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  color: var(--ft-text-secondary);
+  transition: background 0.12s, color 0.12s;
+}
+
+.auth-iconbtn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--ft-text);
+}
+
+/* Pressed-in, for a button that reports a state rather than firing once —
+   the sidebar toggle, as the Claude window and the harness draw theirs. */
+.auth-iconbtn.on {
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--ft-text);
+}
+
+.auth-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 11px;
+  border-radius: 7px;
+  border: 1px solid var(--ft-border);
+  background: var(--ft-elevated);
+  color: var(--ft-text-secondary);
+  font-size: 12px;
+}
+
+.auth-btn:hover:not(:disabled) {
+  border-color: var(--ft-accent);
+  color: var(--ft-text);
+}
+
+.auth-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.auth-btn.primary {
+  background: var(--ft-accent);
+  border-color: var(--ft-accent);
+  color: #fff;
+}
+
+.auth-btn.primary:hover:not(:disabled) {
+  background: var(--ft-accent-hover);
+}
+
+.auth-btn.danger:hover:not(:disabled) {
+  border-color: var(--ft-error);
+  color: var(--ft-error);
+}
+
+.auth-disclosure {
+  align-self: flex-start;
+  font-size: 11px;
+  color: var(--ft-text-secondary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* ─── Dialogs ──────────────────────────────────────────────────────────── */
+
+.auth-dialog-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  display: grid;
+  place-items: center;
+  background: rgba(0, 0, 0, 0.45);
+  padding: 18px;
+}
+
+.auth-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(460px, 100%);
+  max-height: 100%;
+  overflow-y: auto;
+  padding: 16px;
+  border-radius: 12px;
+  border: 1px solid var(--ft-border);
+  background: var(--ft-surface);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.45);
+}
+
+.auth-dialog-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ft-text);
+}
+
+.auth-dialog-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.auth-dialog-row-label {
+  font-size: 11.5px;
+  color: var(--ft-text-secondary);
+}
+
+.auth-dialog-actions {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding-top: 4px;
+}
+
+.auth-dialog-error {
+  padding: 7px 9px;
+  border-radius: 7px;
+  border: 1px solid rgba(var(--ft-error-rgb), 0.35);
+  background: rgba(var(--ft-error-rgb), 0.1);
+  color: var(--ft-error);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.auth-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.auth-field-label {
+  font-size: 11.5px;
+  color: var(--ft-text-secondary);
+}
+
+.auth-field-hint {
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: var(--ft-text-muted);
+}
+
+.auth-area {
+  width: 100%;
+  padding: 7px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--ft-border);
+  background: var(--ft-bg);
+  color: var(--ft-text);
+  font-family: var(--ft-font-mono, ui-monospace, monospace);
+  font-size: 11.5px;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.auth-area:focus {
+  outline: none;
+  border-color: var(--ft-accent);
+}
+
+.auth-tabs {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.22);
+  align-self: flex-start;
+}
+
+.auth-tab {
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  color: var(--ft-text-secondary);
+}
+
+.auth-tab.on {
+  background: var(--ft-elevated);
+  color: var(--ft-text);
+}
+
+/*
+  The three ways to add an account.
+
+  Cards across the full width rather than a pill-shaped segmented control.
+  Three segments sized to their own labels made a ragged strip in the corner
+  of the dialog, and left no room to say when each one is the right choice —
+  which is the part somebody enrolling their first account actually needs.
+  Equal columns also keep the strip still as the names change.
+*/
+.auth-ways {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.auth-way {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 9px 10px;
+  border: 1px solid var(--ft-border-subtle);
+  border-radius: 9px;
+  background: transparent;
+  color: var(--ft-text-secondary);
+  text-align: left;
+  transition:
+    border-color 0.12s ease,
+    background 0.12s ease,
+    color 0.12s ease;
+}
+
+.auth-way:hover:not(.on) {
+  border-color: var(--ft-border);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--ft-text);
+}
+
+.auth-way.on {
+  border-color: var(--ft-accent);
+  background: color-mix(in srgb, var(--ft-accent) 12%, transparent);
+  color: var(--ft-text);
+}
+
+/* The ring goes on the card, because the card is the control. Only for
+   keyboard focus: a mouse press already shows itself by selecting. */
+.auth-way:focus-visible {
+  outline: 2px solid var(--ft-accent);
+  outline-offset: 2px;
+}
+
+/*
+  The panel carries the dialog's own column spacing.
+
+  Wrapping the fields in a `tabpanel` made them one flex item of the dialog
+  instead of several, and `gap` only separates siblings — so every field in
+  Type it in ran into the next with nothing between them. A wrapper added for
+  a screen reader's benefit should not cost the layout anything.
+*/
+.auth-way-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.auth-way-name {
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.3;
+}
+
+/* The line that says when to reach for this one. It stays readable rather
+   than decorative — a hint nobody can read is a hint that is not there. */
+.auth-way-when {
+  font-size: 10.5px;
+  line-height: 1.3;
+  opacity: 0.72;
+}
+
+.auth-swatches {
+  display: flex;
+  gap: 5px;
+}
+
+.auth-swatch {
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+}
+
+.auth-swatch.on {
+  border-color: var(--ft-text);
+}
+
+.auth-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  font-size: 10.5px;
+  color: var(--ft-text-muted);
+}
+
+.auth-facts span {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.auth-secret {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 9px;
+  border-radius: 8px;
+  border: 1px dashed var(--ft-border);
+}
+
+.auth-secret-text {
+  flex: 1;
+  font-family: var(--ft-font-mono, ui-monospace, monospace);
+  font-size: 12px;
+  color: var(--ft-text);
+  word-break: break-all;
+  user-select: all;
+}
+
+/* ─── Import, export and the backup notice ─────────────────────────────── */
+
+.auth-dialog.wide {
+  width: min(560px, 100%);
+}
+
+.auth-banner {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-bottom: 10px;
+  padding: 8px 8px 8px 11px;
+  border-radius: 9px;
+  border: 1px solid rgba(var(--ft-warning-rgb), 0.4);
+  background: rgba(var(--ft-warning-rgb), 0.1);
+  color: var(--ft-text-secondary);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.auth-banner svg {
+  flex-shrink: 0;
+  color: var(--ft-warning);
+}
+
+.auth-banner p {
+  flex: 1;
+  min-width: 0;
+}
+
+.auth-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(var(--ft-error-rgb), 0.35);
+  background: rgba(var(--ft-error-rgb), 0.08);
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--ft-text-secondary);
+}
+
+.auth-warning svg {
+  flex-shrink: 0;
+  margin-top: 1px;
+  color: var(--ft-error);
+}
+
+.auth-dialog-note {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--ft-success);
+}
+
+.auth-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+}
+
+.auth-preview-head {
+  font-size: 11.5px;
+  color: var(--ft-text-secondary);
+}
+
+.auth-preview-list {
+  max-height: 200px;
+  overflow-y: auto;
+  border-radius: 8px;
+  border: 1px solid var(--ft-border-subtle);
+}
+
+.auth-preview-row {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  padding: 5px 9px;
+  font-size: 11.5px;
+  border-bottom: 1px solid var(--ft-border-subtle);
+}
+
+.auth-preview-row:last-child {
+  border-bottom: none;
+}
+
+/* What is already in the vault is dimmed rather than hidden: the count has to
+   add up, or somebody will wonder which three of their forty went missing. */
+.auth-preview-row.here,
+.auth-preview-row.elsewhere {
+  opacity: 0.55;
+}
+
+.auth-preview-name {
+  color: var(--ft-text);
+  font-weight: 500;
+}
+
+.auth-preview-sub {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ft-text-muted);
+}
+
+.auth-preview-status {
+  flex-shrink: 0;
+  font-size: 10.5px;
+  color: var(--ft-text-muted);
+}
+
+.auth-preview-row.new .auth-preview-status {
+  color: var(--ft-success);
+}
+
+.auth-scan {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  min-height: 0;
+}
+
+.auth-scan-pick {
+  align-self: flex-start;
+}
+
+.auth-qr {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  text-align: center;
+}
+
+/* The square is drawn black-on-white whatever the theme, because a camera
+   reading an inverted QR is a camera that mostly does not. */
+.auth-qr-square {
+  padding: 8px;
+  border-radius: 8px;
+  background: #fff;
+  line-height: 0;
+}
+
+.auth-qr-square svg {
+  width: 180px;
+  height: 180px;
+  display: block;
+}
+
+/* ─── Settings, the log and resync ─────────────────────────────────────── */
+
+.auth-card-clip {
+  font-size: 10px;
+  color: var(--ft-success);
+  white-space: nowrap;
+}
+
+.auth-resync {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--ft-border);
+  background: rgba(0, 0, 0, 0.14);
+}
+
+.auth-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+  text-align: left;
+  font-family: var(--ft-font-mono, ui-monospace, monospace);
+  font-size: 10.5px;
+  color: var(--ft-text-secondary);
+}
+
+.auth-rail-mark {
+  color: var(--ft-warning);
+}
+
+.auth-log {
+  max-height: 260px;
+  overflow-y: auto;
+  border-radius: 8px;
+  border: 1px solid var(--ft-border-subtle);
+}
+
+.auth-log-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 5px 9px;
+  font-size: 11.5px;
+  border-bottom: 1px solid var(--ft-border-subtle);
+}
+
+.auth-log-row:last-child {
+  border-bottom: none;
+}
+
+.auth-log-kind {
+  flex-shrink: 0;
+  width: 116px;
+  color: var(--ft-text);
+}
+
+.auth-log-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ft-text-secondary);
+}
+
+.auth-log-when {
+  flex-shrink: 0;
+  font-size: 10.5px;
+  color: var(--ft-text-muted);
+}
+
+/* ─── Light mode ───────────────────────────────────────────────────────── */
+
+.light .auth-rail,
+.light .auth-status {
+  background: rgba(0, 0, 0, 0.03);
+}
+
+.light .auth-header {
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.025), rgba(0, 0, 0, 0.005));
+}
+
+.light .auth-rail-row:hover {
+  background: rgba(0, 0, 0, 0.05);
+}
+
+.light .auth-rail-row.on {
+  background: rgba(0, 0, 0, 0.07);
+}
+
+.light .auth-card-where,
+.light .auth-facts span {
+  background: rgba(0, 0, 0, 0.05);
+}
+
+.light .auth-tabs {
+  background: rgba(0, 0, 0, 0.05);
+}
+
+.light .auth-way:hover:not(.on) {
+  background: rgba(0, 0, 0, 0.04);
+}
+
+.light .auth-iconbtn.on {
+  background: rgba(0, 0, 0, 0.08);
+}
+
+.light .auth-iconbtn:hover:not(:disabled),
+.light .auth-find-clear:hover,
+.light .auth-rail-search-clear:hover,
+.light .auth-status-btn:hover {
+  background: rgba(0, 0, 0, 0.07);
+}
+
+.light .auth-rail-search {
+  background: rgba(0, 0, 0, 0.05);
+}
+
+.light .auth-resync {
+  background: rgba(0, 0, 0, 0.03);
+}
+
+/* ─── The welcome screen's picture ──────────────────────────────────────────
+
+   Everything here applies only with a picture set. Without one the page is
+   the one it has always been — these are the adjustments a photograph makes
+   necessary, not a second design.
+
+   The glaze is a gradient rather than a wash: heavier where the writing is,
+   the heading at the top and the footer at the foot, and barely there across
+   the middle, which is the part of a wallpaper anybody picked it for. It is
+   the window's own colour, so a light window stays light.
+
+   Light over a dark photograph is the case that decides every number below.
+   Its glaze is near-white, so thinned as far as the dark one it leaves dark
+   text standing on the picture: it keeps more of itself, and what is drawn
+   in white for the dark theme is drawn in black for it.
+   ──────────────────────────────────────────────────────────────────────────── */
+
+.services-wall {
+  position: relative;
+  height: 100%;
+  background-position: center;
+  background-size: cover;
+  background-repeat: no-repeat;
+}
+
+/* A video fills the same frame a picture would, cropped rather than letter-
+   boxed: bars around a wallpaper are a window that looks broken. The page
+   above it is positioned too, which is what keeps it above. */
+.services-wall-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.services-wall-page {
+  /* Positioned, so it paints over the video rather than under it. */
+  position: relative;
+  background: linear-gradient(
+    180deg,
+    rgb(var(--ft-bg-rgb) / 0.58) 0%,
+    rgb(var(--ft-bg-rgb) / 0.24) 34%,
+    rgb(var(--ft-bg-rgb) / 0.24) 66%,
+    rgb(var(--ft-bg-rgb) / 0.52) 100%
+  );
+  /* For the heading and the footer, which have only the glaze under them. */
+  text-shadow: 0 1px 2px rgb(0 0 0 / 0.35);
+}
+
+/* Put away: the glaze goes with the rest of the page, because a glaze over a
+   picture nobody is reading over is just a picture with something on it. The
+   shadow stays — the mark and the eye are still standing on a photograph. */
+.services-wall-page.services-bare {
+  background: none;
+}
+
+/* Over a photograph the muted greys stop being muted and start being
+   illegible: they were chosen against one flat colour. The hierarchy is kept
+   by thinning the text colour instead, which is the window's own contrast in
+   either theme rather than a grey that assumes the background. */
+.services-wall-page .text-ft-text-secondary {
+  color: rgb(var(--ft-text-rgb) / 0.88);
+}
+
+.services-wall-page .text-ft-text-muted {
+  color: rgb(var(--ft-text-rgb) / 0.74);
+}
+
+/* The seam between the cards, and the panel's own edge. Not a border token:
+   those are opaque, and a slab of one behind glass is a slab — the picture
+   stopped at the edge of the grid. The shadow is what lifts the panel off
+   the photograph; without it glass sits flat on whatever it is over. */
+.services-wall-page .services-grid {
+  background: rgb(var(--ft-text-rgb) / 0.1);
+  border-color: rgb(255 255 255 / 0.14);
+  box-shadow: 0 28px 60px -24px rgb(0 0 0 / 0.55);
+}
+
+/* Glass. The card holds its shape by what it does to the light behind it —
+   blurred, richer, a shade darker — rather than by covering it, which is the
+   only way something this transparent can still have a line of text on it.
+   The highlight along its top edge is a gradient and not an inset shadow,
+   because the focus ring here is a `box-shadow` and it is not worth trading. */
+.services-wall-page .services-card {
+  background-color: rgb(var(--ft-bg-rgb) / 0.2);
+  background-image: linear-gradient(
+    180deg,
+    rgb(255 255 255 / 0.08),
+    rgb(255 255 255 / 0) 42%
+  );
+  backdrop-filter: blur(20px) saturate(150%) brightness(0.86);
+}
+
+.services-wall-page .services-card:hover {
+  background-color: rgb(var(--ft-bg-rgb) / 0.38);
+}
+
+.services-wall-page .services-card-icon {
+  background: rgb(255 255 255 / 0.06);
+  border-color: rgb(255 255 255 / 0.16);
+}
+
+/* The buttons in the header and the key caps: small enough that a flat
+   surface among the glass reads as a sticker on a window. */
+.services-wall-page .services-chip {
+  background: rgb(var(--ft-bg-rgb) / 0.3);
+  border-color: rgb(255 255 255 / 0.16);
+  backdrop-filter: blur(16px) saturate(140%);
+}
+
+.services-wall-page .services-chip:hover {
+  background: rgb(var(--ft-bg-rgb) / 0.5);
+}
+
+.services-wall-page kbd {
+  background: rgb(var(--ft-bg-rgb) / 0.3);
+  border-color: rgb(255 255 255 / 0.16);
+}
+
+.light .services-wall-page {
+  background: linear-gradient(
+    180deg,
+    rgb(var(--ft-bg-rgb) / 0.72) 0%,
+    rgb(var(--ft-bg-rgb) / 0.46) 34%,
+    rgb(var(--ft-bg-rgb) / 0.46) 66%,
+    rgb(var(--ft-bg-rgb) / 0.68) 100%
+  );
+  text-shadow: 0 1px 2px rgb(255 255 255 / 0.5);
+}
+
+.light .services-wall-page .services-grid {
+  background: rgb(var(--ft-text-rgb) / 0.12);
+  border-color: rgb(0 0 0 / 0.1);
+  box-shadow: 0 28px 60px -24px rgb(0 0 0 / 0.3);
+}
+
+.light .services-wall-page .services-card {
+  background-color: rgb(var(--ft-bg-rgb) / 0.42);
+  background-image: linear-gradient(
+    180deg,
+    rgb(255 255 255 / 0.5),
+    rgb(255 255 255 / 0) 42%
+  );
+  backdrop-filter: blur(20px) saturate(140%) brightness(1.1);
+}
+
+.light .services-wall-page .services-card:hover {
+  background-color: rgb(var(--ft-bg-rgb) / 0.62);
+}
+
+.light .services-wall-page .services-card-icon {
+  background: rgb(255 255 255 / 0.5);
+  border-color: rgb(0 0 0 / 0.1);
+}
+
+.light .services-wall-page .services-chip,
+.light .services-wall-page kbd {
+  background: rgb(var(--ft-bg-rgb) / 0.5);
+  border-color: rgb(0 0 0 / 0.1);
+}
+
+.light .services-wall-page .services-chip:hover {
+  background: rgb(var(--ft-bg-rgb) / 0.7);
+}
+
+/* A wallpaper on its row: the name picks it, and the two buttons after it are
+   for the ones that are yours to change. The row that picks keeps the metrics
+   every other list of names in Settings has — it is the same control, with
+   company. */
+.wallpaper-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-right: 8px;
+}
+
+.wallpaper-row + .wallpaper-row {
+  border-top: 1px solid var(--ft-border-subtle);
+}
+
+.wallpaper-row .theme-row {
+  flex: 1;
+  min-width: 0;
+}
+
+/* The one in use, in its settings page. A strip rather than the whole thing:
+   it is there to say which wallpaper, not to be looked at. A `video` takes
+   the same rule, which is why the sizing is on the box and not the image. */
+.wallpaper-preview {
+  display: block;
+  width: 100%;
+  height: 128px;
+  border: 1px solid var(--ft-border-subtle);
+  border-radius: 9px;
+  background-position: center;
+  background-size: cover;
+  background-repeat: no-repeat;
+  object-fit: cover;
+}

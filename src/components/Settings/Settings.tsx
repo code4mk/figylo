@@ -38,6 +38,8 @@ import {
   Loader2,
   ArrowUpCircle,
   ExternalLink,
+  Image as ImageIcon,
+  Pencil,
 } from "lucide-react";
 import { open as openExternal } from "@tauri-apps/plugin-shell";
 import { invoke } from "@tauri-apps/api/core";
@@ -59,6 +61,18 @@ import {
   OH_MY_ZSH_SUPPORTED,
 } from "../../services/platform";
 import { MOD, SHORTCUTS, keys } from "../../services/shortcuts";
+import {
+  DEFAULT_BACKGROUNDS,
+  findBackground,
+  labelFromUrl,
+  loadBackground,
+  newBackgroundId,
+  pruneBackgrounds,
+  removeBackground,
+  saveBackground,
+  type Background,
+  type BackgroundPick,
+} from "../../services/background";
 import {
   checkForUpdates,
   getCurrentVersion,
@@ -99,7 +113,7 @@ export type SettingsScope = "app" | "terminal";
  * is for.
  */
 const SCOPE_TABS: Record<SettingsScope, SettingsTab[]> = {
-  app: ["general", "shortcuts", "updates"],
+  app: ["general", "background", "shortcuts", "updates"],
   terminal: ["terminal", "theme", "specs"],
 };
 
@@ -111,6 +125,7 @@ interface ShellCommandOutput {
 
 export type SettingsTab =
   | "general"
+  | "background"
   | "terminal"
   | "theme"
   | "shortcuts"
@@ -133,6 +148,13 @@ const PAGES: Record<SettingsTab, SettingsPage<SettingsTab>> = {
     label: "General",
     icon: Eye,
     blurb: "How the app looks, everywhere.",
+  },
+  background: {
+    id: "background",
+    group: "Figylo",
+    label: "Background",
+    icon: ImageIcon,
+    blurb: "The picture or video behind the welcome screen.",
   },
   shortcuts: {
     id: "shortcuts",
@@ -189,6 +211,13 @@ const INDEX: SettingsEntry<SettingsTab>[] = [
     label: "Appearance",
     anchor: "general.theme",
     words: "dark light mode theme colour color appearance night day",
+  },
+  {
+    tab: "background",
+    label: "Background picture",
+    anchor: "background.image",
+    words:
+      "background wallpaper picture image video photo welcome screen home url address jade crane hero",
   },
   {
     tab: "terminal",
@@ -602,6 +631,13 @@ source "${resolvedPath}"`, `${home}/.zshrc`],
                   {activeTab === "general" && (
                     <GeneralTab theme={theme} setTheme={setTheme} section={section} />
                   )}
+                  {activeTab === "background" && (
+                    <BackgroundTab
+                      settings={settings}
+                      updateSettings={updateSettings}
+                      section={section}
+                    />
+                  )}
                   {activeTab === "terminal" && (
                     <TerminalTab
                       settings={settings}
@@ -700,6 +736,299 @@ function GeneralTab({
         </Row>
       </div>
     </div>
+  );
+}
+
+/* ---------- Background ---------- */
+
+/**
+ * The wallpapers the welcome screen can be given, and which one it has.
+ *
+ * A library, not a box to paste into: an address pasted once becomes an entry
+ * that can be picked again, renamed, repointed or thrown away. Figylo's own
+ * three are entries of the same kind — they cannot be edited, which is the
+ * only difference, and that is because they are not yours to edit.
+ *
+ * Picking downloads, and downloading can fail, so every failure here says what
+ * was wrong with the address rather than that something was.
+ */
+function BackgroundTab({
+  settings,
+  updateSettings,
+  section,
+}: {
+  settings: SettingsType;
+  updateSettings: (partial: Partial<SettingsType>) => void;
+  section: Section;
+}) {
+  const added = settings.backgrounds;
+  const current = settings.background;
+  const chosen = findBackground(current, added);
+
+  const [media, setMedia] = useState<Background | null>(null);
+  /** The entry being fetched, so its row can say so. */
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  /**
+   * The entry being written: `id` null while it is a new one.
+   *
+   * One form for adding and for editing, because they are the same two fields
+   * and the same download — what changes is which entry the answer replaces.
+   */
+  const [draft, setDraft] = useState<{ id: string | null; label: string; url: string }>({
+    id: null,
+    label: "",
+    url: "",
+  });
+
+  useEffect(() => {
+    if (!chosen) {
+      setMedia(null);
+      return;
+    }
+    let live = true;
+    loadBackground(chosen)
+      .then((stored) => {
+        if (live) setMedia(stored);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+    // The entry's identity is what matters here, not the object's.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chosen?.id, chosen?.url]);
+
+  /* The files of entries that are no longer on the list — a delete that
+     failed, a wallpaper from a version that named its files differently —
+     are megabytes nobody can see or reach. This page is the one place that
+     knows the whole list, and it has to be the list as it is now: a sweep
+     working from the list as it was when the page opened would take the
+     files of everything added since. */
+  useEffect(() => {
+    pruneBackgrounds([
+      ...DEFAULT_BACKGROUNDS.map((pick) => pick.id),
+      ...added.map((pick) => pick.id),
+    ]).catch(() => {});
+  }, [added]);
+
+  async function choose(pick: BackgroundPick) {
+    setBusy(pick.id);
+    setError("");
+    const stored = await loadBackground(pick).catch(() => null);
+    setBusy(null);
+    if (!stored) {
+      setError(`${pick.label} could not be fetched. Check the address and your connection.`);
+      return;
+    }
+    setMedia(stored);
+    updateSettings({ background: pick.id });
+  }
+
+  /** Writes the draft: a new entry, or the one it was opened from. */
+  async function keep() {
+    const url = draft.url.trim();
+    if (!url) return;
+    const pick: BackgroundPick = {
+      id: draft.id ?? newBackgroundId(),
+      label: draft.label.trim() || labelFromUrl(url) || url,
+      url,
+    };
+
+    /*
+      The list first, and whatever the download does afterwards.
+
+      The list is the library — a name and an address — and the file is a copy
+      of something that is on the web either way. Making the entry conditional
+      on the download meant an address added on a train was an address thrown
+      away, and that a second wallpaper could not be put on the list while the
+      first one's server was having a bad morning.
+    */
+    updateSettings({
+      backgrounds: added.some((entry) => entry.id === pick.id)
+        ? added.map((entry) => (entry.id === pick.id ? pick : entry))
+        : [...added, pick],
+    });
+    setDraft({ id: null, label: "", url: "" });
+
+    setBusy(pick.id);
+    setError("");
+    try {
+      setMedia(await saveBackground(pick));
+      // A wallpaper just fetched is the one somebody wants to see.
+      updateSettings({ background: pick.id });
+    } catch (e) {
+      setError(
+        `${typeof e === "string" ? e : "That file could not be downloaded."} ${pick.label} is on the list — picking it tries again.`
+      );
+    }
+    setBusy(null);
+  }
+
+  async function discard(pick: BackgroundPick) {
+    await removeBackground(pick.id).catch(() => {});
+    updateSettings({
+      backgrounds: added.filter((entry) => entry.id !== pick.id),
+      ...(current === pick.id ? { background: null } : {}),
+    });
+    if (current === pick.id) setMedia(null);
+    if (draft.id === pick.id) setDraft({ id: null, label: "", url: "" });
+  }
+
+  const row = (pick: BackgroundPick, own: boolean) => (
+    <div className="wallpaper-row" key={pick.id}>
+      <button
+        type="button"
+        className={`theme-row ${pick.id === current ? "on" : ""}`}
+        onClick={() => choose(pick)}
+        aria-pressed={pick.id === current}
+        title={pick.url}
+      >
+        <span className="truncate">{pick.label}</span>
+        {busy === pick.id && <Loader2 size={11} className="animate-spin" />}
+        {pick.id === current && <Check size={11} className="theme-row-tick" />}
+      </button>
+      {own && (
+        <>
+          <button
+            type="button"
+            className="figy-button small"
+            onClick={() => setDraft({ id: pick.id, label: pick.label, url: pick.url })}
+          >
+            <Pencil size={10} />
+            Edit
+          </button>
+          <button
+            type="button"
+            className="figy-button small"
+            onClick={() => discard(pick)}
+            aria-label={`Delete ${pick.label}`}
+          >
+            <Trash2 size={10} />
+          </button>
+        </>
+      )}
+    </div>
+  );
+
+  return (
+    <>
+      <div {...section("background.image", true)}>
+        {media?.kind === "video" ? (
+          /* Muted and looping, as it is on the welcome screen: a preview that
+             played sound, or stopped, would be a preview of something else. */
+          <video
+            className="wallpaper-preview"
+            src={media.src}
+            autoPlay
+            loop
+            muted
+            playsInline
+            aria-label={`${chosen?.label ?? "The video"}, as the welcome screen shows it`}
+          />
+        ) : media ? (
+          <div
+            className="wallpaper-preview"
+            style={{ backgroundImage: `url("${media.src}")` }}
+            role="img"
+            aria-label={`${chosen?.label ?? "The picture"}, as the welcome screen shows it`}
+          />
+        ) : (
+          <div className="figy-empty">
+            Nothing chosen — the welcome screen shows the window&rsquo;s own colour.
+          </div>
+        )}
+
+        <div className="figy-rule-add">
+          <span className="figy-field-hint">
+            {chosen ? (
+              <>
+                In use: <strong>{chosen.label}</strong>
+              </>
+            ) : (
+              "Pick one below, or add your own."
+            )}
+          </span>
+          {chosen && (
+            <button
+              type="button"
+              className="figy-button"
+              onClick={() => {
+                setMedia(null);
+                updateSettings({ background: null });
+              }}
+            >
+              Use none
+            </button>
+          )}
+        </div>
+
+        {error && <div className="figy-field-hint warn">{error}</div>}
+      </div>
+
+      <div {...section("background.picks")}>
+        <SectionHead
+          title="Default"
+          hint="Wallpapers from the Omarchy themes they were drawn for. Picking one downloads it, the same as an address of your own."
+        />
+        <div className="theme-list">
+          {DEFAULT_BACKGROUNDS.map((pick) => row(pick, false))}
+        </div>
+
+        <SectionHead
+          title={added.length > 0 ? `Yours (${added.length})` : "Yours"}
+          hint="A PNG, JPEG, WebP, AVIF, GIF or BMP, or an MP4, WebM or OGG video. Each is downloaded once and kept, so the welcome screen draws it at launch and with no connection at all — a video plays there muted and on a loop."
+        />
+        {added.length > 0 ? (
+          <div className="theme-list">{added.map((pick) => row(pick, true))}</div>
+        ) : (
+          <div className="figy-empty">None yet. An address below adds one.</div>
+        )}
+
+        <div className="figy-form">
+          <Field
+            label="Name"
+            value={draft.label}
+            onChange={(label) => setDraft({ ...draft, label })}
+            onSubmit={keep}
+            placeholder={labelFromUrl(draft.url) || "Whatever you call it"}
+            hint="Optional — the file's own name is used when this is left empty."
+          />
+          <Field
+            label="Address"
+            value={draft.url}
+            onChange={(url) => {
+              setDraft({ ...draft, url });
+              setError("");
+            }}
+            onSubmit={keep}
+            placeholder="https://raw.githubusercontent.com/…/wallpaper.webp"
+            hint="A GitHub page address is turned into the file behind it."
+          />
+        </div>
+
+        <div className="figy-rule-add">
+          <button
+            type="button"
+            className="figy-button primary"
+            onClick={keep}
+            disabled={!!busy || !draft.url.trim()}
+          >
+            {busy ? <Loader2 size={12} className="animate-spin" /> : <Download size={12} />}
+            {draft.id ? "Save this one" : "Add it"}
+          </button>
+          {draft.id && (
+            <button
+              type="button"
+              className="figy-button ghost"
+              onClick={() => setDraft({ id: null, label: "", url: "" })}
+            >
+              Cancel
+            </button>
+          )}
+        </div>
+      </div>
+    </>
   );
 }
 
@@ -932,8 +1261,8 @@ function ThemeTab({
           {customThemes.length > 0 && (
             <>
               <SectionHead title={`Yours (${customThemes.length})`} />
-              <ThemeList
-                themes={customThemes}
+              <PickList
+                items={customThemes}
                 current={isCustomTheme ? "" : zshTheme}
                 badge="custom"
                 onPick={(t) => changeZshTheme(t, true)}
@@ -942,8 +1271,8 @@ function ThemeTab({
           )}
 
           <SectionHead title={`Built in (${availableThemes.length})`} />
-          <ThemeList
-            themes={availableThemes}
+          <PickList
+            items={availableThemes}
             current={isCustomTheme ? "" : zshTheme}
             onPick={(t) => changeZshTheme(t)}
           />
@@ -953,31 +1282,31 @@ function ThemeTab({
   );
 }
 
-/** The themes, as a list of rows — one of them the one in use. */
-function ThemeList({
-  themes,
+/** Names as a list of rows, one of them the one in use. */
+function PickList({
+  items,
   current,
   badge,
   onPick,
 }: {
-  themes: string[];
+  items: string[];
   current: string;
   badge?: string;
-  onPick: (theme: string) => void;
+  onPick: (item: string) => void;
 }) {
   return (
     <div className="theme-list settings-scroll">
-      {themes.map((theme) => (
+      {items.map((item) => (
         <button
-          key={theme}
+          key={item}
           type="button"
-          className={`theme-row ${theme === current ? "on" : ""}`}
-          onClick={() => onPick(theme)}
-          aria-pressed={theme === current}
+          className={`theme-row ${item === current ? "on" : ""}`}
+          onClick={() => onPick(item)}
+          aria-pressed={item === current}
         >
-          <span className="truncate">{theme}</span>
+          <span className="truncate">{item}</span>
           {badge && <span className="figy-suggestion">{badge}</span>}
-          {theme === current && <Check size={11} className="theme-row-tick" />}
+          {item === current && <Check size={11} className="theme-row-tick" />}
         </button>
       ))}
     </div>

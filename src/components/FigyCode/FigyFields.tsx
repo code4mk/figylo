@@ -117,6 +117,7 @@ export function Field({
   anchor,
   flash,
   onSubmit,
+  secret = false,
 }: {
   label: string;
   value: string;
@@ -127,6 +128,8 @@ export function Field({
   anchor?: string;
   flash?: boolean;
   onSubmit?: () => void;
+  /** Dots instead of characters, and no autofill. For passphrases. */
+  secret?: boolean;
 }) {
   return (
     <label className={`figy-field${flash ? " hit" : ""}`} data-setting={anchor}>
@@ -137,6 +140,8 @@ export function Field({
       <span className="figy-field-main">
         <input
           className="figy-input"
+          type={secret ? "password" : "text"}
+          autoComplete={secret ? "new-password" : undefined}
           value={value}
           placeholder={placeholder}
           spellCheck={false}
