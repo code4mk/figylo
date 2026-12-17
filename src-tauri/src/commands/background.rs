@@ -1,15 +1,16 @@
-//! The picture or video behind the welcome screen, kept on disk.
+//! The wallpapers the welcome screen can be given, kept on disk.
 //!
-//! Downloaded here rather than in the window. A wallpaper is a few megabytes
-//! and a video can be a hundred, and every one of those bytes would otherwise
+//! Downloaded here rather than in the window. A picture is a few megabytes and
+//! a video can be a hundred, and every one of those bytes would otherwise
 //! cross the IPC boundary as a JSON array of numbers on its way to being
 //! written. What goes back is a path, which the asset protocol serves to the
 //! webview straight from disk — streamed, for a video, rather than held a
 //! second time in the window's memory.
 //!
-//! One at a time: the directory holds what is in use and nothing else, which
-//! is what lets the window ask for it without knowing its name. Settings
-//! remember the address it came from, and an address is not a file name.
+//! One file per wallpaper, named by the id the window gave it. Nothing here
+//! knows which one is in use, what any of them are called, or where they came
+//! from: that is a list the window keeps, and this is the shelf it stores them
+//! on. `prune` is how the shelf is told the list has changed.
 
 use serde::Serialize;
 use std::fs;
@@ -44,7 +45,7 @@ const MEDIA: &[(&str, &str, &str)] = &[
     ("video/ogg", "ogv", "video"),
 ];
 
-/// The stored file, as the window needs it.
+/// A stored wallpaper, as the window needs it.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Background {
@@ -53,9 +54,9 @@ pub struct Background {
     pub path: String,
     /// `image` or `video` — which element draws it.
     pub kind: String,
-    /// When it was written. One picture replacing another keeps the path it
-    /// had, and a webview asked for a URL it has already seen is within its
-    /// rights to draw the old one.
+    /// When it was written. A wallpaper re-fetched at the same address keeps
+    /// the path it had, and a webview asked for a URL it has already seen is
+    /// within its rights to draw the old one.
     pub version: u64,
 }
 
@@ -69,6 +70,21 @@ fn backgrounds_dir(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
+/// The id becomes a file name, so anything but a plain one would be the window
+/// choosing a path of its own.
+fn checked(id: &str) -> Result<&str, String> {
+    let plain = !id.is_empty()
+        && id.len() <= 64
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    if plain {
+        Ok(id)
+    } else {
+        Err(format!("{id} is not a wallpaper name"))
+    }
+}
+
 fn kind_for_extension(extension: &str) -> Option<&'static str> {
     MEDIA
         .iter()
@@ -76,12 +92,13 @@ fn kind_for_extension(extension: &str) -> Option<&'static str> {
         .map(|(_, _, kind)| *kind)
 }
 
-fn stored_file(app: &AppHandle) -> Option<PathBuf> {
-    fs::read_dir(backgrounds_dir(app).ok()?)
-        .ok()?
-        .filter_map(|entry| entry.ok())
-        .map(|entry| entry.path())
-        .find(|path| path.is_file())
+/// Every file this id could be stored as. The format is not known until the
+/// server has answered, so the extension is part of what is looked up.
+fn candidates(dir: &PathBuf, id: &str) -> Vec<PathBuf> {
+    MEDIA
+        .iter()
+        .map(|(_, extension, _)| dir.join(format!("{id}.{extension}")))
+        .collect()
 }
 
 fn written_at(path: &PathBuf) -> u64 {
@@ -110,12 +127,14 @@ fn too_large(bytes: u64) -> String {
     )
 }
 
-/// Downloads what is at `url` and keeps it, replacing whatever was there.
+/// Downloads what is at `url` and keeps it as `id`, replacing what that id had.
 ///
 /// Every refusal is a sentence worth showing: an address somebody typed is
 /// wrong in a particular way, and "that didn't work" answers none of them.
 #[tauri::command(async)]
-pub async fn save_background(app: AppHandle, url: String) -> Result<Background, String> {
+pub async fn save_background(app: AppHandle, id: String, url: String) -> Result<Background, String> {
+    checked(&id)?;
+
     let client = reqwest::Client::builder()
         .connect_timeout(CONNECT_TIMEOUT)
         .timeout(REQUEST_TIMEOUT)
@@ -171,27 +190,56 @@ pub async fn save_background(app: AppHandle, url: String) -> Result<Background, 
         return Err(too_large(bytes.len() as u64));
     }
 
-    clear_background(app.clone())?;
-    let path = backgrounds_dir(&app)?.join(format!("background.{extension}"));
+    // The same id in another format is the same wallpaper, and two files for
+    // it would leave the older one to be found first.
+    remove_background(app.clone(), id.clone())?;
+
+    let path = backgrounds_dir(&app)?.join(format!("{id}.{extension}"));
     fs::write(&path, &bytes).map_err(|e| format!("Could not save that file: {e}"))?;
 
     describe(path).ok_or_else(|| "That file could not be stored.".to_string())
 }
 
 #[tauri::command]
-pub fn read_background(app: AppHandle) -> Option<Background> {
-    describe(stored_file(&app)?)
+pub fn read_background(app: AppHandle, id: String) -> Option<Background> {
+    checked(&id).ok()?;
+    let dir = backgrounds_dir(&app).ok()?;
+    let path = candidates(&dir, &id).into_iter().find(|path| path.is_file())?;
+    describe(path)
 }
 
 #[tauri::command]
-pub fn clear_background(app: AppHandle) -> Result<(), String> {
+pub fn remove_background(app: AppHandle, id: String) -> Result<(), String> {
+    checked(&id)?;
+    let dir = backgrounds_dir(&app)?;
+    for path in candidates(&dir, &id) {
+        if path.is_file() {
+            fs::remove_file(&path).map_err(|e| format!("Could not remove {}: {e}", path.display()))?;
+        }
+    }
+    Ok(())
+}
+
+/// Throws away every file whose id is no longer on the window's list.
+///
+/// A delete that failed, a wallpaper from a version that named its files
+/// differently: without this they are megabytes nobody can see or reach.
+#[tauri::command]
+pub fn prune_backgrounds(app: AppHandle, keep: Vec<String>) -> Result<(), String> {
     let entries = fs::read_dir(backgrounds_dir(&app)?).map_err(|e| e.to_string())?;
     for path in entries
         .filter_map(|entry| entry.ok())
         .map(|entry| entry.path())
         .filter(|path| path.is_file())
     {
-        fs::remove_file(path).map_err(|e| e.to_string())?;
+        let id = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or_default()
+            .to_string();
+        if !keep.contains(&id) {
+            let _ = fs::remove_file(&path);
+        }
     }
     Ok(())
 }

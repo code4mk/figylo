@@ -19,7 +19,7 @@ import {
 } from "../../services/catalog";
 import { keys } from "../../services/shortcuts";
 import { AUTHOR, AUTHOR_URL, SITE_URL, currentYear } from "../../services/site";
-import { loadBackground, type Background } from "../../services/background";
+import { findBackground, loadBackground, type Background } from "../../services/background";
 import { useSettingsStore } from "../../stores/settingsStore";
 
 /**
@@ -236,19 +236,22 @@ export function ServicesScreen({
    * also why the modal form goes without: raised over something being used, a
    * picker is in the way already.
    *
-   * It comes off disk, a picture or a video; what settings hold is the address
-   * it was downloaded from. See `services/background`.
+   * It comes off disk, a picture or a video. Settings name which of the
+   * wallpapers it is, and hold the address it came from for the machine whose
+   * copy of the file is not there. See `services/background`.
    */
-  const address = useSettingsStore((state) => state.settings.background);
+  const chosen = useSettingsStore((state) =>
+    findBackground(state.settings.background, state.settings.backgrounds)
+  );
   const [wallpaper, setWallpaper] = useState<Background | null>(null);
 
   useEffect(() => {
-    if (asModal || !address) {
+    if (asModal || !chosen) {
       setWallpaper(null);
       return;
     }
     let live = true;
-    loadBackground(address)
+    loadBackground(chosen)
       .then((stored) => {
         if (live) setWallpaper(stored);
       })
@@ -256,7 +259,9 @@ export function ServicesScreen({
     return () => {
       live = false;
     };
-  }, [address, asModal]);
+    // The entry's identity is what matters here, not the object's.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chosen?.id, chosen?.url, asModal]);
 
   /* The eye goes with the picture, so the page cannot be left put away with
      nothing to put it back — another window clearing the wallpaper clears

@@ -23014,6 +23014,26 @@ a.figy-view-page-url:hover {
   background: rgb(var(--ft-bg-rgb) / 0.7);
 }
 
+/* A wallpaper on its row: the name picks it, and the two buttons after it are
+   for the ones that are yours to change. The row that picks keeps the metrics
+   every other list of names in Settings has — it is the same control, with
+   company. */
+.wallpaper-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-right: 8px;
+}
+
+.wallpaper-row + .wallpaper-row {
+  border-top: 1px solid var(--ft-border-subtle);
+}
+
+.wallpaper-row .theme-row {
+  flex: 1;
+  min-width: 0;
+}
+
 /* The one in use, in its settings page. A strip rather than the whole thing:
    it is there to say which wallpaper, not to be looked at. A `video` takes
    the same rule, which is why the sizing is on the box and not the image. */
