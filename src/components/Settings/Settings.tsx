@@ -802,15 +802,15 @@ function BackgroundTab({
   /* The files of entries that are no longer on the list — a delete that
      failed, a wallpaper from a version that named its files differently —
      are megabytes nobody can see or reach. This page is the one place that
-     knows the whole list. */
+     knows the whole list, and it has to be the list as it is now: a sweep
+     working from the list as it was when the page opened would take the
+     files of everything added since. */
   useEffect(() => {
     pruneBackgrounds([
       ...DEFAULT_BACKGROUNDS.map((pick) => pick.id),
       ...added.map((pick) => pick.id),
     ]).catch(() => {});
-    // Once, on opening the page: the list is small and the files are not.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [added]);
 
   async function choose(pick: BackgroundPick) {
     setBusy(pick.id);
@@ -835,23 +835,34 @@ function BackgroundTab({
       url,
     };
 
+    /*
+      The list first, and whatever the download does afterwards.
+
+      The list is the library — a name and an address — and the file is a copy
+      of something that is on the web either way. Making the entry conditional
+      on the download meant an address added on a train was an address thrown
+      away, and that a second wallpaper could not be put on the list while the
+      first one's server was having a bad morning.
+    */
+    updateSettings({
+      backgrounds: added.some((entry) => entry.id === pick.id)
+        ? added.map((entry) => (entry.id === pick.id ? pick : entry))
+        : [...added, pick],
+    });
+    setDraft({ id: null, label: "", url: "" });
+
     setBusy(pick.id);
     setError("");
     try {
       setMedia(await saveBackground(pick));
+      // A wallpaper just fetched is the one somebody wants to see.
+      updateSettings({ background: pick.id });
     } catch (e) {
-      setBusy(null);
-      setError(typeof e === "string" ? e : "That file could not be saved.");
-      return;
+      setError(
+        `${typeof e === "string" ? e : "That file could not be downloaded."} ${pick.label} is on the list — picking it tries again.`
+      );
     }
     setBusy(null);
-
-    const list = added.some((entry) => entry.id === pick.id)
-      ? added.map((entry) => (entry.id === pick.id ? pick : entry))
-      : [...added, pick];
-    // A wallpaper just downloaded is the one somebody wants to see.
-    updateSettings({ backgrounds: list, background: pick.id });
-    setDraft({ id: null, label: "", url: "" });
   }
 
   async function discard(pick: BackgroundPick) {

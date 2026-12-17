@@ -92,6 +92,28 @@ fn kind_for_extension(extension: &str) -> Option<&'static str> {
         .map(|(_, _, kind)| *kind)
 }
 
+/// The format the address itself claims, when the server will not say.
+///
+/// Plenty of hosts answer for a file with `application/octet-stream` — object
+/// storage does it by default, and so do GitHub's release assets — and
+/// refusing those would mean refusing half the addresses anybody has. The name
+/// at the end of the address is the next best evidence, and it is only
+/// consulted when the `content-type` was no evidence at all.
+fn extension_from_url(url: &str) -> Option<&'static str> {
+    let name = url.split(['?', '#']).next()?.rsplit('/').next()?;
+    let claimed = name.rsplit_once('.')?.1.to_ascii_lowercase();
+    // The extensions people write that are not the ones files are kept under.
+    let claimed = match claimed.as_str() {
+        "jpeg" => "jpg",
+        "ogg" => "ogv",
+        other => other,
+    };
+    MEDIA
+        .iter()
+        .find(|(_, extension, _)| *extension == claimed)
+        .map(|(_, extension, _)| *extension)
+}
+
 /// Every file this id could be stored as. The format is not known until the
 /// server has answered, so the extension is part of what is looked up.
 fn candidates(dir: &PathBuf, id: &str) -> Vec<PathBuf> {
@@ -166,13 +188,26 @@ pub async fn save_background(app: AppHandle, id: String, url: String) -> Result<
         .trim()
         .to_ascii_lowercase();
 
-    let Some((_, extension, _)) = MEDIA.iter().find(|(mime, _, _)| *mime == content_type) else {
-        return Err(if content_type.is_empty() {
-            "That address did not answer with a picture or a video.".to_string()
-        } else {
-            format!("{content_type} is not a picture or video Figylo can draw.")
-        });
-    };
+    // A type we know settles it. One that says nothing — no header at all, or
+    // the `application/octet-stream` that object storage answers with — sends
+    // the question to the address. A type that says something else, `text/html`
+    // most of all, is believed: that is a page, not a picture.
+    let unhelpful = content_type.is_empty()
+        || content_type.starts_with("application/")
+        || content_type.starts_with("binary/");
+
+    let extension = MEDIA
+        .iter()
+        .find(|(mime, _, _)| *mime == content_type)
+        .map(|(_, extension, _)| *extension)
+        .or_else(|| if unhelpful { extension_from_url(&url) } else { None })
+        .ok_or_else(|| {
+            if content_type.is_empty() {
+                "That address did not say what it answered with, and its name does not end in a format Figylo can draw.".to_string()
+            } else {
+                format!("{content_type} is not a picture or video Figylo can draw.")
+            }
+        })?;
 
     // Before the body, when the server says so: the point of a limit is not
     // having the thing in memory.
