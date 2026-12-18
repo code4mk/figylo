@@ -136,6 +136,7 @@ import { EditorTabs } from "./EditorTabs";
 import { EditorStatusBar } from "./EditorStatusBar";
 import { EditorDialog } from "./EditorDialog";
 import { ExplorerChange, FileExplorer } from "./FileExplorer";
+import { diffMovedBy } from "./editorDiffStale";
 import { SegmentedTabs } from "../Shared/SegmentedTabs";
 import { GlobalSearch } from "./GlobalSearch";
 import { WorkspacePicker } from "./WorkspacePicker";
@@ -2699,15 +2700,63 @@ export function EditorModal({
   /** True only when the diff is what the editor column is showing. */
   const diffShown = !!diffTarget && diffFocused;
 
-  /** The diff text for whatever the panel asked to see. */
+  /** What the last read was of, so this one can tell what has moved since. */
+  const diffSeen = useRef({ showing: "", burst: -1, tick: -1 });
+  /** Numbers the reads, so only the newest one is allowed to land. */
+  const diffRead = useRef(0);
+
+  /**
+   * The diff text for whatever the panel asked to see.
+   *
+   * Two things this must not do while somebody is reading a diff that an
+   * agent is writing underneath them.
+   *
+   * It must not empty the panel to re-read it. Blanking the text put
+   * "Reading the diff…" inside the box that scrolls, which collapses it to
+   * one line: the reader was in the middle of a hunk and is now at the top,
+   * several times a second, for as long as the writing goes on. So the diff
+   * on screen stays there and is swapped when the new one is in hand — the
+   * same rule the blame above follows. Only a different file clears it, where
+   * the old text under a new header would be worse than a blank.
+   *
+   * And it must not re-read at all unless something could have changed what
+   * it is showing. A commit's diff is history: nothing written now can change
+   * what that commit did. A working tree's moves when the burst did something
+   * to it — see `diffMovedBy` — or when git was told to do something from in
+   * here, which `gitTick` answers without waiting for the watcher. An agent
+   * working elsewhere in the repository used to cost a `git diff` per burst
+   * for a panel whose answer could not have moved.
+   *
+   * A read is abandoned by number rather than by the effect's cleanup: a run
+   * that decides not to re-read must leave the one already in flight alone,
+   * and cleanup cannot tell the two apart.
+   */
   useEffect(() => {
-    if (!diffTarget || !root) return;
+    if (!diffTarget || !root) {
+      diffSeen.current = { showing: "", burst: -1, tick: -1 };
+      diffRead.current++;
+      return;
+    }
 
-    let cancelled = false;
-    setDiffLoading(true);
+    const identity = diffIdentity(diffTarget);
+    const showing = `${identity.revision ?? ""}:${identity.relative}`;
+    const seen = diffSeen.current;
+    const opened = seen.showing !== showing;
+    const stale =
+      diffTarget.kind === "working" &&
+      (seen.tick !== gitTick ||
+        (seen.burst !== change.token && diffMovedBy(change, diffTarget.file.path)));
+
+    diffSeen.current = { showing, burst: change.token, tick: gitTick };
+    if (!opened && !stale) return;
+
+    if (opened) {
+      setDiffText(null);
+      setDiffLoading(true);
+    }
     setDiffError(null);
-    setDiffText(null);
 
+    const ticket = ++diffRead.current;
     const request =
       diffTarget.kind === "working"
         ? gitFileDiff(root, diffTarget.file.relative)
@@ -2715,20 +2764,16 @@ export function EditorModal({
 
     void request
       .then((text) => {
-        if (cancelled) return;
+        if (ticket !== diffRead.current) return;
         setDiffText(text);
         setDiffLoading(false);
       })
       .catch((e) => {
-        if (cancelled) return;
+        if (ticket !== diffRead.current) return;
         setDiffError(String(e));
         setDiffLoading(false);
       });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [diffTarget, root, change.token, gitTick]);
+  }, [diffTarget, root, change, gitTick]);
 
   /**
    * A working-tree diff for a file that has stopped having changes is an empty
