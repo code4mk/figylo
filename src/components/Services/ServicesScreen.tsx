@@ -20,7 +20,7 @@ import {
 import { keys } from "../../services/shortcuts";
 import { AUTHOR, AUTHOR_URL, SITE_URL, currentYear } from "../../services/site";
 import { findBackground, loadBackground, type Background } from "../../services/background";
-import { useSettingsStore } from "../../stores/settingsStore";
+import { useWallpaperStore } from "../../stores/wallpaperStore";
 
 /**
  * The screen every launch opens on: everything this app can be.
@@ -236,13 +236,11 @@ export function ServicesScreen({
    * also why the modal form goes without: raised over something being used, a
    * picker is in the way already.
    *
-   * It comes off disk, a picture or a video. Settings name which of the
-   * wallpapers it is, and hold the address it came from for the machine whose
+   * It comes off disk, a picture or a video. The library names which of the
+   * wallpapers it is, and holds the address it came from for the machine whose
    * copy of the file is not there. See `services/background`.
    */
-  const chosen = useSettingsStore((state) =>
-    findBackground(state.settings.background, state.settings.backgrounds)
-  );
+  const chosen = useWallpaperStore((state) => findBackground(state.selected, state.added));
   const [wallpaper, setWallpaper] = useState<Background | null>(null);
 
   useEffect(() => {

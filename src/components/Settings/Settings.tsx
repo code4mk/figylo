@@ -73,6 +73,7 @@ import {
   type Background,
   type BackgroundPick,
 } from "../../services/background";
+import { useWallpaperStore } from "../../stores/wallpaperStore";
 import {
   checkForUpdates,
   getCurrentVersion,
@@ -632,11 +633,7 @@ source "${resolvedPath}"`, `${home}/.zshrc`],
                     <GeneralTab theme={theme} setTheme={setTheme} section={section} />
                   )}
                   {activeTab === "background" && (
-                    <BackgroundTab
-                      settings={settings}
-                      updateSettings={updateSettings}
-                      section={section}
-                    />
+                    <BackgroundTab section={section} />
                   )}
                   {activeTab === "terminal" && (
                     <TerminalTab
@@ -752,17 +749,11 @@ function GeneralTab({
  * Picking downloads, and downloading can fail, so every failure here says what
  * was wrong with the address rather than that something was.
  */
-function BackgroundTab({
-  settings,
-  updateSettings,
-  section,
-}: {
-  settings: SettingsType;
-  updateSettings: (partial: Partial<SettingsType>) => void;
-  section: Section;
-}) {
-  const added = settings.backgrounds;
-  const current = settings.background;
+function BackgroundTab({ section }: { section: Section }) {
+  const added = useWallpaperStore((state) => state.added);
+  const current = useWallpaperStore((state) => state.selected);
+  const ready = useWallpaperStore((state) => state.ready);
+  const change = useWallpaperStore((state) => state.change);
   const chosen = findBackground(current, added);
 
   const [media, setMedia] = useState<Background | null>(null);
@@ -804,13 +795,15 @@ function BackgroundTab({
      are megabytes nobody can see or reach. This page is the one place that
      knows the whole list, and it has to be the list as it is now: a sweep
      working from the list as it was when the page opened would take the
-     files of everything added since. */
+     files of everything added since — and one working from the list before
+     it has been read off disk would take all of them. */
   useEffect(() => {
+    if (!ready) return;
     pruneBackgrounds([
       ...DEFAULT_BACKGROUNDS.map((pick) => pick.id),
       ...added.map((pick) => pick.id),
     ]).catch(() => {});
-  }, [added]);
+  }, [added, ready]);
 
   async function choose(pick: BackgroundPick) {
     setBusy(pick.id);
@@ -822,7 +815,7 @@ function BackgroundTab({
       return;
     }
     setMedia(stored);
-    updateSettings({ background: pick.id });
+    change({ selected: pick.id });
   }
 
   /** Writes the draft: a new entry, or the one it was opened from. */
@@ -844,8 +837,8 @@ function BackgroundTab({
       away, and that a second wallpaper could not be put on the list while the
       first one's server was having a bad morning.
     */
-    updateSettings({
-      backgrounds: added.some((entry) => entry.id === pick.id)
+    change({
+      added: added.some((entry) => entry.id === pick.id)
         ? added.map((entry) => (entry.id === pick.id ? pick : entry))
         : [...added, pick],
     });
@@ -856,7 +849,7 @@ function BackgroundTab({
     try {
       setMedia(await saveBackground(pick));
       // A wallpaper just fetched is the one somebody wants to see.
-      updateSettings({ background: pick.id });
+      change({ selected: pick.id });
     } catch (e) {
       setError(
         `${typeof e === "string" ? e : "That file could not be downloaded."} ${pick.label} is on the list — picking it tries again.`
@@ -867,9 +860,9 @@ function BackgroundTab({
 
   async function discard(pick: BackgroundPick) {
     await removeBackground(pick.id).catch(() => {});
-    updateSettings({
-      backgrounds: added.filter((entry) => entry.id !== pick.id),
-      ...(current === pick.id ? { background: null } : {}),
+    change({
+      added: added.filter((entry) => entry.id !== pick.id),
+      ...(current === pick.id ? { selected: null } : {}),
     });
     if (current === pick.id) setMedia(null);
     if (draft.id === pick.id) setDraft({ id: null, label: "", url: "" });
@@ -955,7 +948,7 @@ function BackgroundTab({
               className="figy-button"
               onClick={() => {
                 setMedia(null);
-                updateSettings({ background: null });
+                change({ selected: null });
               }}
             >
               Use none

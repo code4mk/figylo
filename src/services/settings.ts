@@ -20,19 +20,11 @@ export interface Settings {
   /** Version the user dismissed, so the same update doesn't nag every launch. */
   dismissedVersion: string | null;
   /**
-   * The wallpaper the welcome screen is showing, by id, or null for none.
-   *
-   * An id and not an address: the file is on disk under it, and the entry it
-   * names is either one of Figylo's or one of `backgrounds`.
+   * Where the chosen wallpaper used to be kept, emptied into the list on disk
+   * at the first launch after it moved. See `stores/wallpaperStore`.
    */
   background: string | null;
-  /**
-   * The wallpapers somebody added: a name and an address each.
-   *
-   * The files are the backend's business. This is the list — what is in it,
-   * what the things in it are called — which is why it travels with the rest
-   * of the settings and the megabytes do not.
-   */
+  /** Where the wallpapers somebody added used to be kept. Same move. */
   backgrounds: BackgroundPick[];
 }
 
