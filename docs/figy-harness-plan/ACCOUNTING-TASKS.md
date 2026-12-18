@@ -6,9 +6,15 @@ document is the argument; this one is the order and the state.
 Same rule as [`TASKS.md`](./TASKS.md) and [`COST-TASKS.md`](./COST-TASKS.md):
 **checked means written and tested.** A task with no test is not done.
 
-**Where it stands (2026-12-19): phases 1, 2 and 3 are in. What is left is
-phase 0's fixtures and phase 4's cache test, and phase 0 gates the rest —
-every number above is right about the shapes we have been able to write down.**
+**Where it stands (2026-12-19): all the code is written. What is left needs
+keys and a running app — phase 0's fixtures, the two "watched through a real
+message" checks, and the gate below. Every number above is right about the
+shapes we have been able to write down, which is not the same as every shape.**
+
+The quickest way through phase 0 is now the phase 4 button: it makes two real
+requests to one configured endpoint and reports exactly what came back, which
+is the fixture. Run it against each endpoint anyone here uses, and the gate
+and the fixtures fall out of the same pass.
 
 `CACHED_KEYS` holds one spelling — the format's own — because the rule above
 says a spelling is added once it has been *seen*, not guessed at. Phase 0 is
@@ -318,20 +324,20 @@ of this line and nothing else.
 `COST-TASKS.md` phase 1 specifies this command. It is listed there as one
 bullet among a dozen; after phases 1–3 it is **the** bullet.
 
-- [ ] `commands/agent.rs` — `agent_test_cache(model_id)`, beside
+- [x] `commands/agent.rs` — `agent_test_cache(model_id)`, beside
       `agent_test_router`: send the same ≥1024-token prefix twice, report what
       the second was charged
-- [ ] It **keeps the failure** rather than falling back silently. An endpoint
+- [x] It **keeps the failure** rather than falling back silently. An endpoint
       that reports no usage says so, which is a different answer from `0%` and
       the distinction phase 1c exists to make
-- [ ] It runs against **one configured model**, not the active session — the
+- [x] It runs against **one configured model**, not the active session — the
       question is about an endpoint, and a user has several
-- [ ] **In the model settings row, beside the key test.** Not in `/usage`: it
+- [x] **In the model settings row, beside the key test.** Not in `/usage`: it
       is a property of a configuration, answered once, not a figure that moves
-- [ ] Test: against the scripted provider, a second identical prefix reported
+- [x] Test: against the scripted provider, a second identical prefix reported
       as cached produces a healthy verdict; one reported as uncached does not;
       one reporting no usage produces neither
-- [ ] `FigySettings.tsx` — the result renders like the router check already
+- [x] `FigySettings.tsx` — the result renders like the router check already
       does. Follow that pattern rather than inventing a second one
 
 ### The gate

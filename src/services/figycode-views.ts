@@ -28,6 +28,7 @@
  */
 
 import type {
+  CacheCheck,
   CompactionPlan,
   CompactPreview,
   ContextBreakdown,
@@ -733,6 +734,57 @@ const CACHE_TEXT: Record<CacheBand, string> = {
     "working, and it is the reason the figure is blank rather than zero. Run the cache " +
     "check on this model to find out.",
 };
+
+/* ─── The cache check ──────────────────────────────────────────────────────── */
+
+export interface CacheVerdictLine {
+  /** `ok` tints green, `bad` red, `plain` neither. */
+  tone: "ok" | "bad" | "plain";
+  text: string;
+}
+
+/**
+ * What two identical requests proved, in a sentence.
+ *
+ * Three outcomes, not two, and the third is the reason this exists.
+ * An endpoint that reports no cache count may be caching perfectly:
+ * calling that a failure sends somebody to fix a configuration that is
+ * fine, and calling it zero sends them hunting for a prefix that is
+ * being invalidated. It is untinted because neither colour is honest.
+ */
+export function cacheCheckSays(check: CacheCheck): CacheVerdictLine {
+  if (check.error) {
+    return { tone: "bad", text: `Could not ask: ${check.error}` };
+  }
+
+  const cost = `${formatCost(check.costUsd)} for the two requests`;
+
+  if (check.unreported) {
+    return {
+      tone: "plain",
+      text:
+        "This endpoint reports no cache figure, so there is nothing to measure from here " +
+        `— it may be caching perfectly. ${cost}.`,
+    };
+  }
+
+  if (check.caching) {
+    return {
+      tone: "ok",
+      text:
+        `Caching. The second identical request was charged ${check.hitRate}% from cache ` +
+        `(${formatTokens(check.cached ?? 0)} of ${formatTokens(check.input)}). ${cost}.`,
+    };
+  }
+
+  return {
+    tone: "bad",
+    text:
+      `Not caching. The same ${formatTokens(check.prefixTokens)}-token prefix was charged ` +
+      `in full twice over (${check.hitRate}% from cache). Long conversations on this ` +
+      `endpoint cost several times what they would elsewhere. ${cost}.`,
+  };
+}
 
 /**
  * The one word under the figure. Same bands, same line.

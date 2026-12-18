@@ -82,6 +82,7 @@ import {
   atlasSettings,
   atlasSpend,
   atlasStatus,
+  agentTestCache,
   atlasTestEmbedder,
   atlasTestMilvus,
   type AgentSettings,
@@ -90,10 +91,12 @@ import {
   type AtlasEstimate,
   type AtlasSpend,
   type AtlasView,
+  type CacheCheck,
   type ProviderModel,
   type RouterCheck,
   type Lane,
 } from "../../services/figycode-agent";
+import { cacheCheckSays } from "../../services/figycode-views";
 
 /* ─── The pages ───────────────────────────────────────────────────────────── */
 
@@ -840,6 +843,15 @@ export function SettingsDialog({
   /** The last real call to the picker, when somebody has asked for one. */
   const [check, setCheck] = useState<RouterCheck | null>(null);
   const [checking, setChecking] = useState(false);
+  /**
+   * The cache check's answer, by model.
+   *
+   * Per model rather than one at a time, because the question is about
+   * an endpoint: somebody comparing two of them wants both answers on
+   * screen, not the second one replacing the first.
+   */
+  const [cacheChecks, setCacheChecks] = useState<Record<string, CacheCheck>>({});
+  const [cacheTesting, setCacheTesting] = useState<string | null>(null);
   /** What is typed in the rail's search box. */
   const [query, setQuery] = useState("");
   /** The anchor a search result asked for, until it has been shown. */
@@ -1304,6 +1316,66 @@ export function SettingsDialog({
                                   "default"
                                 )}
                               </span>
+                            </Row>
+
+                            {/* Automatic caching is a discount applied
+                                silently, so an endpoint that applies none
+                                behaves exactly like one that applies a
+                                great deal — until the bill arrives a
+                                month later. Two identical requests on
+                                purpose is the only way to tell, and the
+                                answer is a property of this endpoint
+                                rather than a figure that moves. */}
+                            <Row
+                              label="Caching"
+                              hint="Sends this model the same long prefix twice and reports what the second was charged. Two real requests, billed to your account. It tests the saved key — Apply first if you have just typed one."
+                            >
+                              <span className="figy-field-actions">
+                                <button
+                                  type="button"
+                                  className="figy-button"
+                                  disabled={cacheTesting === one.id}
+                                  onClick={() => {
+                                    setCacheTesting(one.id);
+                                    setCacheChecks((all) => {
+                                      const { [one.id]: _gone, ...rest } = all;
+                                      return rest;
+                                    });
+                                    void agentTestCache(one.id)
+                                      .then((result) =>
+                                        setCacheChecks((all) => ({ ...all, [one.id]: result }))
+                                      )
+                                      .catch((error: unknown) =>
+                                        setCacheChecks((all) => ({
+                                          ...all,
+                                          [one.id]: {
+                                            caching: false,
+                                            unreported: false,
+                                            prefixTokens: 0,
+                                            input: 0,
+                                            cached: null,
+                                            hitRate: null,
+                                            costUsd: 0,
+                                            error: String(error),
+                                          },
+                                        }))
+                                      )
+                                      .finally(() => setCacheTesting(null));
+                                  }}
+                                >
+                                  {cacheTesting === one.id ? "Asking twice…" : "Test the cache"}
+                                </button>
+                              </span>
+
+                              {cacheChecks[one.id] && (
+                                <span
+                                  className={`figy-check ${
+                                    cacheCheckSays(cacheChecks[one.id]).tone
+                                  }`}
+                                >
+                                  {cacheCheckSays(cacheChecks[one.id]).text}
+                                </span>
+                              )}
                             </Row>
 
                             {/* A claim about the model, not a preference.

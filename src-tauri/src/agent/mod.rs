@@ -58,6 +58,7 @@
 
 pub mod ask;
 pub mod atlas;
+pub mod cache;
 pub mod code;
 pub mod delegate;
 pub mod lane;

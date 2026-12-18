@@ -17,6 +17,7 @@
 
 import assert from "node:assert/strict";
 import type {
+  CacheCheck,
   CompactPreview,
   ContextBreakdown,
   Conversation,
@@ -36,6 +37,7 @@ import {
   schemaTokens,
   toolsView,
   screenFor,
+  cacheCheckSays,
   usageView,
   USAGE_TITLE,
   cacheBand,
@@ -373,6 +375,60 @@ test("the tools' cost is kept apart from the model's", () => {
   assert.equal(view.spend[0].cost, 0.02);
   assert.equal(view.spend[1].cost, 0.4);
   assert.match(view.spend[1].note ?? "", /Exa/);
+});
+
+/* ─── The cache check ─────────────────────────────────────────────────────── */
+
+function checked(over: Partial<CacheCheck> = {}): CacheCheck {
+  return {
+    caching: false,
+    unreported: false,
+    prefixTokens: 3_600,
+    input: 4_000,
+    cached: 0,
+    hitRate: 0,
+    costUsd: 0.02,
+    error: null,
+    ...over,
+  };
+}
+
+test("a prefix charged at the cache rate the second time reads as working", () => {
+  const said = cacheCheckSays(checked({ caching: true, cached: 3_900, hitRate: 98 }));
+  assert.equal(said.tone, "ok");
+  assert.match(said.text, /^Caching\./);
+  assert.match(said.text, /98%/);
+  assert.match(said.text, /for the two requests/, "and says what asking cost");
+});
+
+test("the same prefix charged twice over reads as not working", () => {
+  const said = cacheCheckSays(checked());
+  assert.equal(said.tone, "bad");
+  assert.match(said.text, /^Not caching\./);
+  assert.match(said.text, /charged in full twice over/);
+});
+
+/*
+  The third answer, and the reason the check exists in this form.
+
+  An endpoint that reports no cache count may be caching perfectly.
+  Calling it a failure sends somebody to fix a configuration that is
+  fine; calling it 0% sends them hunting for a prefix that is being
+  invalidated. Neither colour is honest, so it gets neither.
+*/
+test("an endpoint that says nothing about a cache gets neither verdict", () => {
+  const said = cacheCheckSays(checked({ unreported: true, cached: null, hitRate: null }));
+  assert.equal(said.tone, "plain");
+  assert.match(said.text, /may be caching perfectly/);
+  assert.doesNotMatch(said.text, /Not caching/);
+  assert.doesNotMatch(said.text, /0%/, "the figure it has no business inventing");
+});
+
+test("a request that failed says so rather than reading as a cold cache", () => {
+  const said = cacheCheckSays(checked({ error: "401 unauthorized" }));
+  assert.equal(said.tone, "bad");
+  assert.match(said.text, /Could not ask: 401 unauthorized/);
+  assert.doesNotMatch(said.text, /Not caching/);
 });
 
 test("the flow is cached, fresh and written, and fresh is the remainder", () => {

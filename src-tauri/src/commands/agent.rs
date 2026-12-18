@@ -28,6 +28,7 @@ use tauri::{AppHandle, Emitter, Manager, State, Window};
 use tokio::sync::oneshot;
 
 use crate::agent::ask::{Asker, Desk, Question};
+use crate::agent::cache;
 use crate::agent::atlas::probe;
 use crate::agent::atlas::service::Indexer;
 use crate::agent::atlas::run as atlas_run;
@@ -2600,6 +2601,42 @@ pub async fn agent_test_router(
             error: Some(error),
         }),
     }
+}
+
+/* ─── Is this endpoint actually caching? ─────────────────────────────────── */
+
+/// Sends one model the same long prefix twice and reports what the
+/// second was charged.
+///
+/// By `model_id` rather than against the active session, because the
+/// question is about an endpoint and a person has several. The one
+/// they are configuring is rarely the one they are talking to.
+///
+/// A button, like the router check, and for the same reason: it costs
+/// two requests, and both belong to whoever pressed it.
+#[tauri::command]
+pub async fn agent_test_cache(
+    app: AppHandle,
+    state: State<'_, AgentState>,
+    model_id: String,
+) -> Result<cache::CacheCheck, String> {
+    let settings = current(&app, &state)?.unwrap_or_default();
+    let Some(model) = settings.models.iter().find(|model| model.id == model_id) else {
+        return Ok(cache::CacheCheck {
+            error: Some("That model is no longer in the list.".into()),
+            ..Default::default()
+        });
+    };
+
+    let Some(key) = model.api_key.clone().filter(|key| !key.trim().is_empty()) else {
+        return Ok(cache::CacheCheck {
+            error: Some(format!("No API key is stored for {}.", model.name())),
+            ..Default::default()
+        });
+    };
+
+    let provider = OpenAiProvider::new(endpoint(model, key));
+    Ok(cache::check(&provider, price_of(model)).await)
 }
 
 /// The model a request would go to, with its key, or the sentence to

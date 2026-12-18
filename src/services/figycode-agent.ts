@@ -720,6 +720,41 @@ export function agentTestRouter(lane: Lane): Promise<RouterCheck> {
   return invoke<RouterCheck>("agent_test_router", { lane });
 }
 
+/** What two identical requests revealed about an endpoint. */
+export interface CacheCheck {
+  /** The second request was charged at a cache rate. The only good news here. */
+  caching: boolean;
+  /**
+   * The endpoint said nothing about a cache either way.
+   *
+   * Apart from `caching: false`, and the distinction is the point:
+   * this one may be caching perfectly, and nobody can tell from here.
+   */
+  unreported: boolean;
+  prefixTokens: number;
+  input: number;
+  cached: number | null;
+  hitRate: number | null;
+  costUsd: number;
+  error: string | null;
+}
+
+/**
+ * Sends one model the same long prefix twice and reports what the
+ * second was charged.
+ *
+ * Automatic caching is a discount applied silently, so an endpoint
+ * that applies none behaves exactly like one that applies a great
+ * deal — until the bill arrives a month later. Two requests on
+ * purpose is the only way to tell.
+ *
+ * By model id rather than for the session: the question is about an
+ * endpoint, and the one being configured is rarely the one in use.
+ */
+export function agentTestCache(modelId: string): Promise<CacheCheck> {
+  return invoke<CacheCheck>("agent_test_cache", { modelId });
+}
+
 /** `null` when this folder has no conversation yet. */
 export function agentContext(lane: Lane): Promise<ContextBreakdown | null> {
   return invoke<ContextBreakdown | null>("agent_context", { lane });
