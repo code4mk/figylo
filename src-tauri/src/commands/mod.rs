@@ -11,11 +11,15 @@ pub mod browser_layout;
 pub mod claude;
 /// Figy Code's own file index, kept apart from the editor's roots on purpose.
 pub mod figy_files;
+/// Where the files Figylo cannot afford to lose are kept, and how they are written.
+pub mod figy_home;
 pub mod fs;
 pub mod fs_watch;
 pub mod git;
 pub mod json;
 pub mod lsp;
+/// The window's settings, kept on disk so the webview's storage is only a cache.
+pub mod settings;
 pub mod shell_exec;
 pub mod specs;
 pub mod sync;

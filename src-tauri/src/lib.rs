@@ -209,6 +209,8 @@ pub fn run() {
             commands::background::prune_backgrounds,
             commands::background::read_library,
             commands::background::write_library,
+            commands::settings::read_settings,
+            commands::settings::write_settings,
             commands::system::get_system_stats,
             commands::browser::browser_open_tab,
             commands::browser::browser_close_tab,

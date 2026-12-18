@@ -13,11 +13,12 @@
 //! system is free to clear, and did. A preference survives being reset; a list
 //! of addresses somebody went and found does not.
 
+use super::figy_home::{figy_dir, write_file};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
 use std::time::{Duration, UNIX_EPOCH};
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// The whole download. A video over a hotel connection is a slow thing that is
@@ -59,16 +60,6 @@ pub struct Background {
     /// the path it had, and a webview asked for a URL it has already seen is
     /// within its rights to draw the old one.
     pub version: u64,
-}
-
-fn figy_dir(app: &AppHandle) -> Result<PathBuf, String> {
-    let home = app
-        .path()
-        .home_dir()
-        .map_err(|e| format!("Could not find your home folder: {e}"))?;
-    let dir = home.join(".figyterm");
-    fs::create_dir_all(&dir).map_err(|e| format!("Could not create {}: {e}", dir.display()))?;
-    Ok(dir)
 }
 
 /// Beside the folder and not in it: `prune_backgrounds` sweeps that folder by
@@ -306,17 +297,11 @@ pub fn read_library(app: AppHandle) -> Library {
 }
 
 /// Writes the list, whole.
-///
-/// Through a temporary file and a rename, because the alternative to an old
-/// list is not a new one — it is half a list, from a write that was interrupted
-/// by the shutdown this file exists to survive.
 #[tauri::command]
 pub fn write_library(app: AppHandle, library: Library) -> Result<(), String> {
     let path = library_path(&app)?;
     let json = serde_json::to_string_pretty(&library).map_err(|e| e.to_string())?;
-    let writing = path.with_extension("writing");
-    fs::write(&writing, json).map_err(|e| format!("Could not save your wallpapers: {e}"))?;
-    fs::rename(&writing, &path).map_err(|e| format!("Could not save your wallpapers: {e}"))
+    write_file(&path, &json)
 }
 
 /// Throws away every file whose id is no longer on the window's list.
