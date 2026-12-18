@@ -108,7 +108,22 @@ impl Kind {
 pub struct TurnRecord {
     pub session_id: String,
     pub surface: Surface,
+    /// Which of the person's messages this belongs to.
+    ///
+    /// **One per message**, not one per request. It used to be
+    /// incremented inside the step loop, which made it a step counter
+    /// wearing a message counter's name — and made
+    /// `COUNT(*) GROUP BY turn` the question *how many requests did
+    /// this one request make*, whose answer is always one.
     pub turn: u32,
+    /// Which round trip within that message, from 1.
+    ///
+    /// `None` for anything that is not a step of a message: a summary
+    /// and a name are not. Rows written before this column existed are
+    /// null too, and `kind` is what tells those apart — a `turn` with
+    /// no step is an old row, a summary with no step is simply not a
+    /// step of anything.
+    pub step: Option<u32>,
     pub model: String,
     /// What the request was for. Everything that is not a `Turn` was
     /// invisible before this column existed.
@@ -253,7 +268,14 @@ impl Ledger {
                    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
                    session_id          TEXT    NOT NULL,
                    surface             TEXT    NOT NULL,
+                   -- One per message. See `TurnRecord::turn`: this
+                   -- counted steps for a while, under a name that said
+                   -- otherwise.
                    turn                INTEGER NOT NULL,
+                   -- Which round trip of that message, from 1. Null
+                   -- where the row is not a step of a message, and on
+                   -- every row written before this existed.
+                   step                INTEGER,
                    model               TEXT    NOT NULL,
                    input_tokens        INTEGER NOT NULL,
                    -- Nullable, and the null means something: the turn
@@ -320,6 +342,17 @@ impl Ledger {
             "tool_cost_usd REAL NOT NULL DEFAULT 0",
             "estimated INTEGER NOT NULL DEFAULT 0",
             "kind TEXT NOT NULL DEFAULT 'turn'",
+            /*
+              Nullable on purpose, and the null is the honest answer.
+
+              A row written before this carries a `turn` that counted
+              steps, so there is neither a step number to recover nor a
+              message number to attach it to. A default of 1 would turn
+              every old session into a conversation of single-step
+              messages — the exact false reading this column exists to
+              prevent.
+            */
+            "step INTEGER",
         ] {
             let _ = connection.execute(&format!("ALTER TABLE turns ADD COLUMN {column}"), []);
         }
@@ -335,15 +368,16 @@ impl Ledger {
         let connection = self.connection.lock().map_err(|e| e.to_string())?;
         connection
             .execute(
-                "INSERT INTO turns (session_id, surface, turn, model, input_tokens,
+                "INSERT INTO turns (session_id, surface, turn, step, model, input_tokens,
                                     cached_tokens, output_tokens, cost_usd, tool_calls,
                                     largest_tool_result, wall_ms, at, tool_cost_usd,
                                     estimated, kind)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)",
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)",
                 params![
                     record.session_id,
                     record.surface.as_str(),
                     record.turn,
+                    record.step,
                     record.model,
                     record.usage.input,
                     // An unknown cache count is stored as unknown. Writing
@@ -419,6 +453,25 @@ impl Ledger {
                 },
             )
             .map_err(|e| format!("The agent ledger would not read: {e}"))
+    }
+
+    /// Every row's message and step number, in the order written.
+    ///
+    /// For tests. The pair is the whole point of the two columns, and
+    /// checking it any other way means trusting the thing under test
+    /// to describe itself.
+    #[cfg(test)]
+    pub fn steps_of(&self, session_id: &str) -> Result<Vec<(u32, Option<u32>)>, String> {
+        let connection = self.connection.lock().map_err(|e| e.to_string())?;
+        let mut query = connection
+            .prepare("SELECT turn, step FROM turns WHERE session_id = ?1 ORDER BY id")
+            .map_err(|e| e.to_string())?;
+        let rows = query
+            .query_map([session_id], |row| Ok((row.get(0)?, row.get(1)?)))
+            .map_err(|e| e.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
+        Ok(rows)
     }
 
     pub fn totals(&self, session_id: &str) -> Result<Totals, String> {
@@ -548,6 +601,11 @@ fn widen_cached_tokens(connection: &Connection) -> Result<(), String> {
       in the middle of the declaration on newer ones, so the column
       *order* differs between two installations that hold the same
       fields. A positional copy would quietly transpose them.
+
+      This runs *after* the `ALTER` loop above, so it has to name every
+      column that loop can add as well. One left out here is not left
+      behind — it is dropped, and only on the installations old enough
+      to need rebuilding, which are the ones nobody is testing on.
     */
     connection
         .execute_batch(
@@ -557,6 +615,7 @@ fn widen_cached_tokens(connection: &Connection) -> Result<(), String> {
                session_id          TEXT    NOT NULL,
                surface             TEXT    NOT NULL,
                turn                INTEGER NOT NULL,
+               step                INTEGER,
                model               TEXT    NOT NULL,
                input_tokens        INTEGER NOT NULL,
                cached_tokens       INTEGER,
@@ -571,11 +630,11 @@ fn widen_cached_tokens(connection: &Connection) -> Result<(), String> {
                kind                TEXT    NOT NULL DEFAULT 'turn'
              );
              INSERT INTO turns_widened
-               (id, session_id, surface, turn, model, input_tokens, cached_tokens,
+               (id, session_id, surface, turn, step, model, input_tokens, cached_tokens,
                 output_tokens, cost_usd, tool_calls, tool_cost_usd,
                 largest_tool_result, wall_ms, at, estimated, kind)
              SELECT
-                id, session_id, surface, turn, model, input_tokens, cached_tokens,
+                id, session_id, surface, turn, step, model, input_tokens, cached_tokens,
                 output_tokens, cost_usd, tool_calls, tool_cost_usd,
                 largest_tool_result, wall_ms, at, estimated, kind
              FROM turns;
@@ -602,6 +661,7 @@ mod tests {
             session_id: "s1".into(),
             surface: Surface::Window,
             turn,
+            step: Some(1),
             model: "figy-pro".into(),
             kind: Kind::Turn,
             usage,
@@ -801,6 +861,73 @@ mod tests {
         let after = ledger.totals("s1").unwrap();
         assert_eq!(after.turns, 2);
         assert_eq!(after.hit_rate, Some(80), "measured only against the turn that said");
+
+        /*
+          The old row has no step, and that is the answer rather than
+          a gap to fill.
+
+          Its `turn` counted round trips, so there is no message to
+          attach a step to. Defaulting it to 1 would read every
+          archived session as a conversation of single-step messages —
+          which is the false reading the column was added to prevent,
+          written into the data this time.
+        */
+        let steps: Vec<Option<u32>> = ledger
+            .connection
+            .lock()
+            .unwrap()
+            .prepare("SELECT step FROM turns ORDER BY id")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(steps, vec![None, Some(1)]);
+    }
+
+    /*
+      The rebuild runs after the `ALTER` loop, so a column added there
+      has to be named in it as well — one that is not does not survive,
+      and only on the installations old enough to be rebuilt.
+    */
+    #[test]
+    fn a_column_added_since_survives_the_table_being_rebuilt_under_it() {
+        let connection = Connection::open_in_memory().unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE turns (
+                   id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+                   session_id          TEXT    NOT NULL,
+                   surface             TEXT    NOT NULL,
+                   turn                INTEGER NOT NULL,
+                   model               TEXT    NOT NULL,
+                   input_tokens        INTEGER NOT NULL,
+                   cached_tokens       INTEGER NOT NULL,
+                   output_tokens       INTEGER NOT NULL,
+                   cost_usd            REAL    NOT NULL,
+                   tool_calls          INTEGER NOT NULL,
+                   largest_tool_result INTEGER NOT NULL,
+                   wall_ms             INTEGER NOT NULL,
+                   at                  INTEGER NOT NULL
+                 );",
+            )
+            .unwrap();
+        let ledger = Ledger::from_connection(connection).unwrap();
+
+        let columns: Vec<String> = ledger
+            .connection
+            .lock()
+            .unwrap()
+            .prepare("SELECT name FROM pragma_table_info('turns')")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+
+        for column in ["step", "kind", "estimated", "tool_cost_usd"] {
+            assert!(columns.contains(&column.to_string()), "the rebuild dropped {column}");
+        }
     }
 
     #[test]

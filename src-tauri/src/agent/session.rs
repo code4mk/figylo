@@ -1170,7 +1170,18 @@ pub struct Session {
     /// turn, and a resumed one is past it by definition.
     named: bool,
     history: Vec<Message>,
+    /// How many messages this conversation has carried.
+    ///
+    /// Moved out of the step loop, where it had been counting round
+    /// trips under a name that said messages. Nothing read it, so
+    /// nothing was wrong on screen — but the first thing to read it
+    /// would have found every message exactly one step long.
     turn: u32,
+    /// Which round trip of the message in flight, from 1.
+    ///
+    /// Not persisted: a resumed conversation has no message in flight,
+    /// and the one it was resumed from finished long ago.
+    step: u32,
 }
 
 impl Session {
@@ -1192,6 +1203,7 @@ impl Session {
             message: Spend::default(),
             context_used: 0,
             turn: 0,
+            step: 0,
         }
     }
 
@@ -1272,6 +1284,7 @@ impl Session {
             message: Spend::default(),
             context_used: snapshot.context_used,
             turn: snapshot.turn,
+            step: 0,
         }
     }
 
@@ -1985,7 +1998,12 @@ impl Session {
         mut cancel: oneshot::Receiver<()>,
     ) -> Result<(), String> {
         let Turn { provider, picker, approver, ctx, ledger } = turn;
+        // A message begins: what it has cost, how many requests it has
+        // taken, and which message it is. All three move together,
+        // because all three are facts about the same thing.
         self.message = Spend::default();
+        self.turn += 1;
+        self.step = 0;
 
         /*
           The seed goes on the front of the first user message, once.
@@ -2067,7 +2085,7 @@ impl Session {
                 return Ok(());
             }
 
-            self.turn += 1;
+            self.step += 1;
             let started = Instant::now();
 
             // The provider's events are forwarded as the loop's own, so the
@@ -2815,6 +2833,14 @@ impl Session {
         tool_cost_usd: f64,
         wall_ms: u32,
     ) -> f64 {
+        /*
+          Only a turn has a step number.
+
+          A summary is not the third round trip of anything — it is its
+          own request, made between messages — and numbering it would
+          put it in the middle of a count it does not belong to.
+        */
+        let step = matches!(kind, Kind::Turn).then_some(self.step);
         let cost = ledger
             .and_then(|ledger| {
                 ledger
@@ -2823,6 +2849,7 @@ impl Session {
                             session_id: self.config.session_id.clone(),
                             surface: self.config.surface,
                             turn: self.turn,
+                            step,
                             model: self.config.model.clone(),
                             kind,
                             usage,
@@ -4101,6 +4128,56 @@ mod tests {
             Some(80),
             "and a step that did report one is not thrown away because an earlier one did not"
         );
+    }
+
+    /*
+      `turn` numbers the message; `step` numbers the round trip.
+
+      They were one field, incremented inside the step loop, so a
+      three-step message wrote three rows with three different turn
+      numbers — and `COUNT(*) GROUP BY turn`, which is how anything
+      would ask "how many requests does a message take here", answered
+      one every time. Nothing read it yet, which is the only reason
+      this was never a visible fault.
+    */
+    #[tokio::test]
+    async fn a_message_is_one_turn_however_many_requests_it_takes() {
+        let ctx = scratch("turn-numbering");
+        let ledger = Ledger::in_memory().unwrap();
+        let mut session = session(Mode::Ask);
+
+        let first = answers(vec![
+            tool_turn(vec![call("ls", json!({ "path": "." }))]),
+            tool_turn(vec![call("ls", json!({ "path": "src" }))]),
+            text_turn("Done."),
+        ]);
+        run(&mut session, &first, &Yes, &ctx, Some(&ledger)).await.0.unwrap();
+
+        let second = answers(vec![text_turn("And again.")]);
+        run(&mut session, &second, &Yes, &ctx, Some(&ledger)).await.0.unwrap();
+
+        let rows = ledger.steps_of("s1").unwrap();
+        assert_eq!(
+            rows,
+            vec![(1, Some(1)), (1, Some(2)), (1, Some(3)), (2, Some(1))],
+            "three requests under one message, then a new message starting over"
+        );
+    }
+
+    /*
+      A summary is not the third round trip of anything.
+    */
+    #[tokio::test]
+    async fn an_aside_is_numbered_as_a_message_but_not_as_a_step() {
+        let ledger = Ledger::in_memory().unwrap();
+        let provider = answers(vec![text_turn("A summary.")]);
+        let mut session = session(Mode::Ask);
+        session.history = conversation(6);
+
+        session.compact(&provider, None, Some(&ledger)).await.unwrap();
+
+        let rows = ledger.steps_of("s1").unwrap();
+        assert_eq!(rows, vec![(0, None)], "no step, because it is a step of nothing");
     }
 
     /*
