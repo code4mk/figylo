@@ -789,6 +789,30 @@ export function FileExplorer({
         </button>
       </div>
 
+      {/*
+        Says the tree is filtered, and offers the way out of it.
+
+        A filter that hides most of a project has to admit it somewhere the eye
+        lands — the lit button in the header is the control, not the
+        explanation, and somebody who turned it on two hours ago is looking at
+        an explorer that has lost their files.
+      */}
+      {changesOnly && (
+        <div className="editor-explorer-filter flex items-center gap-1.5 px-2 py-1 shrink-0 text-[10px]">
+          <span className="flex-1 min-w-0 truncate">
+            {gitFiles.size === 0
+              ? "Changed files only"
+              : `Changed files only — ${gitFiles.size} of them`}
+          </span>
+          <button
+            className="editor-btn-text px-1.5 py-0.5 rounded shrink-0"
+            onClick={onToggleChangesOnly}
+          >
+            Show all
+          </button>
+        </div>
+      )}
+
       <div
         ref={scrollRef}
         className={`editor-explorer-scroll flex-1 min-h-0 overflow-y-auto overflow-x-hidden ${

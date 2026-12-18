@@ -2334,6 +2334,17 @@
   color: #5d636e;
 }
 
+.editor-placeholder-link {
+  color: #5d636e;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  transition: color 0.12s ease;
+}
+
+.editor-placeholder-link:hover {
+  color: #a5b4fc;
+}
+
 /* Image preview */
 
 .editor-image {
@@ -2788,6 +2799,14 @@
 
 .editor-explorer-empty {
   color: #5d636e;
+}
+
+/* The filtered tree's own line, which is why it is tinted like the button
+   that filters it rather than like the header above it. */
+.editor-explorer-filter {
+  color: #a5b4fc;
+  background: rgba(99, 102, 241, 0.1);
+  border-bottom: 1px solid #2a2f37;
 }
 
 .editor-explorer-scroll::-webkit-scrollbar {
@@ -3557,6 +3576,12 @@
 .light .editor-explorer-title,
 .light .editor-search-head {
   color: #4b5163;
+}
+
+.light .editor-explorer-filter {
+  color: #4f46e5;
+  background: rgba(99, 102, 241, 0.09);
+  border-bottom: 1px solid #e2e5eb;
 }
 
 .light .editor-explorer-empty {

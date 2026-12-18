@@ -27,6 +27,7 @@ import { useTerminalStore } from "../../stores/terminalStore";
 import { useThemeStore } from "../../stores/themeStore";
 import { TerminalSession } from "../../types/terminal";
 import { SHORTCUTS, keys, matches } from "../../services/shortcuts";
+import { isFront, noOverlayOpen } from "../../services/overlay-stack";
 // Type-only, so importing it doesn't pull the editor into the startup bundle.
 import type { EditorOpenRequest } from "../Editor/EditorModal";
 import type { ClaudeMentionRequest } from "../Claude/ClaudeModal";
@@ -180,6 +181,8 @@ export function AppShell() {
   const [editorRequest, setEditorRequest] = useState<EditorOpenRequest | null>(null);
   /** Counts the ⌘W presses handed to the editor; see the menu listener below. */
   const [editorCloseTab, setEditorCloseTab] = useState(0);
+  /** Ditto for ⌘N, which with the editor in front means a new file in it. */
+  const [editorNewTab, setEditorNewTab] = useState(0);
   const [updatesOpen, setUpdatesOpen] = useState(false);
   const [tabs, setTabs] = useState<TabInstance[]>([]);
   const [activeTabId, setActiveTabId] = useState<string | null>(null);
@@ -278,6 +281,29 @@ export function AppShell() {
   const [newWindowPrompt, setNewWindowPrompt] = useState(false);
 
   const handleNewWindow = useCallback(() => setNewWindowPrompt(true), []);
+
+  /**
+   * ⌘N, which belongs to whatever is in front of you.
+   *
+   * With the editor there it means a new file in its tab strip — that is what
+   * ⌘N does in every editor, and a whole new application window arriving
+   * instead is a jarring answer to it. Anywhere else it means what the menu
+   * says. The same arrangement ⌘W already has, for the same reason.
+   *
+   * The front test is the overlay stack's, not `editorOpen`: the editor can be
+   * open and sitting behind the Claude window, and a key pressed over Claude
+   * is not the editor's. Docked, it has no rank to be in front of — it is the
+   * base — so it asks instead whether anything is above it.
+   */
+  const handleNewWindowOrTab = useCallback(() => {
+    const editorInFront =
+      baseId === "figy-code-editor" ? noOverlayOpen() : isFront("editor");
+    if (editorInFront) {
+      setEditorNewTab((count) => count + 1);
+      return;
+    }
+    handleNewWindow();
+  }, [baseId, handleNewWindow]);
 
   const confirmNewWindow = useCallback((name: string) => {
     setNewWindowPrompt(false);
@@ -1055,7 +1081,7 @@ export function AppShell() {
 
   useEffect(() => {
     const unlisteners = [
-      listenToSelf("menu://new-window", () => handleNewWindow()),
+      listenToSelf("menu://new-window", () => handleNewWindowOrTab()),
       /*
         New Tab, the splits, Close Pane, Clear Terminal and the palette were
         listened for here. They left the native Menu with the rest of the
@@ -1102,7 +1128,7 @@ export function AppShell() {
       });
     };
   }, [
-    handleNewWindow,
+    handleNewWindowOrTab,
     handleNewTab,
     handleNewTabInSameDir,
     handleSplitPane,
@@ -1125,7 +1151,7 @@ export function AppShell() {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (matches(e, SHORTCUTS.newWindow)) {
         e.preventDefault();
-        handleNewWindow();
+        handleNewWindowOrTab();
       } else if (matches(e, SHORTCUTS.newTabSameDir)) {
         e.preventDefault();
         handleNewTabInSameDir();
@@ -1203,7 +1229,7 @@ export function AppShell() {
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [handleNewTab, handleNewTabInSameDir, handleClosePane, handleClearTerminal, switchToNextTab, switchToPreviousTab, handleSplitPane, handleSwitchTab, tabs, toggleTheme, toggleTerminal, toggleEditor, toggleClaude, toggleFigy, toggleDrawing, toggleApi, toggleAuth]);
+  }, [handleNewWindowOrTab, handleNewTab, handleNewTabInSameDir, handleClosePane, handleClearTerminal, switchToNextTab, switchToPreviousTab, handleSplitPane, handleSwitchTab, tabs, toggleTheme, toggleTerminal, toggleEditor, toggleClaude, toggleFigy, toggleDrawing, toggleApi, toggleAuth]);
 
   const activeTab = tabs.find((t) => t.id === activeTabId);
 
@@ -1473,6 +1499,7 @@ export function AppShell() {
               onOpenTerminal={createTab}
               openRequest={editorRequest}
               closeTabRequest={editorCloseTab}
+              newTabRequest={editorNewTab}
               chordRef={editorChordRef}
             />
           </Suspense>

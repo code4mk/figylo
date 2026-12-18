@@ -66,6 +66,7 @@ import { indentGuides } from "./editorIndent";
 import { minimap } from "./editorMinimap";
 import { gitChangeField, gitChangeGutter, setGitChanges } from "./editorGitChanges";
 import { gitBlameAnnotation, setBlame } from "./editorBlame";
+import { reloadEdit } from "./editorReload";
 import { GitBlame, GitFileDiff } from "../../services/git";
 import { Remote } from "../../services/git-forge";
 import { isMac } from "../../services/platform";
@@ -1514,21 +1515,36 @@ export const EditorSurface = forwardRef<EditorSurfaceHandle, EditorSurfaceProps>
           const view = viewRef.current;
 
           if (isCurrent && view) {
-            // Through the view so the change is undoable — a reload the user
-            // didn't expect should be reversible like anything else.
-            view.dispatch({
-              changes: { from: 0, to: view.state.doc.length, insert: content },
-              // Selection is clamped rather than reset: a reload from disk
-              // usually leaves the user near where they were.
-              selection: {
-                anchor: Math.min(view.state.selection.main.anchor, content.length),
-              },
-            });
+            const edit = reloadEdit(view.state.doc.toString(), content);
+            if (edit) {
+              /*
+                Only the part that differs, and the view is pinned to the line
+                it was showing.
+
+                Replacing the whole document moved every position in it, so a
+                file rewritten under the reader — an agent editing the project,
+                a formatter, a checkout — threw them to somewhere else in it,
+                usually the top, for a change of two lines they may not even
+                have been looking at. `reloadEdit` keeps the common beginning
+                and end, and the snapshot — mapped through the edit, so it
+                follows its line rather than its offset — puts the scroll back
+                where it was. The selection maps through the change by itself,
+                which is more than the clamp this used to do.
+
+                Through the view so the change is undoable: a reload the user
+                didn't ask for should be reversible like anything else.
+              */
+              const changes = view.state.changes(edit);
+              const snapshot = view.scrollSnapshot().map(changes);
+              view.dispatch({
+                changes,
+                effects: snapshot ? [snapshot] : [],
+              });
+            }
             record.state = view.state;
           } else {
-            record.state = record.state.update({
-              changes: { from: 0, to: record.state.doc.length, insert: content },
-            }).state;
+            const edit = reloadEdit(record.state.doc.toString(), content);
+            if (edit) record.state = record.state.update({ changes: edit }).state;
             /*
               A background buffer has no live view, so the document-sync plugin
               that would normally notice this isn't running. Without this the
