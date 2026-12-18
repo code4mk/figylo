@@ -75,8 +75,16 @@ test("a number half typed keeps its text, whatever it parses to", () => {
 test("clearing the box means unset rather than zero", () => {
   // A context window of 0 and a context window nobody has set are
   // different things: one divides by zero, the other says so.
-  assert.equal(typedNumber("").value, undefined);
-  assert.equal(typedNumber("0").value, 0);
+  // Asserted rather than reached through `?.`: a null here would make
+  // the first check pass for the wrong reason, because `null?.value`
+  // is also undefined.
+  const empty = typedNumber("");
+  assert.ok(empty, "an empty box is a number still being typed, not a refusal");
+  assert.equal(empty.value, undefined);
+
+  const zero = typedNumber("0");
+  assert.ok(zero);
+  assert.equal(zero.value, 0);
 });
 
 test("a keystroke that cannot be part of a number is refused", () => {
@@ -97,7 +105,9 @@ test("Bengali digits are numbers", () => {
   // `Number("০.৬")` is NaN — so the price would silently unset itself.
   assert.equal(toLatinDigits("০.৬"), "0.6");
   assert.deepEqual(typedNumber("০.৬"), { text: "0.6", value: 0.6 });
-  assert.equal(typedNumber("২০০০০০").value, 200000);
+  const bangla = typedNumber("২০০০০০");
+  assert.ok(bangla, "Bangla digits are digits");
+  assert.equal(bangla.value, 200000);
 });
 
 /* ─── Reading JSON that is not finished ───────────────────────────────────── */
@@ -255,10 +265,15 @@ test("a result with nothing to measure says nothing", () => {
 
 /* ─── The line that reminds the model what is left ─────────────────────────── */
 
+/** The request, which is also the turn's header. */
+function asked(id: number, text: string): Block {
+  return { id, kind: "turn", text, startedAt: 0, costUsd: 0, steps: 0, files: [] };
+}
+
 /** A transcript with one plan in it, which is the only shape there is. */
 function withPlan(...items: [string, TodoItem["status"]][]): Block[] {
   return [
-    { id: 1, kind: "user", text: "fix the timeout" },
+    asked(1, "fix the timeout"),
     { id: 2, kind: "todos", items: items.map(([text, status]) => ({ text, status })) },
   ];
 }
@@ -288,7 +303,7 @@ test("a finished plan adds nothing, which is the common case", () => {
 });
 
 test("no plan at all adds nothing", () => {
-  assert.equal(withOpenPlan("hello", [{ id: 1, kind: "user", text: "hello" }]), "hello");
+  assert.equal(withOpenPlan("hello", [asked(1, "hello")]), "hello");
 });
 
 /* ─── The plan, pinned ─────────────────────────────────────────────────────── */
@@ -318,7 +333,7 @@ test("a finished plan names no step", () => {
 });
 
 test("no plan is no strip", () => {
-  assert.equal(planStrip([{ id: 1, kind: "user", text: "hello" }]), null);
+  assert.equal(planStrip([asked(1, "hello")]), null);
 });
 
 test("the strip carries the plan's own id, so one can be put away and the next cannot", () => {
@@ -331,7 +346,7 @@ test("the strip carries the plan's own id, so one can be put away and the next c
   assert.equal(first?.id, 2, "the todos block's id, not the strip's own invention");
 
   const later: Block[] = [
-    { id: 1, kind: "user", text: "fix the timeout" },
+    asked(1, "fix the timeout"),
     { id: 2, kind: "todos", items: [{ text: "one", status: "done" }] },
     { id: 7, kind: "todos", items: [{ text: "two", status: "pending" }] },
   ];

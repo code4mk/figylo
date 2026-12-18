@@ -19,6 +19,8 @@ the context window — is the rest of the year.
 | [`TASKS.md`](./TASKS.md) | The order it is built in, and what is actually done. Sections 1–8 are the agent; 9–11 are what makes it a harness |
 | [`COST.md`](./COST.md) | What a turn costs and how to make the harness cost less — fewer round trips, a lighter conversation, cheaper tokens, and the six numbers that are invisible today. **Proposed, not started** |
 | [`COST-TASKS.md`](./COST-TASKS.md) | That programme in order, as things to tick off, with the gates that can close three of its phases before they are built |
+| [`ACCOUNTING.md`](./ACCOUNTING.md) | Why four of the figures on screen were wrong, and what one wire format does and does not standardise about counting tokens. **A prerequisite for `COST.md`**, not a sibling: optimising against numbers that do not mean what they say is how a harness gets slower while its dashboard improves |
+| [`ACCOUNTING-TASKS.md`](./ACCOUNTING-TASKS.md) | That work as things to tick off. All four phases are written; what is left needs real API keys, and the rule is that no number ships without a recorded response that proves it |
 
 **Status (2026-11-25): the agent works, and the panel does not exist.**
 Sections 1–6 and 8–11 of `TASKS.md` are in: a turn loop in

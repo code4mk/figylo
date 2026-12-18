@@ -62,7 +62,8 @@ test("a collapsed tree is one row", () => {
   const root = row("$", "object", 3);
   const { rows } = flatten(root, new Map(), new Set());
   assert.equal(rows.length, 1);
-  assert.equal(rows[0].open, false);
+  assert.equal(rows[0].kind, "value", "a collapsed root is a row, not a 'more' marker");
+  assert.equal(rows[0].kind === "value" ? rows[0].open : null, false);
 });
 
 test("an expanded container contributes its loaded children", () => {

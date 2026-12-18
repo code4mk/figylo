@@ -464,6 +464,7 @@ test("finishing stops the spinner and clears any question", () => {
     id: "c1",
     name: "edit",
     arguments: { path: "a.rs", old: "x", new: "y" },
+    target: "a.rs",
   });
   assert.ok(state.live);
   state = applyEvent(state, { kind: "finished", reason: "stop" });
@@ -698,6 +699,8 @@ test("a question the model asked is drawn as the card a permission uses", () => 
     id: "ask_1",
     question: "The field is used in two places. Rename both?",
     options: ["Rename both", "Leave the old one"],
+    // Not a question about a plan, so there are no steps to show.
+    steps: [],
   });
   const live = state.live;
   assert.ok(live);
@@ -714,6 +717,7 @@ test("a question always offers the answer the model did not think of", () => {
     id: "ask_1",
     question: "Which?",
     options: ["this", "that"],
+    steps: [],
   });
   const prompt = state.live!.prompt;
   assert.equal(prompt.options.length, 3);
@@ -727,6 +731,7 @@ test("an empty option is dropped rather than drawn as a blank row", () => {
     id: "ask_1",
     question: "Which?",
     options: ["this", "   ", "that"],
+    steps: [],
   });
   assert.deepEqual(
     state.live!.prompt.options.map((option) => option.label),
@@ -1022,7 +1027,7 @@ test("a second plan replaces the first rather than stacking up", () => {
 });
 
 test("ten updates leave one plan, still where it was first written", () => {
-  const events = [{ kind: "user" as const, text: "x" }].slice(0, 0);
+  const events: TurnEvent[] = [];
   let state = play(
     ...wrote("t0", [["one", "pending"], ["two", "pending"]]),
     { kind: "text", text: "Starting." }
@@ -1172,7 +1177,9 @@ test("a paused step is not resurrected by anything but the model writing the lis
 
   // The model saying so is the one thing that moves it.
   const written = wrote("t2", [["add the timeout", "running"], ["test it", "pending"]]).reduce(
-    applyEvent,
+    // Wrapped, as `applyEvent`'s own doc comment asks: `reduce` passes
+    // the index into its third parameter.
+    (state, event) => applyEvent(state, event),
     later
   );
   const plan = written.blocks.find((block) => block.kind === "todos");
@@ -1976,7 +1983,7 @@ function finished(extra: Partial<ToolRow> = {}): ToolRow {
 }
 
 test("a diff opens, as it always has", () => {
-  assert.equal(shouldOpen(finished({ diff: [{ sign: "+", text: "x" }] })), true);
+  assert.equal(shouldOpen(finished({ diff: [{ no: null, sign: "+", text: "x" }] })), true);
 });
 
 test("a failed row opens, because its output is the explanation", () => {
