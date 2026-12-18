@@ -455,6 +455,21 @@ export function ToolCall({
           {state === "running" && seconds > 0 && (
             <span className="figy-tool-seconds">{formatElapsed(seconds * 1000)}</span>
           )}
+          {/*
+            What this result will cost on every turn from here on.
+
+            A tool result is not paid for once. It sits in the history
+            and is re-sent with every later request, so a single 20k
+            read is the most expensive thing in a long session — and
+            the backend had always measured it and thrown the figure
+            away. On the row it went by, where somebody can connect
+            the price to the call that caused it.
+          */}
+          {tool.tokens !== undefined && tool.tokens > 0 && (
+            <span className="figy-tool-tokens" title="Added to the conversation, and re-sent with every later turn">
+              {formatTokens(tool.tokens)}
+            </span>
+          )}
           {expandable && (
             <>
               {size && <span className="figy-tool-size">{size}</span>}

@@ -929,11 +929,7 @@ export function AgentPanel({ root, look, mention, onOpenFile, onClose }: AgentPa
             label={session.status}
             /* A compaction has neither: see `RunningLine`. */
             elapsed={session.running ? formatElapsed(elapsed) : undefined}
-            tokens={
-              session.running
-                ? formatTokens(session.usage?.output ?? session.streamed / 4)
-                : undefined
-            }
+            tokens={session.running ? formatTokens(session.liveTokens) : undefined}
           />
         )}
 

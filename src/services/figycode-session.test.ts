@@ -30,6 +30,7 @@ import {
   applyEvent,
   ASKING_TOOLS,
   consentFor,
+  messageHitRate,
   NEVER_REMEMBERED,
   type ConsentType,
   enterMeans,
@@ -202,15 +203,147 @@ test("the token meter moves while the text is still arriving", () => {
   assert.equal(pushUser(state, "next").streamed, 0, "it resets per message");
 });
 
+/* ─── The live meter ───────────────────────────────────────────────────────── */
+
+/*
+  The number beside the spinner. It read the last step's output, frozen
+  at whatever the first round trip happened to produce.
+*/
+test("the meter counts tool arguments, not only prose", () => {
+  // A step that rewrites a file streams the whole new file as a JSON
+  // string and not one character of prose. Counting only `text` left
+  // the meter dead through exactly the steps that cost the most.
+  const state = play(
+    { kind: "toolStarted", id: "c1", name: "write" },
+    { kind: "toolArguments", id: "c1", delta: "x".repeat(400) }
+  );
+  assert.equal(state.liveTokens, 100, "400 characters of argument is 100 tokens");
+});
+
+test("the meter never goes backwards inside a message", () => {
+  // It counts work already done, and work already done does not become
+  // undone. A measurement that lands lower than the estimate it
+  // replaces is still the same text, so the honest move is to keep the
+  // larger figure rather than take a visible step back.
+  const events: TurnEvent[] = [
+    { kind: "text", text: "a".repeat(4000) },
+    {
+      kind: "turn", input: 1000, cached: 0, output: 10, costUsd: 0.001,
+      message: { input: 1000, cached: 0, output: 10, costUsd: 0.001 },
+      spent: 0.001, hitRate: 0, estimated: false, contextPercent: 1,
+    },
+    { kind: "toolStarted", id: "c1", name: "read" },
+    { kind: "toolFinished", id: "c1", name: "read", text: "ok", detail: null, tokens: 900 },
+    { kind: "text", text: "b".repeat(800) },
+  ];
+
+  let state = pushUser(emptySession(), "go");
+  let highest = 0;
+  for (const event of events) {
+    state = applyEvent(state, event);
+    assert.ok(
+      state.liveTokens >= highest,
+      `the meter fell from ${highest} to ${state.liveTokens} on ${event.kind}`
+    );
+    highest = state.liveTokens;
+  }
+});
+
+test("a measurement replaces the estimate of the same text rather than adding to it", () => {
+  // `streamed` goes back to zero when a real count lands. Keeping it
+  // would add the guess to the measurement and bill the same words
+  // twice on screen.
+  const state = play(
+    { kind: "text", text: "a".repeat(4000) },
+    {
+      kind: "turn", input: 1000, cached: 0, output: 2000, costUsd: 0.001,
+      message: { input: 1000, cached: 0, output: 2000, costUsd: 0.001 },
+      spent: 0.001, hitRate: 0, estimated: false, contextPercent: 1,
+    }
+  );
+  assert.equal(state.streamed, 0);
+  assert.equal(state.liveTokens, 2000, "the measured figure, not 2000 + 1000");
+});
+
+test("the meter keeps the message's figure while a tool runs", () => {
+  // The pause where somebody most wants to know something is still
+  // happening. The count holds rather than resetting — nothing is
+  // streaming, and a meter that fell to zero would read as a crash.
+  const state = play(
+    {
+      kind: "turn", input: 1000, cached: 0, output: 1500, costUsd: 0.001,
+      message: { input: 1000, cached: 0, output: 1500, costUsd: 0.001 },
+      spent: 0.001, hitRate: 0, estimated: false, contextPercent: 1,
+    },
+    { kind: "toolStarted", id: "c1", name: "bash" }
+  );
+  assert.equal(state.liveTokens, 1500);
+});
+
+test("a new message starts the meter over", () => {
+  const first = play({
+    kind: "turn", input: 1000, cached: 0, output: 1500, costUsd: 0.001,
+    message: { input: 1000, cached: 0, output: 1500, costUsd: 0.001 },
+    spent: 0.001, hitRate: 0, estimated: false, contextPercent: 1,
+  });
+  assert.equal(pushUser(first, "next").liveTokens, 0);
+});
+
+test("a tool result carries what it put into the conversation", () => {
+  // The backend has always worked this out — it is what the cap on
+  // tool output is enforced against — and then dropped it. A result is
+  // paid for again on every turn that follows it, which makes it the
+  // most useful number on the row.
+  const state = play(
+    { kind: "toolStarted", id: "c1", name: "read" },
+    { kind: "toolFinished", id: "c1", name: "read", text: "contents", detail: null, tokens: 18_400 }
+  );
+  const row = state.blocks.find((block) => block.kind === "tool");
+  assert.equal(row?.kind === "tool" ? row.tool.tokens : undefined, 18_400);
+});
+
 /* ─── Cost ─────────────────────────────────────────────────────────────────── */
 
-test("spend accumulates across the turns of one message", () => {
+test("the running totals are taken from the backend, not added up here", () => {
+  // The session already does this arithmetic to check its budget. A
+  // second accumulator on this side is one that is wrong for the rest
+  // of the session the first time an event goes missing.
   const state = play(
-    { kind: "turn", input: 1000, cached: 800, output: 20, costUsd: 0.001, hitRate: 80, estimated: false, contextPercent: 1 },
-    { kind: "turn", input: 2000, cached: 1800, output: 30, costUsd: 0.002, hitRate: 90, estimated: false, contextPercent: 2 }
+    {
+      kind: "turn", input: 1000, cached: 800, output: 20, costUsd: 0.001,
+      message: { input: 1000, cached: 800, output: 20, costUsd: 0.001 },
+      spent: 0.001, hitRate: 80, estimated: false, contextPercent: 1,
+    },
+    {
+      kind: "turn", input: 2000, cached: 1800, output: 30, costUsd: 0.002,
+      message: { input: 3000, cached: 2600, output: 50, costUsd: 0.003 },
+      spent: 0.003, hitRate: 90, estimated: false, contextPercent: 2,
+    }
   );
   assert.ok(Math.abs(state.spent - 0.003) < 1e-9);
-  assert.equal(state.usage?.hitRate, 90, "the bar shows the latest turn");
+  assert.equal(state.usage?.message.output, 50, "the message, not its last step");
+  assert.equal(state.liveTokens, 50);
+});
+
+test("the cache chip reads the message's rate, not the last step's", () => {
+  // One step is a sample of one: the first round trip of a message has
+  // little to hit and reads low, every one after it reads high, and a
+  // chip flickering between them said nothing about either.
+  const state = play({
+    kind: "turn", input: 2000, cached: 1800, output: 30, costUsd: 0.002,
+    message: { input: 3000, cached: 2600, output: 50, costUsd: 0.003 },
+    spent: 0.003, hitRate: 90, estimated: false, contextPercent: 2,
+  });
+  assert.equal(messageHitRate(state), 87, "2600 of 3000, not the step's 90");
+});
+
+test("a message nothing reported a cache for has no rate rather than a zero", () => {
+  const state = play({
+    kind: "turn", input: 2000, cached: null, output: 30, costUsd: 0.002,
+    message: { input: 3000, cached: null, output: 50, costUsd: 0.003 },
+    spent: 0.003, hitRate: null, estimated: false, contextPercent: 2,
+  });
+  assert.equal(messageHitRate(state), null);
 });
 
 /*
@@ -228,6 +361,8 @@ test("a cache count nobody could read stays unknown rather than becoming zero", 
     cached: null,
     output: 20,
     costUsd: 0.12,
+    message: { input: 40500, cached: null, output: 20, costUsd: 0.12 },
+    spent: 0.12,
     hitRate: null,
     estimated: false,
     contextPercent: 20,
@@ -244,6 +379,8 @@ test("a turn the endpoint reported nothing for is marked, not shown as free", ()
     cached: null,
     output: 300,
     costUsd: 0.028,
+    message: { input: 8000, cached: null, output: 300, costUsd: 0.028 },
+    spent: 0.028,
     hitRate: null,
     estimated: true,
     contextPercent: 4,
@@ -373,6 +510,8 @@ test("how full the window is rides along with the cost", () => {
     cached: 0,
     output: 50,
     costUsd: 0.01,
+    message: { input: 1000, cached: 0, output: 50, costUsd: 0.01 },
+    spent: 0.01,
     hitRate: 0,
     estimated: false,
     contextPercent: 42,
@@ -2440,18 +2579,24 @@ test("every message starts a turn, shown or not", () => {
   assert.equal(openTurn(quiet).text, "", "nothing of the person's to quote");
 });
 
-test("a turn's cost is summed, because the event fires per round trip", () => {
+test("a turn shows what the whole message cost, not its last round trip", () => {
   // `TurnEvent::Turn` is sent once per call to the model, so a turn
   // with tool steps in it sends several. Taking the last would report
-  // the final round trip as the price of the whole turn.
+  // the final round trip as the price of the whole turn — and the
+  // final round trip is usually the shortest, so the figure would go
+  // *down* as the work went on.
   let state = pushUser(emptySession(), "do it");
+  let running = 0;
   for (const costUsd of [0.001, 0.002, 0.004]) {
+    running += costUsd;
     state = applyEvent(state, {
       kind: "turn",
       input: 1000,
       cached: 0,
       output: 20,
       costUsd,
+      message: { input: 1000, cached: 0, output: 20, costUsd: running },
+      spent: running,
       hitRate: 0,
       estimated: false,
       contextPercent: 1,
@@ -2469,6 +2614,8 @@ test("a second message starts the cost over without losing the first turn's", ()
     cached: 0,
     output: 1,
     costUsd: 0.005,
+    message: { input: 10, cached: 0, output: 1, costUsd: 0.005 },
+    spent: 0.005,
     hitRate: 0,
     estimated: false,
     contextPercent: 1,
@@ -2635,6 +2782,8 @@ test("a folded turn says how much it is hiding", () => {
     cached: 0,
     output: 1,
     costUsd: 0.02,
+    message: { input: 10, cached: 0, output: 1, costUsd: 0.02 },
+    spent: 0.02,
     hitRate: 0,
     estimated: false,
     contextPercent: 1,

@@ -57,7 +57,7 @@ import { ModelBar, PlanBar, Transcript, useModelChange } from "./FigyBlocks";
 import { openTarget } from "../../services/figycode-open";
 import { emitToSelf } from "../../services/windows";
 import { PromptCard, PromptDetails } from "./FigyPrompt";
-import { escapeMeans } from "../../services/figycode-session";
+import { escapeMeans, messageHitRate } from "../../services/figycode-session";
 import { hasDetails } from "../../services/figycode-proposal";
 import { Composer, CompletionPopup, RunningLine } from "./FigyComposer";
 import { Background } from "./FigyBackground";
@@ -987,14 +987,12 @@ export const FigyLane = forwardRef<FigyLaneHandle, FigyLaneProps>(function FigyL
             /* A compaction has neither: see `RunningLine`. The two
                together are what makes this a turn. */
             elapsed={session.running ? formatElapsed(elapsed) : undefined}
-            /* The provider's figure once it lands, the rough one until
-               then — a meter that reads zero while text is pouring in is
-               worse than an estimate. */
-            tokens={
-              session.running
-                ? formatTokens(session.usage?.output ?? session.streamed / 4)
-                : undefined
-            }
+            /* Measured where it has been measured, estimated for
+               whatever has streamed since, and for the whole message
+               rather than its last step. `??` used to make the last
+               step's figure stick the moment one arrived, so the meter
+               froze at the end of step one and never moved again. */
+            tokens={session.running ? formatTokens(session.liveTokens) : undefined}
           />
         )}
 
@@ -1140,8 +1138,15 @@ export const FigyLane = forwardRef<FigyLaneHandle, FigyLaneProps>(function FigyL
             would make that claim falsely, and it is an afternoon's
             search for a fault that is not there.
           */}
-          {session.usage ? `cache ${session.usage.hitRate ?? "—"}${
-            session.usage.hitRate === null ? "" : "%"
+          {/*
+            And the message's rate, not the last step's. A single step
+            is a sample of one: the first round trip of a message has
+            little to hit and reads low, every one after it reads high,
+            and a chip that flickered between them said nothing about
+            either.
+          */}
+          {session.usage ? `cache ${messageHitRate(session) ?? "—"}${
+            messageHitRate(session) === null ? "" : "%"
           } · ` : ""}
           {session.usage?.estimated ? "~" : ""}
           {formatCost(session.spent)}

@@ -58,6 +58,20 @@ export interface ToolInfo {
 }
 
 /**
+ * What a stretch of work has come to, while it is still coming to it.
+ *
+ * `cached` is `null` until something reports one, and stays `null` for
+ * a whole message if nothing ever does: a message half of whose steps
+ * reported a cache count did not cache half as well.
+ */
+export interface Spend {
+  input: number;
+  cached: number | null;
+  output: number;
+  costUsd: number;
+}
+
+/**
  * One thing that happened during a turn.
  *
  * A discriminated union on `kind`, mirroring `TurnEvent` in
@@ -178,6 +192,17 @@ export type TurnEvent =
       cached: number | null;
       output: number;
       costUsd: number;
+      /**
+       * Everything this **message** has cost so far.
+       *
+       * Sent whole rather than summed here. The event fires once per
+       * round trip, so a message with twelve tool steps sends a dozen,
+       * and a window that adds them up is a window that is wrong for
+       * the rest of the session if it ever misses one.
+       */
+      message: Spend;
+      /** The session's spend, asides included. */
+      spent: number;
       hitRate: number | null;
       /**
        * Whether these numbers were measured or worked out.

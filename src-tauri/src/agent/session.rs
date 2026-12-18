@@ -661,6 +661,46 @@ impl Picker for OfferEverything {
     }
 }
 
+/// What a stretch of work has come to, while it is still coming to it.
+///
+/// Tokens and money in one place because they are read in one place: the
+/// meter on screen shows the first and the row under it shows the
+/// second, and two structs would let them come to describe two
+/// different stretches of work.
+///
+/// `cached` is `None` until something reports one, and stays `None` for
+/// a whole message if nothing ever does — a message half of whose steps
+/// reported a cache count is not a message that cached half as well.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Spend {
+    pub input: u32,
+    pub cached: Option<u32>,
+    pub output: u32,
+    pub cost_usd: f64,
+}
+
+impl Spend {
+    /// Folds one round trip in.
+    fn add(&mut self, usage: &Usage, cost_usd: f64) {
+        self.input += usage.input;
+        self.output += usage.output;
+        self.cost_usd += cost_usd;
+        /*
+          A known count joins what is known; an unknown one is simply
+          not added.
+
+          The alternative — unknown poisons the message — would throw
+          away a figure that was measured because a later step was not,
+          and the common case for that is one endpoint, one step, one
+          spelling nobody has added yet.
+        */
+        if let Some(count) = usage.cached {
+            *self.cached.get_or_insert(0) += count;
+        }
+    }
+}
+
 /// What the window is told as a turn proceeds.
 ///
 /// A superset of the provider's stream: the provider knows about text and
@@ -822,6 +862,22 @@ pub enum TurnEvent {
         cached: Option<u32>,
         output: u32,
         cost_usd: f64,
+        /// Everything this **message** has cost so far, across all of
+        /// its round trips.
+        ///
+        /// Sent rather than summed on the other side. This event fires
+        /// once per round trip, so a message with twelve tool steps
+        /// sends a dozen — and a window adding them up is a window that
+        /// is wrong for good if it ever misses one. The session already
+        /// does this arithmetic to check the budget; doing it twice
+        /// invites the two answers to differ.
+        message: Spend,
+        /// The whole session's spend, asides included.
+        ///
+        /// The status bar used to accumulate `cost_usd`, which left it
+        /// short by whatever summarising had cost until somebody opened
+        /// `/usage`.
+        spent: f64,
         hit_rate: Option<u8>,
         /// Whether these numbers were measured or worked out.
         ///
@@ -1043,6 +1099,14 @@ pub struct Session {
     last_pick: Option<String>,
     /// What this session has spent, against `budget_usd`.
     spent: f64,
+    /// What the message being worked on has cost so far.
+    ///
+    /// Reset by `send`, so it spans every round trip one message takes —
+    /// which is the figure anybody watching a turn actually wants. The
+    /// per-step numbers answer *what did the model just do*; this
+    /// answers *what is this costing me*, and only the second is worth
+    /// a meter that moves.
+    message: Spend,
     /// The last turn's input count, which is the best estimate of how
     /// full the window is: the next request re-sends all of it.
     context_used: u32,
@@ -1096,6 +1160,7 @@ impl Session {
             tools: None,
             last_pick: None,
             spent: 0.0,
+            message: Spend::default(),
             context_used: 0,
             turn: 0,
         }
@@ -1173,6 +1238,9 @@ impl Session {
             named: true,
             history: snapshot.history,
             spent: snapshot.spent,
+            // A resumed conversation has no message in flight, and the
+            // one it was resumed from finished long ago.
+            message: Spend::default(),
             context_used: snapshot.context_used,
             turn: snapshot.turn,
         }
@@ -1888,6 +1956,7 @@ impl Session {
         mut cancel: oneshot::Receiver<()>,
     ) -> Result<(), String> {
         let Turn { provider, picker, approver, ctx, ledger } = turn;
+        self.message = Spend::default();
 
         /*
           The seed goes on the front of the first user message, once.
@@ -2686,6 +2755,8 @@ impl Session {
             cached: usage.cached,
             output: usage.output,
             cost_usd: cost,
+            message: self.message,
+            spent: self.spent,
             hit_rate: usage.hit_rate(),
             estimated,
             context_percent: self.context_percent(),
@@ -2745,6 +2816,16 @@ impl Session {
           on installations with a writable database is not a budget.
         */
         self.spent += cost + tool_cost_usd;
+        /*
+          The message's own running total, which includes the asides it
+          caused.
+
+          A compaction fires because *this* message filled the window,
+          so its price belongs to this message. Folding it in here is
+          what lets the meter stay honest through the one pause in a
+          turn that costs real money and shows nothing happening.
+        */
+        self.message.add(&usage, cost + tool_cost_usd);
         cost
     }
 
@@ -3927,6 +4008,73 @@ mod tests {
     }
 
     /*
+      The meter's figure is the message's, not the last step's.
+
+      `TurnEvent::Turn` fires once per round trip. The window used to
+      take the latest and show it, so a message that made twelve
+      requests displayed the twelfth — which on a long tool run is a
+      number that goes *down* as the work goes on, because the last
+      request is usually the shortest.
+    */
+    #[tokio::test]
+    async fn the_running_totals_are_the_whole_message_rather_than_its_last_step() {
+        let ctx = scratch("message-totals");
+        let provider = answers(vec![
+            tool_turn(vec![call("ls", json!({ "path": "." }))]),
+            tool_turn(vec![call("ls", json!({ "path": "src" }))]),
+            text_turn("Done."),
+        ]);
+        let mut session = session(Mode::Ask);
+
+        let (result, events) = run(&mut session, &provider, &Yes, &ctx, None).await;
+        assert!(result.is_ok());
+
+        let reported: Vec<(u32, Spend)> = events
+            .iter()
+            .filter_map(|event| match event {
+                TurnEvent::Turn { output, message, .. } => Some((*output, *message)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(reported.len(), 3, "one per round trip");
+
+        for pair in reported.windows(2) {
+            assert!(
+                pair[1].1.output >= pair[0].1.output && pair[1].1.cost_usd >= pair[0].1.cost_usd,
+                "a running total only ever runs forwards: {:?} then {:?}",
+                pair[0].1,
+                pair[1].1
+            );
+        }
+        let last = reported.last().unwrap().1;
+        assert_eq!(
+            last.output,
+            reported.iter().map(|(step, _)| step).sum::<u32>(),
+            "the running figure is every step added up, not the latest one"
+        );
+        assert!((last.cost_usd - session.spent).abs() < 1e-9, "and it agrees with the budget");
+    }
+
+    /*
+      A cache count nobody reported does not make a message that cached
+      nothing.
+    */
+    #[test]
+    fn a_step_with_no_cache_count_leaves_the_message_unknown_rather_than_zero() {
+        let mut spend = Spend::default();
+        spend.add(&Usage { input: 100, output: 10, cached: None }, 0.01);
+        assert_eq!(spend.cached, None);
+        assert_eq!(spend.input, 100, "the tokens were still counted");
+
+        spend.add(&Usage { input: 100, output: 10, cached: Some(80) }, 0.01);
+        assert_eq!(
+            spend.cached,
+            Some(80),
+            "and a step that did report one is not thrown away because an earlier one did not"
+        );
+    }
+
+    /*
       A turn that failed was still charged for.
 
       The request was accepted and the input was billed the moment it
@@ -5095,6 +5243,8 @@ mod tests {
             cached: Some(5),
             output: 2,
             cost_usd: 0.01,
+            message: Spend { input: 30, cached: Some(5), output: 7, cost_usd: 0.04 },
+            spent: 0.09,
             hit_rate: Some(50),
             estimated: false,
             context_percent: Some(12),
@@ -5105,6 +5255,10 @@ mod tests {
         assert!(turn.get("hitRate").is_some());
         assert_eq!(turn["contextPercent"], 12);
         assert_eq!(turn["estimated"], false);
+        // The message's running totals, under the names the window reads.
+        assert_eq!(turn["message"]["output"], 7);
+        assert_eq!(turn["message"]["costUsd"], 0.04);
+        assert_eq!(turn["spent"], 0.09);
 
         /*
           An unknown figure crosses the wire as `null`, never as `0`.
@@ -5120,6 +5274,8 @@ mod tests {
             cached: None,
             output: 2,
             cost_usd: 0.01,
+            message: Spend { input: 30, cached: None, output: 7, cost_usd: 0.04 },
+            spent: 0.09,
             hit_rate: None,
             estimated: true,
             context_percent: None,
@@ -5127,6 +5283,11 @@ mod tests {
         .unwrap();
         assert_eq!(unread["cached"], Value::Null);
         assert_eq!(unread["hitRate"], Value::Null);
+        assert_eq!(
+            unread["message"]["cached"],
+            Value::Null,
+            "and a message nothing reported a cache for is unknown, not uncached"
+        );
         assert_eq!(unread["estimated"], true);
 
         let finished = serde_json::to_value(TurnEvent::Finished {

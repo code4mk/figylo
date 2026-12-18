@@ -6,7 +6,8 @@ document is the argument; this one is the order and the state.
 Same rule as [`TASKS.md`](./TASKS.md) and [`COST-TASKS.md`](./COST-TASKS.md):
 **checked means written and tested.** A task with no test is not done.
 
-**Where it stands (2026-12-19): phases 1 and 2 are in, bar the fixtures.**
+**Where it stands (2026-12-19): phases 1 and 2 are in, and phase 3 bar the
+sub-agent. Phase 0's fixtures are still outstanding and gate the rest.**
 
 `CACHED_KEYS` holds one spelling — the format's own — because the rule above
 says a spelling is added once it has been *seen*, not guessed at. Phase 0 is
@@ -20,6 +21,16 @@ installation, in a transaction, and is skipped on every database created after
 this. The alternative — a nullable column for new installs and a `NOT NULL`
 one for old — would have been a write that succeeds on one machine and fails
 on another.
+
+Two deviations from phase 3 as written here. The message totals are
+**computed in `session.rs` and sent**, rather than summed on the other side as
+3a says: the session already does that arithmetic for the budget, and a second
+accumulator is one that goes wrong for good the first time an event is missed.
+The event carries the session's `spent` for the same reason, which also closes
+the status-bar lag phase 2 left open. And the cache chip shows the **message's**
+rate rather than the session's: a lifetime average is dominated by the cold
+first turn, where the figure under the message being worked on is about the
+work being watched.
 
 Two notes from phase 2. `Totals.turns` now counts **turns only**: a summary
 is not a turn, and letting one be counted would have changed what `$ per
@@ -211,28 +222,28 @@ summed and displayed correctly.
 > `{tokens}`, and 3b and 3c keep it moving when the model is not the thing
 > that is working.
 
-- [ ] `session.rs` — `TurnEvent::Turn` carries **message-level running totals**
+- [x] `session.rs` — `TurnEvent::Turn` carries **message-level running totals**
       alongside the step's own. The session already accumulates `spent`; this
       is the same arithmetic one level up
-- [ ] `figycode-session.ts:1014` — sums `input`/`cached`/`output` across steps,
+- [x] `figycode-session.ts:1014` — sums `input`/`cached`/`output` across steps,
       exactly as it already sums `costUsd`. The comment there already explains
       why money is summed; the same comment now covers tokens
-- [ ] Test: twelve `turn` events in one message produce a token total that is
+- [x] Test: twelve `turn` events in one message produce a token total that is
       their sum, not the last one
-- [ ] `figycode-session.ts:652` — `streamed` counts `ToolArguments` deltas as
+- [x] `figycode-session.ts:652` — `streamed` counts `ToolArguments` deltas as
       well as text
-- [ ] Test: a turn that streams only tool calls moves the meter
-- [ ] `FigyLane.tsx:995` and `AgentPanel.tsx:934` — the running line reads
+- [x] Test: a turn that streams only tool calls moves the meter
+- [x] `FigyLane.tsx:995` and `AgentPanel.tsx:934` — the running line reads
       `messageOutput + streamed / 4`, not `usage?.output ?? streamed / 4`. The
       measured part plus the live part, so it keeps moving mid-step
-- [ ] Test: the figure is monotonic across a twelve-step message. **This is the
+- [x] Test: the figure is monotonic across a twelve-step message. **This is the
       test that catches the bug**, because every wrong version of this line
       goes backwards at a step boundary
-- [ ] The status bar's cache figure becomes the **session's**, not the last
+- [x] The status bar's cache figure becomes the **session's**, not the last
       step's, so it sits beside `spent` as a fact about the same thing
-- [ ] Both surfaces, and one shared helper — the two call sites are byte
+- [x] Both surfaces, and one shared helper — the two call sites are byte
       identical today and should not be fixed twice
-- [ ] `npm test` and `npx tsc --noEmit` pass
+- [x] `npm test` and `npx tsc --noEmit` pass
 
 ### 3b · What it does while a tool is running
 
@@ -244,27 +255,27 @@ is hidden behind the text, and the moment the model stops and a tool starts, it
 is **the whole of what the window is saying**. A 45-second build is 45 seconds
 of this line and nothing else.
 
-- [ ] The count **holds** during a tool run. Nothing is being generated, so
+- [x] The count **holds** during a tool run. Nothing is being generated, so
       holding is the honest reading — and it must hold at the message total,
       not drop to the step's
-- [ ] It **never goes backwards or resets at a step boundary.** Three tools in
+- [x] It **never goes backwards or resets at a step boundary.** Three tools in
       a row are three holds and two climbs, not three counts from zero
-- [ ] Test: output across `toolStarted → toolFinished → next step's text` is
+- [x] Test: output across `toolStarted → toolFinished → next step's text` is
       monotonic. **This is the test that catches every wrong version of this
       line**, and it belongs here rather than only under the summing task
-- [ ] The elapsed clock keeps ticking while the count holds — already true,
+- [x] The elapsed clock keeps ticking while the count holds — already true,
       and worth a test so a future change cannot couple them
 
 ### 3c · The number already on the wire, and the one that is missing
 
-- [ ] `figycode-session.ts:736` — `toolFinished` reads `event.tokens`. Rust
+- [x] `figycode-session.ts:736` — `toolFinished` reads `event.tokens`. Rust
       computes it (`session.rs:710`, *"what this result will cost on every
       remaining turn of the session"*) and the window throws it away today
-- [ ] The tool row shows it — `Read src/app.ts — 240 lines, +1.8k ctx`. This is
+- [x] The tool row shows it — `Read src/app.ts — 240 lines, +1.8k ctx`. This is
       the number `tools/output.rs` is written around: **a tool result is a
       permanent subscription**, and the row is where somebody can see the
       subscription being taken out
-- [ ] Test: a tool row renders the token cost the event carried, not one the
+- [x] Test: a tool row renders the token cost the event carried, not one the
       window recomputed. Two sources for one number is how they drift
 - [ ] **A sub-agent runs with the meter frozen.** `task.rs:59` calls
       `delegate.run(prompt)` and gets an `Outcome` back only at the end, so a

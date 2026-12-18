@@ -298,6 +298,16 @@ export interface ToolRow {
    * From `detail`, so only the tools that report a count have one.
    */
   scale?: string;
+  /**
+   * What this result put into the conversation, in tokens.
+   *
+   * The backend has always worked this out — it is what the cap on
+   * tool output is enforced against — and then dropped it on the
+   * floor. It is the single most useful number for finding why a
+   * session is expensive, because a tool result is paid for again on
+   * every turn that follows it for the rest of the conversation.
+   */
+  tokens?: number;
   added?: number;
   removed?: number;
   diff?: DiffLine[];
