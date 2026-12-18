@@ -16,7 +16,6 @@ import {
 } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { open as openExternal } from "@tauri-apps/plugin-shell";
-import { Markdown } from "./Markdown";
 import { isMac } from "../../services/platform";
 import {
   UpdateInfo,
@@ -305,7 +304,6 @@ function UpdateAvailable({
           <p className="text-[11px] text-ft-text-muted mt-0.5">
             You have {info.currentVersion}
             {released ? ` · Released ${released}` : ""}
-            {info.downloadSize ? ` · ${formatBytes(info.downloadSize)}` : ""}
           </p>
         </div>
       </div>
@@ -328,18 +326,11 @@ function UpdateAvailable({
           </div>
           <div className="flex items-center gap-2">
             <button
-              onClick={() => openExternal(info.downloadUrl || info.releaseUrl).catch(() => {})}
+              onClick={() => openExternal(info.releaseUrl).catch(() => {})}
               className="flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-medium text-white bg-ft-accent rounded-lg hover:bg-ft-accent-hover transition-colors"
             >
               <Download size={13} />
-              {info.downloadUrl ? "Download AppImage" : "Get It on GitHub"}
-            </button>
-            <button
-              onClick={() => openExternal(info.releaseUrl).catch(() => {})}
-              className="flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-medium text-ft-text-secondary hover:text-ft-text rounded-lg hover:bg-ft-elevated transition-colors"
-            >
-              <ExternalLink size={13} />
-              View on GitHub
+              Get It on GitHub
             </button>
           </div>
         </div>
@@ -466,17 +457,6 @@ function UpdateAvailable({
         </div>
       )}
 
-      {/* Release notes */}
-      {info.releaseNotes.trim() && (
-        <div>
-          <h4 className="text-[10px] font-semibold text-ft-text-muted uppercase tracking-wider mb-2">
-            What's New
-          </h4>
-          <div className="settings-card rounded-lg px-4 py-3 max-h-52 overflow-y-auto">
-            <Markdown source={info.releaseNotes} />
-          </div>
-        </div>
-      )}
     </div>
   );
 }
@@ -491,19 +471,12 @@ function ManualInstall({
   return (
     <div className="space-y-3">
       <button
-        onClick={() => openExternal(info.downloadUrl || info.releaseUrl).catch(() => {})}
+        onClick={() => openExternal(info.releaseUrl).catch(() => {})}
         className="flex items-center gap-1.5 px-3.5 py-2 text-[11px] font-medium text-ft-text-secondary hover:text-ft-text rounded-lg bg-ft-elevated transition-colors"
       >
         <Download size={13} />
-        {info.downloadUrl ? `Download ${bundleKind(info.assetName)}` : "Get It on GitHub"}
+        Get It on GitHub
       </button>
-
-      {!info.downloadUrl && (
-        <p className="text-[10px] text-ft-text-muted">
-          No installer matching this system was found on the release. The GitHub
-          page lists every available download.
-        </p>
-      )}
 
       {isMac ? (
         <InstallInstructions activeSessionId={activeSessionId} />
@@ -516,11 +489,6 @@ function ManualInstall({
       )}
     </div>
   );
-}
-
-/** Names the download by what it actually is: `.dmg`, `.AppImage`, `.deb`. */
-function bundleKind(assetName: string | null): string {
-  return assetName?.match(/\.[A-Za-z]+$/)?.[0] ?? "installer";
 }
 
 /**

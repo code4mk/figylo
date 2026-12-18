@@ -23,13 +23,9 @@ export interface UpdateInfo {
   latestVersion: string;
   updateAvailable: boolean;
   isPrerelease: boolean;
-  releaseNotes: string;
   releaseUrl: string;
   publishedAt: string | null;
   installMethod: InstallMethod;
-  downloadUrl: string | null;
-  downloadSize: number | null;
-  assetName: string | null;
   checkedAt: number;
 }
 

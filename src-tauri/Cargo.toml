@@ -36,6 +36,9 @@ reqwest = { version = "0.12", features = ["json", "multipart"] }
 # as the window having quietly stopped working.
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 semver = "1"
+# Already in the tree under tauri; named here for `serialize`, which is what
+# turns the releases Atom feed into the structs the updater reads.
+quick-xml = { version = "0.41", features = ["serialize"] }
 
 # The API client's send path. `tokio` is already in the build several times over
 # (tauri and reqwest both run on it); naming it here is what makes `select!`
