@@ -2744,7 +2744,10 @@ pub struct CompactPreview {
 fn usage(input: usize, cached: usize, output: usize) -> Usage {
     Usage {
         input: input as u32,
-        cached: cached as u32,
+        // Known, because this is a projection rather than a reading: the
+        // caller is saying what it assumes cached, which is a number it
+        // has rather than one an endpoint failed to send.
+        cached: Some(cached as u32),
         output: output as u32,
     }
 }

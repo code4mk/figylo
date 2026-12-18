@@ -57,7 +57,14 @@ pub struct TurnRequest {
 pub struct Completion {
     pub content: String,
     pub tool_calls: Vec<ToolCall>,
-    pub usage: Usage,
+    /// What the endpoint said the turn cost, where it said anything.
+    ///
+    /// `None` is not a free turn. `stream_options.include_usage` asks for
+    /// this and the ask is honoured unevenly — an endpoint can conform to
+    /// the format in every other respect and stream no usage frame at all
+    /// — so the caller has to work the figure out and mark it, rather than
+    /// record a turn that cost nothing.
+    pub usage: Option<Usage>,
     /// `stop`, `tool_calls`, `length` — the provider's word for why it
     /// stopped. `length` is the one worth acting on: the answer was cut off.
     pub finish_reason: String,
@@ -366,7 +373,12 @@ pub struct StreamAssembler {
     /// By the index the provider assigns, which is the only thing tying a
     /// fragment to the call it belongs to.
     calls: Vec<PartialCall>,
-    usage: Usage,
+    /// Stays `None` until a frame carries a usage block this understands.
+    ///
+    /// It was a `Usage` defaulting to three zeros, which made a stream
+    /// that never reported one indistinguishable from a turn that cost
+    /// nothing — and zero is believed, so the turn was recorded as free.
+    usage: Option<Usage>,
     finish_reason: String,
 }
 
@@ -416,7 +428,9 @@ impl StreamAssembler {
 
     fn absorb(&mut self, value: &Value, out: &mut Vec<StreamEvent>) {
         if let Some(usage) = value.get("usage").filter(|u| !u.is_null()) {
-            self.usage = Usage::from_json(usage);
+            // Kept only when it parsed. A block in a shape this does not
+            // read must not overwrite one that an earlier frame did.
+            self.usage = Usage::from_json(usage).or(self.usage);
         }
 
         let Some(choice) = value.get("choices").and_then(|c| c.get(0)) else {
@@ -763,8 +777,43 @@ mod tests {
             })
         ));
         let done = a.finish();
-        assert_eq!(done.usage.input, 900);
-        assert_eq!(done.usage.hit_rate(), 78);
+        let usage = done.usage.expect("the frame carried one");
+        assert_eq!(usage.input, 900);
+        assert_eq!(usage.hit_rate(), Some(78));
+    }
+
+    /*
+      A stream that never reported usage is not a turn that cost nothing.
+
+      `stream_options.include_usage` asks for it and the ask is honoured
+      unevenly: an endpoint can conform to this format in every other
+      respect and send no usage frame at all. This used to arrive as three
+      zeros, indistinguishable from a measurement, and the turn was
+      recorded as free — so the session read `$0.00` and the budget
+      ceiling could never be reached.
+    */
+    #[test]
+    fn a_stream_that_never_reported_usage_says_so_rather_than_reporting_zero() {
+        let mut a = StreamAssembler::default();
+        a.push(&frame(json!({ "content": "an answer that was paid for" })));
+        assert_eq!(a.finish().usage, None);
+    }
+
+    #[test]
+    fn a_usage_block_in_a_shape_we_cannot_read_does_not_overwrite_one_we_could() {
+        let mut a = StreamAssembler::default();
+        a.push(&format!(
+            "data: {}\n\n",
+            json!({ "choices": [], "usage": { "prompt_tokens": 900, "completion_tokens": 20 } })
+        ));
+        // A later frame carrying another format's spelling. Ignored, not
+        // believed: half-reading it would report 0 input on a turn that
+        // had already been measured at 900.
+        a.push(&format!(
+            "data: {}\n\n",
+            json!({ "choices": [], "usage": { "input_tokens": 5, "output_tokens": 1 } })
+        ));
+        assert_eq!(a.finish().usage.map(|u| u.input), Some(900));
     }
 
     #[test]

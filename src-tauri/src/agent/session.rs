@@ -50,7 +50,7 @@ use serde_json::Value;
 use tokio::sync::{mpsc::UnboundedSender, oneshot};
 
 use crate::agent::ledger::{Ledger, Price, Surface, TurnRecord};
-use crate::agent::message::{Image, Message, Role, ToolCall};
+use crate::agent::message::{Image, Message, Role, ToolCall, Usage};
 use crate::agent::store::Snapshot;
 use crate::agent::permissions::Verdict;
 use crate::agent::policy::{approval_key, decide, Decision, Mode, ModeCell};
@@ -817,10 +817,18 @@ pub enum TurnEvent {
     },
     Turn {
         input: u32,
-        cached: u32,
+        /// `None` where the endpoint reported a cache in words this does
+        /// not read — which the window draws as `—`, not as `0%`.
+        cached: Option<u32>,
         output: u32,
         cost_usd: f64,
-        hit_rate: u8,
+        hit_rate: Option<u8>,
+        /// Whether these numbers were measured or worked out.
+        ///
+        /// The endpoint reported no usage, so the tokens were charged and
+        /// nobody counted them. The window may show the figure; it may
+        /// not show it as a reading.
+        estimated: bool,
         /// How full the window is, when its size is known.
         context_percent: Option<u8>,
     },
@@ -2549,7 +2557,37 @@ impl Session {
         tool_cost_usd: f64,
         events: &UnboundedSender<TurnEvent>,
     ) {
-        let usage = completion.usage;
+        /*
+          An endpoint that reported nothing still charged for the turn.
+
+          So the figures are worked out here rather than left at zero,
+          and the row says they were. The estimate is deliberately the
+          same `approx_tokens` walk `/context` draws — one arithmetic for
+          what the conversation weighs, so the guess and the picture
+          cannot disagree — plus what this turn's answer came to.
+
+          It is a floor, not a reading. Tool schemas and the system
+          prompt are in `estimated()`; what is not is whatever the
+          endpoint adds that nobody can see.
+        */
+        let (usage, estimated) = match completion.usage {
+            Some(measured) => (measured, false),
+            None => (
+                Usage {
+                    input: self.estimated() as u32,
+                    output: approx_tokens(&completion.content) as u32
+                        + completion
+                            .tool_calls
+                            .iter()
+                            .map(|call| approx_tokens(&call.arguments) + approx_tokens(&call.name))
+                            .sum::<usize>() as u32,
+                    // Not `Some(0)`: nothing measured whether it cached.
+                    cached: None,
+                },
+                true,
+            ),
+        };
+
         // Both before the event, so what the window is told and what the
         // budget check reads are the same numbers.
         self.context_used = usage.input + usage.output;
@@ -2563,6 +2601,7 @@ impl Session {
                             turn: self.turn,
                             model: self.config.model.clone(),
                             usage,
+                            estimated,
                             tool_calls: completion.tool_calls.len() as u32,
                             tool_cost_usd,
                             largest_tool_result,
@@ -2581,6 +2620,7 @@ impl Session {
             output: usage.output,
             cost_usd: cost,
             hit_rate: usage.hit_rate(),
+            estimated,
             context_percent: self.context_percent(),
         });
     }
@@ -2589,7 +2629,7 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agent::message::Usage;
+
     use crate::agent::provider::Completion;
     use serde_json::json;
 
@@ -2788,7 +2828,7 @@ mod tests {
         Completion {
             content: String::new(),
             tool_calls: calls,
-            usage: Usage { input: 1000, output: 20, cached: 800 },
+            usage: Some(Usage { input: 1000, output: 20, cached: Some(800) }),
             finish_reason: "tool_calls".into(),
         }
     }
@@ -2797,7 +2837,7 @@ mod tests {
         Completion {
             content: text.into(),
             tool_calls: Vec::new(),
-            usage: Usage { input: 1200, output: 40, cached: 1000 },
+            usage: Some(Usage { input: 1200, output: 40, cached: Some(1000) }),
             finish_reason: "stop".into(),
         }
     }
@@ -3790,10 +3830,10 @@ mod tests {
         let totals = ledger.totals("s1").unwrap();
         assert_eq!(totals.turns, 1);
         assert_eq!(totals.input, 1200);
-        assert_eq!(totals.hit_rate, 83);
+        assert_eq!(totals.hit_rate, Some(83));
         assert!(events.iter().any(|e| matches!(
             e,
-            TurnEvent::Turn { hit_rate, cost_usd, .. } if *hit_rate == 83 && *cost_usd > 0.0
+            TurnEvent::Turn { hit_rate, cost_usd, .. } if *hit_rate == Some(83) && *cost_usd > 0.0
         )));
     }
 
@@ -4781,10 +4821,11 @@ mod tests {
         // `undefined` with nothing in the build to say why.
         let turn = serde_json::to_value(TurnEvent::Turn {
             input: 10,
-            cached: 5,
+            cached: Some(5),
             output: 2,
             cost_usd: 0.01,
-            hit_rate: 50,
+            hit_rate: Some(50),
+            estimated: false,
             context_percent: Some(12),
         })
         .unwrap();
@@ -4792,6 +4833,30 @@ mod tests {
         assert!(turn.get("costUsd").is_some());
         assert!(turn.get("hitRate").is_some());
         assert_eq!(turn["contextPercent"], 12);
+        assert_eq!(turn["estimated"], false);
+
+        /*
+          An unknown figure crosses the wire as `null`, never as `0`.
+
+          The window has to be able to draw `cache —`, and it can only do
+          that if "nobody could read it" survives serialisation. A serde
+          attribute that skipped these would have them arrive as
+          `undefined`, which reads as zero in the arithmetic on the other
+          side.
+        */
+        let unread = serde_json::to_value(TurnEvent::Turn {
+            input: 10,
+            cached: None,
+            output: 2,
+            cost_usd: 0.01,
+            hit_rate: None,
+            estimated: true,
+            context_percent: None,
+        })
+        .unwrap();
+        assert_eq!(unread["cached"], Value::Null);
+        assert_eq!(unread["hitRate"], Value::Null);
+        assert_eq!(unread["estimated"], true);
 
         let finished = serde_json::to_value(TurnEvent::Finished {
             reason: "stop".into(),

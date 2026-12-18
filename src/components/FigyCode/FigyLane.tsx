@@ -1125,9 +1125,25 @@ export const FigyLane = forwardRef<FigyLaneHandle, FigyLaneProps>(function FigyL
         <button
           className="figy-status-right shrink-0"
           onClick={() => show("usage")}
-          title="This session's tokens and spend"
+          title={
+            session.usage?.estimated
+              ? "This endpoint reported no usage — these figures were worked out"
+              : "This session's tokens and spend"
+          }
         >
-          {session.usage ? `cache ${session.usage.hitRate}% · ` : ""}
+          {/*
+            `—`, not `0%`, when nothing could be read.
+
+            `cache 0%` is a claim: the prefix is being invalidated every
+            turn, go and find what is rewriting it. An endpoint that
+            reports its cache under a name the parser does not know
+            would make that claim falsely, and it is an afternoon's
+            search for a fault that is not there.
+          */}
+          {session.usage ? `cache ${session.usage.hitRate ?? "—"}${
+            session.usage.hitRate === null ? "" : "%"
+          } · ` : ""}
+          {session.usage?.estimated ? "~" : ""}
           {formatCost(session.spent)}
         </button>
 

@@ -206,11 +206,50 @@ test("the token meter moves while the text is still arriving", () => {
 
 test("spend accumulates across the turns of one message", () => {
   const state = play(
-    { kind: "turn", input: 1000, cached: 800, output: 20, costUsd: 0.001, hitRate: 80, contextPercent: 1 },
-    { kind: "turn", input: 2000, cached: 1800, output: 30, costUsd: 0.002, hitRate: 90, contextPercent: 2 }
+    { kind: "turn", input: 1000, cached: 800, output: 20, costUsd: 0.001, hitRate: 80, estimated: false, contextPercent: 1 },
+    { kind: "turn", input: 2000, cached: 1800, output: 30, costUsd: 0.002, hitRate: 90, estimated: false, contextPercent: 2 }
   );
   assert.ok(Math.abs(state.spent - 0.003) < 1e-9);
   assert.equal(state.usage?.hitRate, 90, "the bar shows the latest turn");
+});
+
+/*
+  `null` is not `0`, and the difference is the whole point of the field.
+
+  `cache 0%` says the prefix is being invalidated every turn — go and
+  find what is rewriting it. An endpoint reporting its cache under a
+  name the parser does not read would make that claim falsely, and the
+  search is an afternoon for a fault that is not there.
+*/
+test("a cache count nobody could read stays unknown rather than becoming zero", () => {
+  const state = play({
+    kind: "turn",
+    input: 40500,
+    cached: null,
+    output: 20,
+    costUsd: 0.12,
+    hitRate: null,
+    estimated: false,
+    contextPercent: 20,
+  });
+  assert.equal(state.usage?.hitRate, null);
+  assert.equal(state.usage?.cached, null);
+  assert.notEqual(state.usage?.hitRate, 0, "which the status bar must not draw as 0%");
+});
+
+test("a turn the endpoint reported nothing for is marked, not shown as free", () => {
+  const state = play({
+    kind: "turn",
+    input: 8000,
+    cached: null,
+    output: 300,
+    costUsd: 0.028,
+    hitRate: null,
+    estimated: true,
+    contextPercent: 4,
+  });
+  assert.equal(state.usage?.estimated, true);
+  assert.ok(state.spent > 0, "the tokens were charged even though nobody counted them");
 });
 
 /* ─── Ending ───────────────────────────────────────────────────────────────── */
@@ -335,6 +374,7 @@ test("how full the window is rides along with the cost", () => {
     output: 50,
     costUsd: 0.01,
     hitRate: 0,
+    estimated: false,
     contextPercent: 42,
   });
   assert.equal(state.usage?.contextPercent, 42);
@@ -2413,6 +2453,7 @@ test("a turn's cost is summed, because the event fires per round trip", () => {
       output: 20,
       costUsd,
       hitRate: 0,
+      estimated: false,
       contextPercent: 1,
     });
   }
@@ -2429,6 +2470,7 @@ test("a second message starts the cost over without losing the first turn's", ()
     output: 1,
     costUsd: 0.005,
     hitRate: 0,
+    estimated: false,
     contextPercent: 1,
   });
   state = pushUser(state, "two");
@@ -2594,6 +2636,7 @@ test("a folded turn says how much it is hiding", () => {
     output: 1,
     costUsd: 0.02,
     hitRate: 0,
+    estimated: false,
     contextPercent: 1,
   });
 

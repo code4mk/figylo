@@ -317,7 +317,7 @@ mod tests {
         Completion {
             content: text.into(),
             tool_calls: Vec::new(),
-            usage: Usage { input: 4000, output: 100, cached: 0 },
+            usage: Some(Usage { input: 4000, output: 100, cached: Some(0) }),
             finish_reason: "stop".into(),
         }
     }

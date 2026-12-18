@@ -171,10 +171,22 @@ export type TurnEvent =
   | {
       kind: "turn";
       input: number;
-      cached: number;
+      /**
+       * `null` where the endpoint reported a cache in words the parser
+       * does not read — which is drawn as `—`, never as `0`.
+       */
+      cached: number | null;
       output: number;
       costUsd: number;
-      hitRate: number;
+      hitRate: number | null;
+      /**
+       * Whether these numbers were measured or worked out.
+       *
+       * The endpoint sent no usage block, so the tokens were charged and
+       * nobody counted them. Showing the figure is fine; showing it as a
+       * reading is not.
+       */
+      estimated: boolean;
       /** How full the window is, when its size is configured. */
       contextPercent: number | null;
     }
@@ -316,8 +328,21 @@ export interface Totals {
   costUsd: number;
   /** Spent by the tools rather than the model — Exa, so far. */
   toolCostUsd: number;
-  /** 0–100. Below ~70 over a long session is a bug, not a tuning opportunity. */
-  hitRate: number;
+  /**
+   * 0–100. Below ~70 over a long session is a bug, not a tuning opportunity.
+   *
+   * `null` where no turn reported a cache count the parser reads, which is
+   * a different thing from 0 and has to read differently: 0 is the
+   * signature of a prefix being invalidated, and sending somebody to look
+   * for that when the real answer is "we could not tell" wastes the
+   * afternoon the figure was supposed to save.
+   */
+  hitRate: number | null;
+  /**
+   * Turns whose numbers were worked out rather than measured. Any at all
+   * means every figure here is a floor.
+   */
+  estimatedTurns: number;
   largestToolResult: number;
 }
 

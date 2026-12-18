@@ -530,9 +530,17 @@ export interface UsageView {
     /** `all` over the turns, for the figure under the headline. */
     perTurn: number;
   };
-  hitRate: number;
+  /** `null` where nothing reported one, which the screen draws as `—`. */
+  hitRate: number | null;
   /** Below about 70 over a long session is a bug, not a tuning chance. */
   healthy: boolean;
+  /**
+   * Turns whose figures were worked out rather than measured.
+   *
+   * Any at all means everything on this screen is a floor, and the
+   * screen says so rather than printing a total that looks exact.
+   */
+  estimatedTurns: number;
   /** Where the tokens went: cached, fresh, written. */
   flow: { key: string; label: string; tokens: number; share: number }[];
   /** The model, the tools, and the total — kept apart on purpose. */
@@ -548,6 +556,13 @@ export function usageView(totals: Totals): UsageView {
   const all = Math.max(1, totals.input + totals.output);
   const total = totals.costUsd + totals.toolCostUsd;
   const band = cacheBand(totals.hitRate);
+  /*
+    Only `good` is healthy, and `unknown` is not good.
+
+    Not because it is bad — it may be caching perfectly — but because
+    this flag tints a figure green, and green is a claim. The honest
+    tint for "nobody could tell" is the neutral one.
+  */
   const healthy = band === "good";
 
   const allTokens = totals.input + totals.output;
@@ -566,6 +581,7 @@ export function usageView(totals: Totals): UsageView {
     },
     hitRate: totals.hitRate,
     healthy,
+    estimatedTurns: totals.estimatedTurns,
     flow: [
       { key: "user", label: "Read from cache", tokens: totals.cached, share: totals.cached / all },
       { key: "toolResults", label: "Sent fresh", tokens: fresh, share: fresh / all },
@@ -599,7 +615,7 @@ export function usageView(totals: Totals): UsageView {
     verdict:
       totals.turns > 2
         ? {
-            value: `${totals.hitRate}%`,
+            value: totals.hitRate === null ? "—" : `${totals.hitRate}%`,
             band,
             healthy,
             headline: CACHE_HEADLINE[band],
@@ -638,7 +654,7 @@ export const USAGE_EMPTY = "Nothing has been sent yet.";
  * Three bands, because three is what the advice splits into. A fourth
  * would be a shade of the same sentence.
  */
-export type CacheBand = "good" | "low" | "bad";
+export type CacheBand = "good" | "low" | "bad" | "unknown";
 
 export interface CacheVerdict {
   value: string;
@@ -656,8 +672,17 @@ export interface CacheVerdict {
   text: string;
 }
 
-/** The band alone, for the places that only tint. */
-export function cacheBand(hitRate: number): CacheBand {
+/**
+ * The band alone, for the places that only tint.
+ *
+ * `null` is its own band rather than the worst one. An endpoint that
+ * reports its cache in words the parser does not read would otherwise
+ * be indistinguishable from one whose prefix is invalidated every turn
+ * — and the advice for those two is opposite: go and find what is
+ * rewriting the prefix, against add a line to `CACHED_KEYS`.
+ */
+export function cacheBand(hitRate: number | null): CacheBand {
+  if (hitRate === null) return "unknown";
   if (hitRate >= 70) return "good";
   return hitRate >= 40 ? "low" : "bad";
 }
@@ -666,6 +691,7 @@ const CACHE_HEADLINE: Record<CacheBand, string> = {
   good: "The cache is doing its job",
   low: "The cache is slipping",
   bad: "Almost nothing is being cached",
+  unknown: "This endpoint did not say",
 };
 
 const CACHE_TEXT: Record<CacheBand, string> = {
@@ -682,12 +708,29 @@ const CACHE_TEXT: Record<CacheBand, string> = {
     "is rewriting the very start of the request: a tool the picker added mid-session, a " +
     "system prompt that embeds something which changes, or a model switch — a different " +
     "provider has never seen this conversation and has nothing to match.",
+  unknown:
+    "This endpoint reports its cache under a name Figy does not read, so there is nothing " +
+    "to judge — it may be caching perfectly. This is not the same as a cache that is not " +
+    "working, and it is the reason the figure is blank rather than zero. Run the cache " +
+    "check on this model to find out.",
 };
 
-/** The one word under the figure. Same bands, same line. */
+/**
+ * The one word under the figure. Same bands, same line.
+ *
+ * The early-days case is only early days when there is a rate at all: a
+ * blank figure on turn two is not a cache warming up, it is a cache
+ * nobody measured, and it stays blank however long the session runs.
+ */
 export function cacheWord(totals: Totals): string {
+  if (totals.hitRate === null) return "not reported";
   if (totals.turns <= 2 && totals.hitRate < 70) return "early days";
-  return { good: "healthy", low: "slipping", bad: "barely hitting" }[cacheBand(totals.hitRate)];
+  return {
+    good: "healthy",
+    low: "slipping",
+    bad: "barely hitting",
+    unknown: "not reported",
+  }[cacheBand(totals.hitRate)];
 }
 
 /* ─── /tools ──────────────────────────────────────────────────────────────── */
@@ -881,6 +924,9 @@ export const EMPTY_TOTALS: Totals = {
   output: 0,
   costUsd: 0,
   toolCostUsd: 0,
-  hitRate: 0,
+  // No turns is no rate, not a rate of zero. A session that has not
+  // started has not failed to cache.
+  hitRate: null,
+  estimatedTurns: 0,
   largestToolResult: 0,
 };

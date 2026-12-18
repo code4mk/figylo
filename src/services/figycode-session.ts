@@ -107,10 +107,22 @@ export interface SessionState {
   /** The last turn's accounting, for the status bar. */
   usage: {
     input: number;
-    cached: number;
+    /** `null` where the endpoint said something about a cache that the
+     *  parser does not read. Not zero — see `hitRate`. */
+    cached: number | null;
     output: number;
     costUsd: number;
-    hitRate: number;
+    /**
+     * `null` means *nobody could tell*, and is drawn as `—`.
+     *
+     * `0` means *measured, and nothing cached*, which is the signature of
+     * a prefix being invalidated every turn and is worth acting on. The
+     * two must not render the same, or the one that matters is lost in
+     * the one that does not.
+     */
+    hitRate: number | null;
+    /** The endpoint reported no usage, so these were worked out. */
+    estimated: boolean;
     contextPercent: number | null;
   } | null;
   /** Dollars so far, which is the number worth watching while it climbs. */
@@ -1029,6 +1041,7 @@ export function applyEvent(
           output: event.output,
           costUsd: event.costUsd,
           hitRate: event.hitRate,
+          estimated: event.estimated,
           contextPercent: event.contextPercent,
         },
         spent: state.spent + event.costUsd,

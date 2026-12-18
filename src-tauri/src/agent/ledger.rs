@@ -67,6 +67,12 @@ pub struct TurnRecord {
     pub turn: u32,
     pub model: String,
     pub usage: Usage,
+    /// Whether `usage` was measured or worked out here.
+    ///
+    /// Set where the endpoint reported nothing, and where a turn ended
+    /// before it could. The row is still written — the tokens were still
+    /// charged — but nothing downstream may present it as a reading.
+    pub estimated: bool,
     pub tool_calls: u32,
     /// What the tools themselves cost: Exa reports a price per call, and
     /// without this it is the one bill nobody can see.
@@ -96,13 +102,19 @@ impl Price {
     ///
     /// Cached tokens are billed at their own rate and are **not** also
     /// billed at the full one — counting them twice overstates a
-    /// well-cached session by about 10× at Anthropic's 0.1× read rate, which
-    /// is precisely the session the cache was supposed to make cheap.
+    /// well-cached session by about 10× at a 0.1× read rate, which is
+    /// precisely the session the cache was supposed to make cheap.
+    ///
+    /// An **unknown** cache count is billed as though nothing cached. That
+    /// overstates rather than understates, which is the right direction for
+    /// a figure a budget ceiling reads — but it is a guess either way, so
+    /// the row it lands on is marked estimated and says why.
     pub fn cost(&self, usage: &Usage) -> f64 {
-        let fresh = usage.input.saturating_sub(usage.cached) as f64;
-        let cached = usage.cached as f64;
+        let cached = usage.cached.unwrap_or(0);
+        let fresh = usage.input.saturating_sub(cached) as f64;
         let output = usage.output as f64;
-        (fresh * self.input + cached * self.cached_input + output * self.output) / 1_000_000.0
+        (fresh * self.input + cached as f64 * self.cached_input + output * self.output)
+            / 1_000_000.0
     }
 }
 
@@ -118,7 +130,17 @@ pub struct Totals {
     /// Spent by the tools rather than by the model — Exa, so far.
     pub tool_cost_usd: f64,
     /// 0–100. The honest health check on the whole caching strategy.
-    pub hit_rate: u8,
+    ///
+    /// `None` where no turn in the session reported a cache count this
+    /// understands — which reads as `cache —` rather than `cache 0%`,
+    /// because the second is the signature of caching being *broken* and
+    /// sends somebody to look for a fault that is not there.
+    pub hit_rate: Option<u8>,
+    /// Turns whose numbers were worked out rather than measured.
+    ///
+    /// Any at all means every figure above is a floor, and the window says
+    /// so instead of printing a total that looks exact.
+    pub estimated_turns: u32,
     pub largest_tool_result: u32,
 }
 
@@ -160,14 +182,25 @@ impl Ledger {
                    turn                INTEGER NOT NULL,
                    model               TEXT    NOT NULL,
                    input_tokens        INTEGER NOT NULL,
-                   cached_tokens       INTEGER NOT NULL,
+                   -- Nullable, and the null means something: the turn
+                   -- was measured, and it did not say how much of it
+                   -- came from cache in words this reads. Zero would be
+                   -- a different claim — measured, and cached nothing —
+                   -- and that is the claim that sends somebody looking
+                   -- for a broken prefix that is not broken.
+                   cached_tokens       INTEGER,
                    output_tokens       INTEGER NOT NULL,
                    cost_usd            REAL    NOT NULL,
                    tool_calls          INTEGER NOT NULL,
                    tool_cost_usd       REAL    NOT NULL DEFAULT 0,
                    largest_tool_result INTEGER NOT NULL,
                    wall_ms             INTEGER NOT NULL,
-                   at                  INTEGER NOT NULL
+                   at                  INTEGER NOT NULL,
+                   -- Whether these numbers were measured or worked out.
+                   -- A turn the endpoint reported nothing for is not a
+                   -- turn that cost nothing, and the difference has to
+                   -- survive into the row or it is lost for good.
+                   estimated           INTEGER NOT NULL DEFAULT 0
                  );
                  CREATE INDEX IF NOT EXISTS turns_by_session ON turns(session_id);
 
@@ -194,17 +227,23 @@ impl Ledger {
             .map_err(|e| format!("The agent ledger would not open: {e}"))?;
 
         /*
-          The column was added after the table existed.
+          Columns added after the table existed.
 
-          A migration rather than a schema bump because there is exactly
-          one of them and the file is a local record, not something two
-          machines have to agree about. The error when it is already there
-          is the expected case and is dropped.
+          Migrations rather than a schema bump because the file is a local
+          record, not something two machines have to agree about. The error
+          when one is already there is the expected case and is dropped.
+
+          `estimated` defaults to 0, which is the right reading of every row
+          written before it existed: those turns were measured, by a parser
+          that had no way to say otherwise.
         */
-        let _ = connection.execute(
-            "ALTER TABLE turns ADD COLUMN tool_cost_usd REAL NOT NULL DEFAULT 0",
-            [],
-        );
+        for column in [
+            "tool_cost_usd REAL NOT NULL DEFAULT 0",
+            "estimated INTEGER NOT NULL DEFAULT 0",
+        ] {
+            let _ = connection.execute(&format!("ALTER TABLE turns ADD COLUMN {column}"), []);
+        }
+        widen_cached_tokens(&connection)?;
 
         Ok(Self {
             connection: Mutex::new(connection),
@@ -218,14 +257,19 @@ impl Ledger {
             .execute(
                 "INSERT INTO turns (session_id, surface, turn, model, input_tokens,
                                     cached_tokens, output_tokens, cost_usd, tool_calls,
-                                    largest_tool_result, wall_ms, at, tool_cost_usd)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
+                                    largest_tool_result, wall_ms, at, tool_cost_usd,
+                                    estimated)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
                 params![
                     record.session_id,
                     record.surface.as_str(),
                     record.turn,
                     record.model,
                     record.usage.input,
+                    // An unknown cache count is stored as unknown. Writing
+                    // zero would make it indistinguishable from a turn that
+                    // measured no caching, which is the distinction the
+                    // whole column exists to keep.
                     record.usage.cached,
                     record.usage.output,
                     cost,
@@ -234,6 +278,7 @@ impl Ledger {
                     record.wall_ms,
                     now_ms(),
                     record.tool_cost_usd,
+                    record.estimated,
                 ],
             )
             .map_err(|e| format!("The agent ledger would not write: {e}"))?;
@@ -297,33 +342,48 @@ impl Ledger {
 
     pub fn totals(&self, session_id: &str) -> Result<Totals, String> {
         let connection = self.connection.lock().map_err(|e| e.to_string())?;
-        let mut totals = connection
+        let totals = connection
             .query_row(
+                /*
+                  The last column is the subtle one.
+
+                  `SUM(cached_tokens)` skips the rows where it is NULL, so
+                  dividing it by the input of *every* row would charge the
+                  turns we could not read against the hit rate of the ones
+                  we could — a session reading 90% would report 45% for
+                  having half its turns on an endpoint that spells the
+                  cache differently. So the denominator is the input of the
+                  turns that reported one.
+                */
                 "SELECT COUNT(*), COALESCE(SUM(input_tokens),0), COALESCE(SUM(cached_tokens),0),
                         COALESCE(SUM(output_tokens),0), COALESCE(SUM(cost_usd),0),
-                        COALESCE(MAX(largest_tool_result),0), COALESCE(SUM(tool_cost_usd),0)
+                        COALESCE(MAX(largest_tool_result),0), COALESCE(SUM(tool_cost_usd),0),
+                        COALESCE(SUM(estimated),0),
+                        COALESCE(SUM(CASE WHEN cached_tokens IS NULL
+                                          THEN 0 ELSE input_tokens END),0)
                  FROM turns WHERE session_id = ?1",
                 params![session_id],
                 |row| {
+                    let measured_input: u64 = row.get(8)?;
+                    let cached: u64 = row.get(2)?;
                     Ok(Totals {
                         turns: row.get(0)?,
                         input: row.get(1)?,
-                        cached: row.get(2)?,
+                        cached,
                         output: row.get(3)?,
                         cost_usd: row.get(4)?,
                         tool_cost_usd: row.get(6)?,
-                        hit_rate: 0,
+                        hit_rate: (measured_input > 0).then(|| {
+                            (((cached as f64 / measured_input as f64) * 100.0).round() as u64)
+                                .min(100) as u8
+                        }),
+                        estimated_turns: row.get(7)?,
                         largest_tool_result: row.get(5)?,
                     })
                 },
             )
             .map_err(|e| format!("The agent ledger would not read: {e}"))?;
 
-        totals.hit_rate = if totals.input == 0 {
-            0
-        } else {
-            ((totals.cached as f64 / totals.input as f64) * 100.0).round() as u8
-        };
         Ok(totals)
     }
 }
@@ -333,6 +393,78 @@ fn now_ms() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0)
+}
+
+/// Lets `cached_tokens` hold "nobody could read it" on a ledger written
+/// before it could.
+///
+/// SQLite has no `ALTER COLUMN`, so dropping a `NOT NULL` means building
+/// the table again and moving the rows across. Once per installation, in
+/// a transaction, and skipped entirely once the column is already
+/// nullable — which it is on every database created after this shipped.
+///
+/// **One schema everywhere** is the point. Leaving old installations on
+/// the old column and only new ones on the new would mean a write that
+/// succeeds on one machine and fails on another, which is the kind of
+/// bug that is only ever reproduced by the person who cannot report it.
+///
+/// Every existing row keeps the count it was written with. They were
+/// recorded by a parser that always produced a number, so some of those
+/// zeroes are really *unknown* — there is no way to tell which now, and
+/// inventing one would be worse than carrying them forward.
+fn widen_cached_tokens(connection: &Connection) -> Result<(), String> {
+    let nullable = connection
+        .prepare("SELECT \"notnull\" FROM pragma_table_info('turns') WHERE name = 'cached_tokens'")
+        .and_then(|mut q| q.query_row([], |row| row.get::<_, i64>(0)))
+        .map(|notnull| notnull == 0)
+        .map_err(|e| format!("The agent ledger would not describe itself: {e}"))?;
+    if nullable {
+        return Ok(());
+    }
+
+    /*
+      The columns are named rather than `SELECT *`.
+
+      `tool_cost_usd` arrived by `ALTER TABLE` on older databases and sits
+      in the middle of the declaration on newer ones, so the column
+      *order* differs between two installations that hold the same
+      fields. A positional copy would quietly transpose them.
+    */
+    connection
+        .execute_batch(
+            "BEGIN;
+             CREATE TABLE turns_widened (
+               id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+               session_id          TEXT    NOT NULL,
+               surface             TEXT    NOT NULL,
+               turn                INTEGER NOT NULL,
+               model               TEXT    NOT NULL,
+               input_tokens        INTEGER NOT NULL,
+               cached_tokens       INTEGER,
+               output_tokens       INTEGER NOT NULL,
+               cost_usd            REAL    NOT NULL,
+               tool_calls          INTEGER NOT NULL,
+               tool_cost_usd       REAL    NOT NULL DEFAULT 0,
+               largest_tool_result INTEGER NOT NULL,
+               wall_ms             INTEGER NOT NULL,
+               at                  INTEGER NOT NULL,
+               estimated           INTEGER NOT NULL DEFAULT 0
+             );
+             INSERT INTO turns_widened
+               (id, session_id, surface, turn, model, input_tokens, cached_tokens,
+                output_tokens, cost_usd, tool_calls, tool_cost_usd,
+                largest_tool_result, wall_ms, at, estimated)
+             SELECT
+                id, session_id, surface, turn, model, input_tokens, cached_tokens,
+                output_tokens, cost_usd, tool_calls, tool_cost_usd,
+                largest_tool_result, wall_ms, at, estimated
+             FROM turns;
+             DROP TABLE turns;
+             ALTER TABLE turns_widened RENAME TO turns;
+             CREATE INDEX IF NOT EXISTS turns_by_session ON turns(session_id);
+             COMMIT;",
+        )
+        .map_err(|e| format!("The agent ledger would not migrate: {e}"))
 }
 
 #[cfg(test)]
@@ -352,6 +484,7 @@ mod tests {
             turn,
             model: "figy-pro".into(),
             usage,
+            estimated: false,
             tool_calls: 2,
             tool_cost_usd: 0.0,
             largest_tool_result: 1200,
@@ -363,14 +496,14 @@ mod tests {
     fn a_cached_token_is_billed_once_at_the_cached_rate() {
         // Billing it at both rates overstates a well-cached session roughly
         // tenfold — the exact session caching exists to make cheap.
-        let usage = Usage { input: 1_000_000, output: 0, cached: 900_000 };
+        let usage = Usage { input: 1_000_000, output: 0, cached: Some(900_000) };
         // 100k fresh at $3 + 900k cached at $0.30 = 0.30 + 0.27
         assert!((SONNET.cost(&usage) - 0.57).abs() < 1e-9);
     }
 
     #[test]
     fn output_is_the_expensive_side_and_is_priced_as_such() {
-        let usage = Usage { input: 0, output: 1_000_000, cached: 0 };
+        let usage = Usage { input: 0, output: 1_000_000, cached: Some(0) };
         assert!((SONNET.cost(&usage) - 15.0).abs() < 1e-9);
     }
 
@@ -379,40 +512,200 @@ mod tests {
         assert_eq!(SONNET.cost(&Usage::default()), 0.0);
     }
 
+    /*
+      An unknown cache count is billed as though nothing cached.
+
+      It is the overstating direction, deliberately: this figure is what a
+      budget ceiling reads, and a ceiling that guesses low is not a
+      ceiling. The row carries `estimated` so nothing presents it as a
+      measurement.
+    */
     #[test]
-    fn more_cached_tokens_than_input_cannot_make_the_cost_negative() {
-        // A provider reporting nonsense should produce a wrong number, not a
-        // credit.
-        let usage = Usage { input: 100, output: 0, cached: 900 };
-        assert!(SONNET.cost(&usage) >= 0.0);
+    fn an_unknown_cache_count_is_billed_at_the_full_rate_rather_than_assumed_free() {
+        let unknown = Usage { input: 1_000_000, output: 0, cached: None };
+        assert!((SONNET.cost(&unknown) - 3.0).abs() < 1e-9);
+
+        let measured = Usage { input: 1_000_000, output: 0, cached: Some(900_000) };
+        assert!(
+            SONNET.cost(&unknown) > SONNET.cost(&measured),
+            "not knowing must never be cheaper than knowing"
+        );
+    }
+
+    /*
+      `cached` is a subset of `input`, so this is unreachable — which is
+      the assertion.
+
+      It used to be a guard rail: the cost was clamped at zero so a
+      provider sending disjoint counts produced a wrong number instead of
+      a credit. Under one convention those counts cannot be disjoint, so
+      the condition no longer means "a provider is misbehaving", it means
+      **a key reached `CACHED_KEYS` that denotes a separate total** — the
+      one mistake that list must never make. `hit_rate` carries the
+      `debug_assert` that says so; this keeps the money non-negative in
+      release, where assertions are gone.
+    */
+    #[test]
+    fn a_cache_count_larger_than_the_input_is_a_bug_and_still_never_a_credit() {
+        let impossible = Usage { input: 100, output: 0, cached: Some(900) };
+        assert!(SONNET.cost(&impossible) >= 0.0);
     }
 
     #[test]
     fn turns_add_up_into_the_number_the_status_bar_shows() {
         let ledger = Ledger::in_memory().unwrap();
         ledger
-            .record(&record(1, Usage { input: 1000, output: 100, cached: 0 }), SONNET)
+            .record(&record(1, Usage { input: 1000, output: 100, cached: Some(0) }), SONNET)
             .unwrap();
         ledger
-            .record(&record(2, Usage { input: 3000, output: 100, cached: 2400 }), SONNET)
+            .record(&record(2, Usage { input: 3000, output: 100, cached: Some(2400) }), SONNET)
             .unwrap();
 
         let totals = ledger.totals("s1").unwrap();
         assert_eq!(totals.turns, 2);
         assert_eq!(totals.input, 4000);
         assert_eq!(totals.cached, 2400);
-        assert_eq!(totals.hit_rate, 60);
+        assert_eq!(totals.hit_rate, Some(60));
+        assert_eq!(totals.estimated_turns, 0);
         assert!(totals.cost_usd > 0.0);
         assert_eq!(totals.largest_tool_result, 1200);
+    }
+
+    /*
+      A session half of whose turns could not be read reports the hit rate
+      of the half that could — not that rate halved.
+
+      `SUM(cached_tokens)` skips the NULLs, so dividing by every row's
+      input would have reported 45% for a session that cached 90% of
+      everything it could measure, and 45% is a number somebody acts on.
+    */
+    #[test]
+    fn turns_with_an_unreadable_cache_count_do_not_drag_the_hit_rate_down() {
+        let ledger = Ledger::in_memory().unwrap();
+        ledger
+            .record(&record(1, Usage { input: 1000, output: 10, cached: Some(900) }), SONNET)
+            .unwrap();
+        ledger
+            .record(&record(2, Usage { input: 1000, output: 10, cached: None }), SONNET)
+            .unwrap();
+
+        let totals = ledger.totals("s1").unwrap();
+        assert_eq!(totals.input, 2000, "both turns' tokens were still charged");
+        assert_eq!(totals.hit_rate, Some(90), "of what could be measured");
+    }
+
+    #[test]
+    fn a_session_nothing_could_be_read_for_has_no_hit_rate_rather_than_zero() {
+        // `cache 0%` is the signature of caching being broken. Showing it
+        // for turns nobody could read sends somebody to find a fault that
+        // is really a missing line in `CACHED_KEYS`.
+        let ledger = Ledger::in_memory().unwrap();
+        ledger
+            .record(&record(1, Usage { input: 1000, output: 10, cached: None }), SONNET)
+            .unwrap();
+
+        assert_eq!(ledger.totals("s1").unwrap().hit_rate, None);
+    }
+
+    #[test]
+    fn a_turn_whose_numbers_were_worked_out_says_so_in_its_row() {
+        let ledger = Ledger::in_memory().unwrap();
+        let mut guessed = record(1, Usage { input: 800, output: 40, cached: None });
+        guessed.estimated = true;
+        ledger.record(&guessed, SONNET).unwrap();
+        ledger
+            .record(&record(2, Usage { input: 1000, output: 10, cached: Some(0) }), SONNET)
+            .unwrap();
+
+        let totals = ledger.totals("s1").unwrap();
+        assert_eq!(totals.turns, 2);
+        assert_eq!(totals.estimated_turns, 1, "and only the one");
+    }
+
+    /*
+      The migration, against the shape of database this change lands on.
+
+      Every installation already has a `turns` table without `estimated`.
+      `CREATE TABLE IF NOT EXISTS` will not touch it, so the column
+      arrives by `ALTER TABLE` and the error for a column already there is
+      the expected case.
+    */
+    #[test]
+    fn a_ledger_written_before_the_estimated_column_still_records_a_turn() {
+        let connection = Connection::open_in_memory().unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE turns (
+                   id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+                   session_id          TEXT    NOT NULL,
+                   surface             TEXT    NOT NULL,
+                   turn                INTEGER NOT NULL,
+                   model               TEXT    NOT NULL,
+                   input_tokens        INTEGER NOT NULL,
+                   cached_tokens       INTEGER NOT NULL,
+                   output_tokens       INTEGER NOT NULL,
+                   cost_usd            REAL    NOT NULL,
+                   tool_calls          INTEGER NOT NULL,
+                   largest_tool_result INTEGER NOT NULL,
+                   wall_ms             INTEGER NOT NULL,
+                   at                  INTEGER NOT NULL
+                 );",
+            )
+            .unwrap();
+
+        connection
+            .execute(
+                "INSERT INTO turns (session_id, surface, turn, model, input_tokens,
+                                    cached_tokens, output_tokens, cost_usd, tool_calls,
+                                    largest_tool_result, wall_ms, at)
+                 VALUES ('s1','window',1,'figy-pro',5000,4000,120,0.05,2,1200,900,1)",
+                [],
+            )
+            .unwrap();
+
+        let ledger = Ledger::from_connection(connection).unwrap();
+
+        // The history survived the table being rebuilt under it.
+        let before = ledger.totals("s1").unwrap();
+        assert_eq!(before.turns, 1);
+        assert_eq!(before.input, 5000);
+        assert_eq!(before.cached, 4000, "the old row kept the count it was written with");
+        assert!((before.cost_usd - 0.05).abs() < 1e-9);
+        assert_eq!(before.estimated_turns, 0, "an old row was measured, not guessed");
+
+        // And the column it could not hold now holds it.
+        ledger
+            .record(&record(2, Usage { input: 1000, output: 10, cached: None }), SONNET)
+            .unwrap();
+        let after = ledger.totals("s1").unwrap();
+        assert_eq!(after.turns, 2);
+        assert_eq!(after.hit_rate, Some(80), "measured only against the turn that said");
+    }
+
+    #[test]
+    fn widening_the_cache_column_twice_changes_nothing() {
+        // It runs on every open. The second one must find a nullable
+        // column and return, rather than rebuild the table again.
+        let ledger = Ledger::in_memory().unwrap();
+        ledger
+            .record(&record(1, Usage { input: 1000, output: 10, cached: Some(900) }), SONNET)
+            .unwrap();
+
+        let connection = ledger.connection.lock().unwrap();
+        widen_cached_tokens(&connection).unwrap();
+        widen_cached_tokens(&connection).unwrap();
+        drop(connection);
+
+        assert_eq!(ledger.totals("s1").unwrap().turns, 1);
     }
 
     #[test]
     fn one_session_does_not_see_another() {
         let ledger = Ledger::in_memory().unwrap();
         ledger
-            .record(&record(1, Usage { input: 1000, output: 10, cached: 0 }), SONNET)
+            .record(&record(1, Usage { input: 1000, output: 10, cached: Some(0) }), SONNET)
             .unwrap();
-        let mut other = record(1, Usage { input: 9999, output: 10, cached: 0 });
+        let mut other = record(1, Usage { input: 9999, output: 10, cached: Some(0) });
         other.session_id = "s2".into();
         ledger.record(&other, SONNET).unwrap();
 
@@ -425,7 +718,7 @@ mod tests {
         // Exa bills per call. Folding it into the model's cost would make
         // a search-heavy session look like an expensive model.
         let ledger = Ledger::in_memory().unwrap();
-        let mut turn = record(1, Usage { input: 100, output: 10, cached: 0 });
+        let mut turn = record(1, Usage { input: 100, output: 10, cached: Some(0) });
         turn.tool_cost_usd = 0.012;
         ledger.record(&turn, SONNET).unwrap();
 
@@ -439,7 +732,7 @@ mod tests {
         let ledger = Ledger::in_memory().unwrap();
         let totals = ledger.totals("never-happened").unwrap();
         assert_eq!(totals.turns, 0);
-        assert_eq!(totals.hit_rate, 0);
+        assert_eq!(totals.hit_rate, None, "no turns is no rate, not a rate of zero");
     }
 
     #[test]
@@ -451,13 +744,13 @@ mod tests {
         for turn in 1..=20 {
             ledger
                 .record(
-                    &record(turn, Usage { input: 20_000, output: 300, cached: 0 }),
+                    &record(turn, Usage { input: 20_000, output: 300, cached: Some(0) }),
                     SONNET,
                 )
                 .unwrap();
         }
         let totals = ledger.totals("s1").unwrap();
-        assert_eq!(totals.hit_rate, 0);
+        assert_eq!(totals.hit_rate, Some(0), "measured, and nothing cached");
         assert_eq!(totals.turns, 20);
     }
 

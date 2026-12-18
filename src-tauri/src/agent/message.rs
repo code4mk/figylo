@@ -264,7 +264,44 @@ impl Message {
     }
 }
 
-/// What a turn cost, as the provider reports it.
+/// The spellings that mean **input tokens served from a cache, as a subset
+/// of `prompt_tokens`**.
+///
+/// How a cache hit is reported was never part of the chat-completions
+/// format. It arrived after it, and every endpoint that offers caching
+/// added it on its own, so conforming endpoints report the same fact under
+/// different names — nested under `prompt_tokens_details`, at the top
+/// level, or as one half of a hit/miss pair.
+///
+/// Every entry here must mean *a subset of `prompt_tokens`*, because
+/// [`Price::cost`](crate::agent::ledger::Price::cost) separates them by
+/// subtraction. A name that meant a *separate total* would be billed at the
+/// cached rate and then not billed at all.
+///
+/// A miss count is deliberately absent even where an endpoint sends one: it
+/// is `prompt_tokens` minus the hit, and deriving one number two ways is how
+/// the two drift.
+///
+/// **Short on purpose.** A spelling is added here once it has been seen in a
+/// captured response, not in anticipation — an unknown one is already safe,
+/// because [`Usage::from_json`] reports it as unknown rather than as zero.
+const CACHED_KEYS: [&str; 1] = ["cached_tokens"];
+
+/// Whether this block says anything about a cache at all.
+///
+/// The difference between *it did not cache* and *we cannot read what it
+/// said*, which is the whole reason [`CACHED_KEYS`] is allowed to be
+/// incomplete.
+fn mentions_a_cache(usage: &Value) -> bool {
+    let cacheish = |value: &Value| {
+        value
+            .as_object()
+            .is_some_and(|map| map.keys().any(|key| key.to_ascii_lowercase().contains("cache")))
+    };
+    cacheish(usage) || usage.get("prompt_tokens_details").is_some_and(cacheish)
+}
+
+/// What a turn cost, as the endpoint reports it.
 ///
 /// `cached` is the number worth watching: a healthy long session reads
 /// 70–95% of its input from cache, and zero across turns with an identical
@@ -272,50 +309,88 @@ impl Message {
 /// opportunity, and it is invisible without this field.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Usage {
+    /// Every token of the request, **including** any served from cache.
     pub input: u32,
     pub output: u32,
-    /// Input tokens served from the provider's cache.
-    pub cached: u32,
+    /// Input tokens served from the endpoint's cache.
+    ///
+    /// `None` is not zero. See [`Usage::from_json`].
+    pub cached: Option<u32>,
 }
 
 impl Usage {
-    /// Reads whichever spelling the endpoint uses.
+    /// Reads one convention: this format's own `usage` block.
     ///
-    /// `prompt_tokens`/`completion_tokens` is OpenAI's, and several
-    /// compatible endpoints answer with Anthropic's `input_tokens`. The
-    /// cached count hides one level down in OpenAI's
-    /// `prompt_tokens_details.cached_tokens`, and at the top level elsewhere.
-    /// Reading both is four lines; guessing wrong makes the cache hit rate
-    /// read as zero forever.
-    pub fn from_json(usage: &Value) -> Self {
-        let number = |keys: &[&str]| -> u32 {
-            for key in keys {
-                if let Some(n) = usage.get(*key).and_then(Value::as_u64) {
-                    return n as u32;
-                }
-            }
-            0
-        };
-        let cached = usage
-            .get("prompt_tokens_details")
-            .and_then(|d| d.get("cached_tokens"))
-            .and_then(Value::as_u64)
-            .map(|n| n as u32)
-            .unwrap_or_else(|| number(&["cached_tokens", "cache_read_input_tokens"]));
+    /// `prompt_tokens` and `completion_tokens` are the format and are taken
+    /// as they come. **`prompt_tokens` is inclusive** — the cached count is
+    /// a subset of it, never a second total to add — and every caller
+    /// downstream depends on that.
+    ///
+    /// Other formats spell these `input_tokens` and `cache_read_input_tokens`
+    /// and mean something different by them: there the counts are *disjoint*,
+    /// so reading them into this struct produces a number that is wrong by
+    /// however well the session cached. Those names are deliberately not
+    /// read. Accepting a key from a format we do not support is strictly
+    /// worse than not understanding it, because only the second can be
+    /// reported.
+    ///
+    /// Three answers, and the distinction between the last two is the point:
+    ///
+    /// - `None` — no usage worth the name. The turn was **not measured**,
+    ///   which is not the same as a turn that cost nothing, and the caller
+    ///   has to say so rather than record a free turn.
+    /// - `cached: Some(0)` — measured, and it did not cache.
+    /// - `cached: None` — it said something about a cache in words this does
+    ///   not know. **Not zero**, because zero is believed: `cache 0%` is the
+    ///   signature of caching being broken, and sending somebody to look for
+    ///   a fault that is really a missing line in [`CACHED_KEYS`] is the
+    ///   expensive kind of wrong.
+    pub fn from_json(usage: &Value) -> Option<Self> {
+        let number = |value: Option<&Value>| value.and_then(Value::as_u64).map(|n| n as u32);
 
-        Self {
-            input: number(&["prompt_tokens", "input_tokens"]),
-            output: number(&["completion_tokens", "output_tokens"]),
-            cached,
-        }
+        let input = number(usage.get("prompt_tokens"));
+        let output = number(usage.get("completion_tokens"));
+        // Neither total: whatever this is, it is not this format's usage.
+        input.or(output)?;
+
+        let details = usage.get("prompt_tokens_details");
+        let cached = CACHED_KEYS
+            .iter()
+            .find_map(|key| number(usage.get(*key)).or_else(|| number(details?.get(*key))));
+
+        Some(Self {
+            input: input.unwrap_or(0),
+            output: output.unwrap_or(0),
+            cached: match cached {
+                found @ Some(_) => found,
+                None if mentions_a_cache(usage) => None,
+                None => Some(0),
+            },
+        })
     }
 
-    /// What share of the input came from cache, 0–100.
-    pub fn hit_rate(&self) -> u8 {
+    /// What share of the input came from cache, 0–100, or `None` where the
+    /// endpoint did not say in words this understands.
+    pub fn hit_rate(&self) -> Option<u8> {
+        let cached = self.cached?;
         if self.input == 0 {
-            return 0;
+            return Some(0);
         }
-        ((self.cached as f64 / self.input as f64) * 100.0).round() as u8
+        /*
+          A tripwire, not a guard.
+
+          `cached` is a subset of `input` under this format, so a ratio
+          over 1 means a key reached `CACHED_KEYS` that means a separate
+          total — the one mistake that list must never make. It used to
+          be reachable, and `as u8` saturates, so the status bar read
+          `cache 255%` and looked like a rendering fault.
+        */
+        debug_assert!(
+            cached <= self.input,
+            "cached ({cached}) must be a subset of input ({}): see CACHED_KEYS",
+            self.input
+        );
+        Some((((cached as f64 / self.input as f64) * 100.0).round() as u32).min(100) as u8)
     }
 }
 
@@ -479,38 +554,95 @@ mod tests {
         assert!(err.starts_with("read: the arguments were not valid JSON"));
     }
 
+    /*
+      The fixtures, by the shape of the block rather than by who sent it.
+
+      A shape outlives the endpoint it was captured from; a fixture named
+      for a company is a list of supported vendors hiding in a test file.
+      Each is a real response's `usage`, and the comment says which shape
+      it stands for.
+    */
+
     #[test]
-    fn usage_is_read_in_either_dialect() {
-        let openai = json!({
+    fn the_cache_count_nested_under_prompt_tokens_details_is_read() {
+        let usage = json!({
             "prompt_tokens": 1000,
             "completion_tokens": 50,
             "prompt_tokens_details": { "cached_tokens": 800 }
         });
         assert_eq!(
-            Usage::from_json(&openai),
-            Usage { input: 1000, output: 50, cached: 800 }
-        );
-
-        let anthropic = json!({
-            "input_tokens": 1000,
-            "output_tokens": 50,
-            "cache_read_input_tokens": 900
-        });
-        assert_eq!(
-            Usage::from_json(&anthropic),
-            Usage { input: 1000, output: 50, cached: 900 }
+            Usage::from_json(&usage),
+            Some(Usage { input: 1000, output: 50, cached: Some(800) })
         );
     }
 
     #[test]
-    fn a_missing_usage_block_is_zeroes_rather_than_a_failure() {
-        assert_eq!(Usage::from_json(&json!({})), Usage::default());
-        assert_eq!(Usage::default().hit_rate(), 0);
+    fn a_block_with_no_cache_fields_measured_that_it_did_not_cache() {
+        // Zero here is a *measurement*: it said nothing about a cache
+        // because it has none. That is not the same as the case below.
+        let usage = json!({ "prompt_tokens": 1000, "completion_tokens": 50 });
+        assert_eq!(
+            Usage::from_json(&usage),
+            Some(Usage { input: 1000, output: 50, cached: Some(0) })
+        );
+    }
+
+    /*
+      The test that makes `CACHED_KEYS` safe to be incomplete — which it
+      permanently will be, because the next endpoint spells this for
+      itself and nothing tells us when.
+
+      A list that has to be exhaustive to be correct is a list that is
+      silently wrong between every release. This one is allowed to miss a
+      spelling because missing one reads as *unknown*, not as zero.
+    */
+    #[test]
+    fn a_cache_key_we_do_not_know_reads_as_unknown_and_never_as_zero() {
+        let usage = json!({
+            "prompt_tokens": 40500,
+            "completion_tokens": 50,
+            "prompt_cache_warm_tokens": 40000
+        });
+        let read = Usage::from_json(&usage).expect("the totals are this format's");
+        assert_eq!(read.input, 40500);
+        assert_eq!(read.cached, None, "an unread cache count is not a cache of zero");
+        assert_eq!(read.hit_rate(), None, "and it has no hit rate to show");
+    }
+
+    /*
+      The keys of a format this harness does not speak.
+
+      There `input_tokens` *excludes* the cache reads — the counts are
+      disjoint — so reading them into this struct produced a figure wrong
+      by however well the session had cached, and reported it as fact.
+      Refusing the block is the point: `None` is a turn somebody can be
+      told about, and a plausible wrong number is not.
+    */
+    #[test]
+    fn a_block_from_a_format_we_do_not_speak_is_refused_rather_than_half_read() {
+        let foreign = json!({
+            "input_tokens": 500,
+            "output_tokens": 50,
+            "cache_read_input_tokens": 40000
+        });
+        assert_eq!(Usage::from_json(&foreign), None);
+    }
+
+    #[test]
+    fn a_missing_usage_block_is_not_a_turn_that_cost_nothing() {
+        // The distinction phase 1c of `ACCOUNTING-TASKS.md` exists for: an
+        // endpoint that never sent usage, recorded as free, is a session
+        // reporting $0.00 and a budget ceiling that cannot be reached.
+        assert_eq!(Usage::from_json(&json!({})), None);
+        assert_eq!(Usage::from_json(&json!(null)), None);
     }
 
     #[test]
     fn the_hit_rate_is_the_number_a_broken_cache_shows_as_zero() {
-        let usage = Usage { input: 1000, output: 10, cached: 850 };
-        assert_eq!(usage.hit_rate(), 85);
+        let usage = Usage { input: 1000, output: 10, cached: Some(850) };
+        assert_eq!(usage.hit_rate(), Some(85));
+
+        let cold = Usage { input: 1000, output: 10, cached: Some(0) };
+        assert_eq!(cold.hit_rate(), Some(0), "measured, and it did not cache");
     }
 }
