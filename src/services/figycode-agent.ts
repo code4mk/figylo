@@ -320,11 +320,22 @@ export interface AgentSettings {
   exaKey?: string;
 }
 
+/** What one kind of request that is not a turn cost this session. */
+export interface Aside {
+  kind: "summarise" | "name";
+  /** `Summarising`, `Naming` — written by the backend, shown as given. */
+  label: string;
+  requests: number;
+  costUsd: number;
+}
+
 export interface Totals {
+  /** **Turns only.** Every per-turn figure divides by this. */
   turns: number;
   input: number;
   cached: number;
   output: number;
+  /** Turns and asides together — the whole session's model spend. */
   costUsd: number;
   /** Spent by the tools rather than the model — Exa, so far. */
   toolCostUsd: number;
@@ -343,6 +354,16 @@ export interface Totals {
    * means every figure here is a floor.
    */
   estimatedTurns: number;
+  /**
+   * Model requests that were not turns — summarising, naming.
+   *
+   * Beside the turns rather than inside them, because the question they
+   * answer is *what is the agent spending money on that nobody asked
+   * for*, and a number already folded into another cannot answer it.
+   * Empty where none happened, so a short conversation says nothing
+   * about summarising rather than a reassuring `$0.00`.
+   */
+  asides: Aside[];
   largestToolResult: number;
 }
 

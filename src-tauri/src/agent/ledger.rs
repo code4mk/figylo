@@ -59,6 +59,50 @@ impl Surface {
     }
 }
 
+/// What the request was for.
+///
+/// Not every request the harness makes is a turn. Two are not, and both
+/// used to leave no trace at all: the summary written when the window
+/// fills, and the name a conversation is given. The first is the **most
+/// expensive single request this app makes** — it fires at 85% of the
+/// window by design, so it carries nearly the whole conversation — and
+/// it was invisible, which is a poor property for the one mechanism
+/// whose whole purpose is controlling cost.
+///
+/// A separate axis from [`Surface`]. A compaction happens in the window
+/// *or* the panel, so folding the two into one column would lose which
+/// surface paid.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    /// A step of somebody's message. What `turns` counts, and what every
+    /// per-turn figure is divided by.
+    Turn,
+    /// Summarising the conversation so it fits again.
+    Summarise,
+    /// Asking the model what to call the conversation.
+    Name,
+}
+
+impl Kind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Kind::Turn => "turn",
+            Kind::Summarise => "summarise",
+            Kind::Name => "name",
+        }
+    }
+
+    /// What the window calls it, where it has to say so in a sentence.
+    pub fn label(self) -> &'static str {
+        match self {
+            Kind::Turn => "Turns",
+            Kind::Summarise => "Summarising",
+            Kind::Name => "Naming",
+        }
+    }
+}
+
 /// One turn, as it is written down.
 #[derive(Debug, Clone)]
 pub struct TurnRecord {
@@ -66,6 +110,9 @@ pub struct TurnRecord {
     pub surface: Surface,
     pub turn: u32,
     pub model: String,
+    /// What the request was for. Everything that is not a `Turn` was
+    /// invisible before this column existed.
+    pub kind: Kind,
     pub usage: Usage,
     /// Whether `usage` was measured or worked out here.
     ///
@@ -122,10 +169,19 @@ impl Price {
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Totals {
+    /// **Turns only**, never the summaries and names beside them.
+    ///
+    /// Every per-turn figure is divided by this, so letting a compaction
+    /// count as a turn would quietly change what `$ per turn` means —
+    /// and change it most on exactly the long sessions the figure is
+    /// read for.
     pub turns: u32,
     pub input: u64,
     pub cached: u64,
     pub output: u64,
+    /// Everything the model was paid for in this session, turns and
+    /// asides together. The compaction a conversation triggered is part
+    /// of what that conversation cost.
     pub cost_usd: f64,
     /// Spent by the tools rather than by the model — Exa, so far.
     pub tool_cost_usd: f64,
@@ -141,7 +197,25 @@ pub struct Totals {
     /// Any at all means every figure above is a floor, and the window says
     /// so instead of printing a total that looks exact.
     pub estimated_turns: u32,
+    /// What was spent on requests that are not turns, one line each.
+    ///
+    /// Beside the turns rather than folded into them, because the
+    /// question these answer is *what is the agent spending money on
+    /// that I did not ask for* — and a number that is already inside
+    /// another number cannot answer it.
+    pub asides: Vec<Aside>,
     pub largest_tool_result: u32,
+}
+
+/// What one kind of non-turn request cost this session.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Aside {
+    pub kind: Kind,
+    /// `Summarising`, `Naming` — what the window prints.
+    pub label: String,
+    pub requests: u32,
+    pub cost_usd: f64,
 }
 
 /// What one project's index has cost, as against what it was quoted.
@@ -196,6 +270,11 @@ impl Ledger {
                    largest_tool_result INTEGER NOT NULL,
                    wall_ms             INTEGER NOT NULL,
                    at                  INTEGER NOT NULL,
+                   -- What the request was for: a step of somebody's
+                   -- message, a summary, or a name. Rows written before
+                   -- this column existed were all turns, which is what
+                   -- the default says.
+                   kind                TEXT    NOT NULL DEFAULT 'turn',
                    -- Whether these numbers were measured or worked out.
                    -- A turn the endpoint reported nothing for is not a
                    -- turn that cost nothing, and the difference has to
@@ -240,6 +319,7 @@ impl Ledger {
         for column in [
             "tool_cost_usd REAL NOT NULL DEFAULT 0",
             "estimated INTEGER NOT NULL DEFAULT 0",
+            "kind TEXT NOT NULL DEFAULT 'turn'",
         ] {
             let _ = connection.execute(&format!("ALTER TABLE turns ADD COLUMN {column}"), []);
         }
@@ -258,8 +338,8 @@ impl Ledger {
                 "INSERT INTO turns (session_id, surface, turn, model, input_tokens,
                                     cached_tokens, output_tokens, cost_usd, tool_calls,
                                     largest_tool_result, wall_ms, at, tool_cost_usd,
-                                    estimated)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
+                                    estimated, kind)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)",
                 params![
                     record.session_id,
                     record.surface.as_str(),
@@ -279,6 +359,7 @@ impl Ledger {
                     now_ms(),
                     record.tool_cost_usd,
                     record.estimated,
+                    record.kind.as_str(),
                 ],
             )
             .map_err(|e| format!("The agent ledger would not write: {e}"))?;
@@ -355,7 +436,8 @@ impl Ledger {
                   cache differently. So the denominator is the input of the
                   turns that reported one.
                 */
-                "SELECT COUNT(*), COALESCE(SUM(input_tokens),0), COALESCE(SUM(cached_tokens),0),
+                "SELECT COALESCE(SUM(kind = 'turn'),0),
+                        COALESCE(SUM(input_tokens),0), COALESCE(SUM(cached_tokens),0),
                         COALESCE(SUM(output_tokens),0), COALESCE(SUM(cost_usd),0),
                         COALESCE(MAX(largest_tool_result),0), COALESCE(SUM(tool_cost_usd),0),
                         COALESCE(SUM(estimated),0),
@@ -378,14 +460,51 @@ impl Ledger {
                                 .min(100) as u8
                         }),
                         estimated_turns: row.get(7)?,
+                        asides: Vec::new(),
                         largest_tool_result: row.get(5)?,
                     })
                 },
             )
             .map_err(|e| format!("The agent ledger would not read: {e}"))?;
 
-        Ok(totals)
+        Ok(Totals {
+            asides: asides(&connection, session_id)?,
+            ..totals
+        })
     }
+}
+
+/// What this session spent on requests that were not turns.
+///
+/// One row per kind that actually happened, so a conversation short
+/// enough never to have been summarised says nothing about summarising
+/// rather than printing a reassuring `$0.00`.
+fn asides(connection: &Connection, session_id: &str) -> Result<Vec<Aside>, String> {
+    let mut query = connection
+        .prepare(
+            "SELECT kind, COUNT(*), COALESCE(SUM(cost_usd),0)
+             FROM turns WHERE session_id = ?1 AND kind <> 'turn'
+             GROUP BY kind ORDER BY SUM(cost_usd) DESC",
+        )
+        .map_err(|e| format!("The agent ledger would not read: {e}"))?;
+
+    let rows = query
+        .query_map(params![session_id], |row| {
+            let kind = match row.get::<_, String>(0)?.as_str() {
+                "summarise" => Kind::Summarise,
+                _ => Kind::Name,
+            };
+            Ok(Aside {
+                kind,
+                label: kind.label().to_string(),
+                requests: row.get(1)?,
+                cost_usd: row.get(2)?,
+            })
+        })
+        .map_err(|e| format!("The agent ledger would not read: {e}"))?;
+
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|e| format!("The agent ledger would not read: {e}"))
 }
 
 fn now_ms() -> i64 {
@@ -448,16 +567,17 @@ fn widen_cached_tokens(connection: &Connection) -> Result<(), String> {
                largest_tool_result INTEGER NOT NULL,
                wall_ms             INTEGER NOT NULL,
                at                  INTEGER NOT NULL,
-               estimated           INTEGER NOT NULL DEFAULT 0
+               estimated           INTEGER NOT NULL DEFAULT 0,
+               kind                TEXT    NOT NULL DEFAULT 'turn'
              );
              INSERT INTO turns_widened
                (id, session_id, surface, turn, model, input_tokens, cached_tokens,
                 output_tokens, cost_usd, tool_calls, tool_cost_usd,
-                largest_tool_result, wall_ms, at, estimated)
+                largest_tool_result, wall_ms, at, estimated, kind)
              SELECT
                 id, session_id, surface, turn, model, input_tokens, cached_tokens,
                 output_tokens, cost_usd, tool_calls, tool_cost_usd,
-                largest_tool_result, wall_ms, at, estimated
+                largest_tool_result, wall_ms, at, estimated, kind
              FROM turns;
              DROP TABLE turns;
              ALTER TABLE turns_widened RENAME TO turns;
@@ -483,6 +603,7 @@ mod tests {
             surface: Surface::Window,
             turn,
             model: "figy-pro".into(),
+            kind: Kind::Turn,
             usage,
             estimated: false,
             tool_calls: 2,

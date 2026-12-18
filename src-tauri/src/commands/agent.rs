@@ -2332,7 +2332,7 @@ pub async fn agent_send(
       keep the name it already has.
     */
     if result.is_ok() && session.wants_a_name() {
-        let _ = session.name_it(&provider).await;
+        let _ = session.name_it(&provider, ledger.as_deref()).await;
     }
 
     /*
@@ -2838,6 +2838,9 @@ pub async fn agent_compact(
     let settings = current(&app, &state)?.unwrap_or_default();
     let (chosen, api_key) = ready_model(&settings)?;
     let provider = OpenAiProvider::new(endpoint(&chosen, api_key));
+    // A compaction asked for by hand costs the same as one the loop
+    // decided on, and is written down the same way.
+    let ledger = ledger(&app, &state);
 
     /*
       Out of the map for the call and back at the end, exactly as a turn
@@ -2863,7 +2866,7 @@ pub async fn agent_compact(
             let channel = agent_event(lane);
             let _ = window.emit(&channel, &TurnEvent::Compacting);
 
-            let done = session.compact(&provider, focus.as_deref()).await;
+            let done = session.compact(&provider, focus.as_deref(), ledger.as_deref()).await;
 
             /*
               Written down before the answer is reported, because the

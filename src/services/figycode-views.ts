@@ -555,6 +555,7 @@ export function usageView(totals: Totals): UsageView {
   const fresh = Math.max(0, totals.input - totals.cached);
   const all = Math.max(1, totals.input + totals.output);
   const total = totals.costUsd + totals.toolCostUsd;
+  const asideCost = totals.asides.reduce((sum, aside) => sum + aside.costUsd, 0);
   const band = cacheBand(totals.hitRate);
   /*
     Only `good` is healthy, and `unknown` is not good.
@@ -593,7 +594,25 @@ export function usageView(totals: Totals): UsageView {
       },
     ],
     spend: [
-      { key: "model", label: "The model", cost: totals.costUsd },
+      { key: "model", label: "Turns", cost: totals.costUsd - asideCost },
+      /*
+        One line per kind of request nobody asked for.
+
+        Summarising is the one that matters: it fires at 85% of the
+        window, so it carries nearly the whole conversation, and it was
+        folded into "the model" where it could not be told apart from
+        the turns it was paying for. A line of its own is the only way
+        somebody can see that a long session spent a fifth of its money
+        on making itself shorter.
+
+        Absent where it did not happen, rather than a row of zeroes.
+      */
+      ...totals.asides.map((aside) => ({
+        key: aside.kind,
+        label: aside.label,
+        note: aside.requests === 1 ? "one request" : `${aside.requests} requests`,
+        cost: aside.costUsd,
+      })),
       /*
         Kept apart from the model's own cost. Folding them together
         makes a search-heavy session read as an expensive model, which
@@ -928,5 +947,6 @@ export const EMPTY_TOTALS: Totals = {
   // started has not failed to cache.
   hitRate: null,
   estimatedTurns: 0,
+  asides: [],
   largestToolResult: 0,
 };

@@ -6,7 +6,7 @@ document is the argument; this one is the order and the state.
 Same rule as [`TASKS.md`](./TASKS.md) and [`COST-TASKS.md`](./COST-TASKS.md):
 **checked means written and tested.** A task with no test is not done.
 
-**Where it stands (2026-12-19): phase 1 is in, bar the fixtures.**
+**Where it stands (2026-12-19): phases 1 and 2 are in, bar the fixtures.**
 
 `CACHED_KEYS` holds one spelling — the format's own — because the rule above
 says a spelling is added once it has been *seen*, not guessed at. Phase 0 is
@@ -20,6 +20,13 @@ installation, in a transaction, and is skipped on every database created after
 this. The alternative — a nullable column for new installs and a `NOT NULL`
 one for old — would have been a write that succeeds on one machine and fails
 on another.
+
+Two notes from phase 2. `Totals.turns` now counts **turns only**: a summary
+is not a turn, and letting one be counted would have changed what `$ per
+turn` means, most on exactly the long sessions the figure is read for. And
+the status bar's running `spent` still only sums turn events, so it lags the
+ledger by whatever the asides cost until `/usage` is opened — **that is phase
+3's** message-level totals, not a gap in this phase.
 
 This file is a **prerequisite for `COST-TASKS.md`**, not a sibling of it. That
 programme's phase 1 adds columns to a table whose existing columns do not yet
@@ -164,32 +171,32 @@ already on screen.
 `ACCOUNTING.md` Part B. Shares the `estimated` column with 1c, which is why
 that column is in phase 1 and not here.
 
-- [ ] `session.rs:1973` — the stream's error arm records before it returns.
+- [x] `session.rs:1973` — the stream's error arm records before it returns.
       Reported usage if any arrived, estimated if not
-- [ ] Test: a turn cancelled after the first token still writes a ledger row,
+- [x] Test: a turn cancelled after the first token still writes a ledger row,
       and the row says whether its numbers were measured
-- [ ] `ledger.rs` — a `kind` column: `turn`, `summarise`, `name`. **Not a
+- [x] `ledger.rs` — a `kind` column: `turn`, `summarise`, `name`. **Not a
       third `Surface` variant** — a compaction happens in the window *or* the
       panel, so the two are different axes and folding them loses which
       surface paid
-- [ ] `session.rs::compact` (1480) — records `summary.usage` against it
-- [ ] `session.rs::name_it` (1662) — the same
-- [ ] Test: a compaction writes exactly one ledger row, and the session total
+- [x] `session.rs::compact` (1480) — records `summary.usage` against it
+- [x] `session.rs::name_it` (1662) — the same
+- [x] Test: a compaction writes exactly one ledger row, and the session total
       afterwards includes it
-- [ ] `session.rs::over_budget` reads a total that includes all three. **A
+- [x] `session.rs::over_budget` reads a total that includes all three. **A
       budget that ignores the most expensive request in the system is not a
       ceiling**
-- [ ] Test: a session whose compaction crosses the budget stops at the next
+- [x] Test: a session whose compaction crosses the budget stops at the next
       request rather than the one after
-- [ ] `/usage` gains a line per non-turn `kind` — `summarising — $0.51` —
+- [x] `/usage` gains a line per non-turn `kind` — `summarising — $0.51` —
       rather than folding them into the turn count, which would quietly change
       what `$ per turn` means
 
 ### Done when
 
-- [ ] A session's ledger total equals the sum of every request it made, and
+- [x] A session's ledger total equals the sum of every request it made, and
       there is a test that escapes a turn, compacts, and checks exactly that
-- [ ] `cargo test` passes
+- [x] `cargo test` passes
 
 ---
 

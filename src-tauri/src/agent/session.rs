@@ -49,7 +49,7 @@ use serde::Serialize;
 use serde_json::Value;
 use tokio::sync::{mpsc::UnboundedSender, oneshot};
 
-use crate::agent::ledger::{Ledger, Price, Surface, TurnRecord};
+use crate::agent::ledger::{Kind, Ledger, Price, Surface, TurnRecord};
 use crate::agent::message::{Image, Message, Role, ToolCall, Usage};
 use crate::agent::store::Snapshot;
 use crate::agent::permissions::Verdict;
@@ -1485,10 +1485,19 @@ impl Session {
     /// `focus` is what a person typed into the modal and wants kept in
     /// full. Nothing, where nothing was typed: an empty box must leave
     /// the prompt the bytes it already was.
+    ///
+    /// `ledger` because **this is the most expensive single request the
+    /// harness makes** and it used to leave no trace. It fires at 85% of
+    /// the window by design — late and once, which is the right policy —
+    /// so it carries nearly the whole conversation, and its `usage` was
+    /// read for one field and dropped. The one mechanism whose entire
+    /// purpose is controlling cost was the one request nobody had ever
+    /// seen the price of.
     pub async fn compact(
         &mut self,
         provider: &impl Provider,
         focus: Option<&str>,
+        ledger: Option<&Ledger>,
     ) -> Result<Option<Compacted>, String> {
         let plan = self.plan();
         if !plan.runnable() {
@@ -1516,10 +1525,11 @@ impl Session {
             None => SUMMARISE.to_string(),
         }));
 
+        let started = Instant::now();
         let summary = provider
             .complete(
                 TurnRequest {
-                    messages: ask,
+                    messages: ask.clone(),
                     // No tools: this is not a turn, and offering them
                     // invites the model to go and look things up again.
                     tools: Value::Array(Vec::new()),
@@ -1528,6 +1538,22 @@ impl Session {
                 cancel_rx,
             )
             .await?;
+
+        /*
+          Written down before the answer is judged.
+
+          A summary that came back empty was still paid for, and
+          returning here without recording would reopen the hole this
+          whole change is closing — in the one place where the request
+          is at its most expensive and has nothing to show for it.
+        */
+        self.record_aside(
+            ledger,
+            Kind::Summarise,
+            &summary,
+            &ask,
+            started.elapsed().as_millis() as u32,
+        );
 
         if summary.content.trim().is_empty() {
             return Ok(None);
@@ -1666,7 +1692,15 @@ impl Session {
     /// name — the first thing asked — so there is nothing to tell
     /// anybody and nothing to retry: a provider that was down when the
     /// first turn ended has no bearing on a list of old conversations.
-    pub async fn name_it(&mut self, provider: &impl Provider) -> Option<String> {
+    ///
+    /// Recorded all the same. "The cheapest request this app makes" is
+    /// true and was an estimate, and a cost nobody has measured is a
+    /// cost nobody can be surprised by later.
+    pub async fn name_it(
+        &mut self,
+        provider: &impl Provider,
+        ledger: Option<&Ledger>,
+    ) -> Option<String> {
         self.named = true;
 
         let asked = self
@@ -1683,17 +1717,19 @@ impl Session {
 
         let (events, _rx) = tokio::sync::mpsc::unbounded_channel();
         let (_cancel, cancel_rx) = oneshot::channel();
+        let ask = vec![Message::user(format!(
+            "Name this conversation so somebody can find it in a list later.\n\n\
+             Asked:\n{asked}\n\nAnswered:\n{answered}\n\n\
+             Reply with the name and nothing else: at most six words, no quotes, \
+             no trailing full stop, no prefix like \"Title:\". Name the work, not \
+             the exchange — \"Fix the resume list titles\", not \"A question about \
+             titles\"."
+        ))];
+        let started = Instant::now();
         let answer = provider
             .complete(
                 TurnRequest {
-                    messages: vec![Message::user(format!(
-                        "Name this conversation so somebody can find it in a list later.\n\n\
-                         Asked:\n{asked}\n\nAnswered:\n{answered}\n\n\
-                         Reply with the name and nothing else: at most six words, no quotes, \
-                         no trailing full stop, no prefix like \"Title:\". Name the work, not \
-                         the exchange — \"Fix the resume list titles\", not \"A question about \
-                         titles\"."
-                    ))],
+                    messages: ask.clone(),
                     // No tools. This is not a turn, and offering them
                     // invites the model to go and look at the project
                     // before answering a question about two messages.
@@ -1704,6 +1740,16 @@ impl Session {
             )
             .await
             .ok()?;
+
+        // Before `tidy_name`, which can reject the answer. A name that
+        // came back unusable was paid for exactly like one that did not.
+        self.record_aside(
+            ledger,
+            Kind::Name,
+            &answer,
+            &ask,
+            started.elapsed().as_millis() as u32,
+        );
 
         let title = tidy_name(&answer.content)?;
         self.name = Some(title.clone());
@@ -1979,6 +2025,39 @@ impl Session {
             let completion = match outcome {
                 Ok(completion) => completion,
                 Err(error) => {
+                    /*
+                      Charged for, so written down.
+
+                      The request was accepted and the input was billed
+                      the moment it was: whether the answer arrived, and
+                      whether somebody pressed escape half-way through
+                      it, changes nothing about that. This used to
+                      return here, so an escaped turn reached neither
+                      `/usage` nor the budget — and escape is pressed
+                      often in agent work, which makes this the gap that
+                      grew fastest on exactly the sessions somebody was
+                      watching closely enough to interrupt.
+
+                      No usage came back, so the figures are worked out
+                      and the row says so. Output is left at zero: what
+                      streamed before the stream stopped was shown, but
+                      nothing here counted it, and a guess at it would
+                      be a guess wearing a measurement's clothes.
+                    */
+                    self.charge(
+                        ledger,
+                        Kind::Turn,
+                        Usage {
+                            input: self.estimated() as u32,
+                            output: 0,
+                            cached: None,
+                        },
+                        true,
+                        0,
+                        0,
+                        take(&mut picker_cost),
+                        started.elapsed().as_millis() as u32,
+                    );
                     let _ = events.send(TurnEvent::Failed {
                         error: error.clone(),
                     });
@@ -2021,7 +2100,7 @@ impl Session {
                     // A summary that could not be made is not a failed
                     // turn: the answer above it is still the answer, and
                     // the next turn is merely expensive.
-                    if let Ok(Some(done)) = self.compact(provider, None).await {
+                    if let Ok(Some(done)) = self.compact(provider, None, ledger).await {
                         let _ = events.send(TurnEvent::Compacted {
                             messages: done.messages,
                             reclaimed: done.reclaimed,
@@ -2591,28 +2670,16 @@ impl Session {
         // Both before the event, so what the window is told and what the
         // budget check reads are the same numbers.
         self.context_used = usage.input + usage.output;
-        let cost = ledger
-            .and_then(|ledger| {
-                ledger
-                    .record(
-                        &TurnRecord {
-                            session_id: self.config.session_id.clone(),
-                            surface: self.config.surface,
-                            turn: self.turn,
-                            model: self.config.model.clone(),
-                            usage,
-                            estimated,
-                            tool_calls: completion.tool_calls.len() as u32,
-                            tool_cost_usd,
-                            largest_tool_result,
-                            wall_ms,
-                        },
-                        self.config.price,
-                    )
-                    .ok()
-            })
-            .unwrap_or_else(|| self.config.price.cost(&usage));
-        self.spent += cost + tool_cost_usd;
+        let cost = self.charge(
+            ledger,
+            Kind::Turn,
+            usage,
+            estimated,
+            completion.tool_calls.len() as u32,
+            largest_tool_result,
+            tool_cost_usd,
+            wall_ms,
+        );
 
         let _ = events.send(TurnEvent::Turn {
             input: usage.input,
@@ -2623,6 +2690,90 @@ impl Session {
             estimated,
             context_percent: self.context_percent(),
         });
+    }
+
+    /// The one place a row is written and `spent` moves.
+    ///
+    /// Three callers, and only one of them is a turn. The other two —
+    /// summarising and naming — were making full model requests and
+    /// throwing the answer's `usage` away, so they reached neither
+    /// `/usage` nor the budget. Shared rather than copied because the
+    /// failure they had in common was *being forgotten*, and a second
+    /// copy of this is a fourth caller waiting to forget again.
+    ///
+    /// Returns the cost, which the caller reports however it reports
+    /// things.
+    #[allow(clippy::too_many_arguments)]
+    fn charge(
+        &mut self,
+        ledger: Option<&Ledger>,
+        kind: Kind,
+        usage: Usage,
+        estimated: bool,
+        tool_calls: u32,
+        largest_tool_result: u32,
+        tool_cost_usd: f64,
+        wall_ms: u32,
+    ) -> f64 {
+        let cost = ledger
+            .and_then(|ledger| {
+                ledger
+                    .record(
+                        &TurnRecord {
+                            session_id: self.config.session_id.clone(),
+                            surface: self.config.surface,
+                            turn: self.turn,
+                            model: self.config.model.clone(),
+                            kind,
+                            usage,
+                            estimated,
+                            tool_calls,
+                            tool_cost_usd,
+                            largest_tool_result,
+                            wall_ms,
+                        },
+                        self.config.price,
+                    )
+                    .ok()
+            })
+            .unwrap_or_else(|| self.config.price.cost(&usage));
+
+        /*
+          `spent` moves whether or not there is a ledger.
+
+          It is what `over_budget` reads, and a budget that only works
+          on installations with a writable database is not a budget.
+        */
+        self.spent += cost + tool_cost_usd;
+        cost
+    }
+
+    /// Writes down a request that was not a turn.
+    ///
+    /// `sent` is what went up, for the case where the endpoint reported
+    /// nothing back: these requests carry a clipped copy of the history
+    /// rather than the history itself, so `estimated()` would be the
+    /// wrong figure and the message list is the right one.
+    fn record_aside(
+        &mut self,
+        ledger: Option<&Ledger>,
+        kind: Kind,
+        completion: &crate::agent::provider::Completion,
+        sent: &[Message],
+        wall_ms: u32,
+    ) {
+        let (usage, estimated) = match completion.usage {
+            Some(measured) => (measured, false),
+            None => (
+                Usage {
+                    input: weight_of(sent) as u32,
+                    output: approx_tokens(&completion.content) as u32,
+                    cached: None,
+                },
+                true,
+            ),
+        };
+        self.charge(ledger, kind, usage, estimated, 0, 0, 0.0, wall_ms);
     }
 }
 
@@ -3144,7 +3295,7 @@ mod tests {
         assert!(result.is_ok());
 
         assert!(session.wants_a_name(), "one user message in, nothing has named it yet");
-        session.name_it(&provider).await;
+        session.name_it(&provider, None).await;
         assert_eq!(session.name(), Some("Fix the resume list titles"));
 
         // And not again: the flag is what stops a failed naming
@@ -3164,7 +3315,7 @@ mod tests {
 
         let (result, _) = run(&mut session, &provider, &Yes, &ctx, None).await;
         assert!(result.is_ok());
-        session.name_it(&provider).await;
+        session.name_it(&provider, None).await;
 
         assert_eq!(session.name(), Some("do the thing"));
     }
@@ -3775,6 +3926,126 @@ mod tests {
         assert!(events.iter().any(|e| matches!(e, TurnEvent::ToolFailed { .. })));
     }
 
+    /*
+      A turn that failed was still charged for.
+
+      The request was accepted and the input was billed the moment it
+      was; whether the answer arrived changes nothing. This used to
+      return without recording, so an escaped turn reached neither
+      `/usage` nor the budget — and escape is pressed often enough in
+      agent work that the gap grew fastest on the sessions somebody was
+      watching closely enough to interrupt.
+    */
+    #[tokio::test]
+    async fn a_turn_that_failed_is_still_written_down_and_marked_as_worked_out() {
+        struct Broken;
+        impl Provider for Broken {
+            async fn complete(
+                &self,
+                _request: TurnRequest,
+                _events: UnboundedSender<StreamEvent>,
+                _cancel: oneshot::Receiver<()>,
+            ) -> Result<Completion, String> {
+                Err("the connection went away".into())
+            }
+        }
+
+        let ctx = scratch("failed-is-charged");
+        let ledger = Ledger::in_memory().unwrap();
+        let mut session = session(Mode::Ask);
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let (_c, cancel_rx) = oneshot::channel();
+        let result = session
+            .send(
+                "do the thing",
+                Vec::new(),
+                Turn {
+                    provider: &Broken,
+                    picker: &OfferEverything(Surface::Window),
+                    approver: &Yes,
+                    ctx: &ctx,
+                    ledger: Some(&ledger),
+                },
+                tx,
+                cancel_rx,
+            )
+            .await;
+        assert!(result.is_err());
+
+        let totals = ledger.totals("s1").unwrap();
+        assert_eq!(totals.turns, 1, "the turn happened, and was paid for");
+        assert_eq!(totals.estimated_turns, 1, "and nobody measured it");
+        assert!(totals.input > 0, "a charged turn is never recorded as free");
+        assert!(session.spent() > 0.0, "which is what the budget reads");
+    }
+
+    /*
+      The most expensive single request the harness makes, and it used
+      to leave no trace at all.
+    */
+    #[tokio::test]
+    async fn a_compaction_is_written_down_against_its_own_kind() {
+        let ledger = Ledger::in_memory().unwrap();
+        let provider = answers(vec![text_turn("Here is a summary of everything above.")]);
+        let mut session = session(Mode::Ask);
+        session.history = conversation(6);
+
+        let done = session.compact(&provider, None, Some(&ledger)).await.unwrap();
+        assert!(done.is_some());
+
+        let totals = ledger.totals("s1").unwrap();
+        assert_eq!(totals.turns, 0, "a summary is not a turn and must not be counted as one");
+        assert_eq!(totals.asides.len(), 1);
+
+        let aside = &totals.asides[0];
+        assert_eq!(aside.kind, Kind::Summarise);
+        assert_eq!(aside.requests, 1);
+        assert!(aside.cost_usd > 0.0, "and it has a price somebody can read");
+        assert!((totals.cost_usd - aside.cost_usd).abs() < 1e-9);
+    }
+
+    #[tokio::test]
+    async fn naming_a_conversation_is_written_down_too() {
+        let ledger = Ledger::in_memory().unwrap();
+        let provider = answers(vec![text_turn("Fix the resume list titles")]);
+        let mut session = session(Mode::Ask);
+        session.history.push(Message::user("the titles are wrong"));
+        session.history.push(Message::assistant("I will look."));
+
+        session.name_it(&provider, Some(&ledger)).await;
+
+        let totals = ledger.totals("s1").unwrap();
+        assert_eq!(totals.turns, 0);
+        assert_eq!(totals.asides.len(), 1);
+        assert_eq!(totals.asides[0].kind, Kind::Name);
+    }
+
+    /*
+      A budget that ignores the most expensive request in the system is
+      not a ceiling.
+
+      The compaction is checked *before* the next request rather than
+      after it, which is the existing policy and the right one: the
+      point is not to report the overspend but not to make it.
+    */
+    #[tokio::test]
+    async fn the_budget_sees_what_the_compaction_spent() {
+        let ledger = Ledger::in_memory().unwrap();
+        let provider = answers(vec![text_turn("A summary.")]);
+        let mut config = config(Mode::Ask);
+        // Smaller than one summarising request at this price.
+        config.budget_usd = Some(0.000_001);
+        let mut session = Session::new(config, "You are a coding agent.");
+        session.history = conversation(6);
+
+        assert!(!session.over_budget(), "nothing has been spent yet");
+        session.compact(&provider, None, Some(&ledger)).await.unwrap();
+        assert!(
+            session.over_budget(),
+            "the summary's cost reaches the ceiling, so the next request does not go out"
+        );
+    }
+
     #[tokio::test]
     async fn a_provider_failure_ends_the_turn_and_says_so() {
         struct Broken;
@@ -4326,7 +4597,7 @@ mod tests {
         session.history = conversation(6);
 
         let before = session.breakdown(0);
-        session.compact(&provider, None).await.unwrap().unwrap();
+        session.compact(&provider, None, None).await.unwrap().unwrap();
         let after = session.breakdown(0);
 
         assert!(after.messages < before.messages, "fewer messages");
@@ -4444,7 +4715,7 @@ mod tests {
         session.history = conversation(6);
         let before = session.history.len();
 
-        assert!(session.compact(&provider, None).await.unwrap().is_some());
+        assert!(session.compact(&provider, None, None).await.unwrap().is_some());
         let after = session.history();
 
         assert!(after.len() < before);
@@ -4465,7 +4736,7 @@ mod tests {
         session.history = conversation(6);
         let before = session.history.clone();
 
-        assert!(session.compact(&provider, None).await.unwrap().is_none());
+        assert!(session.compact(&provider, None, None).await.unwrap().is_none());
         assert_eq!(session.history(), before.as_slice());
     }
 
@@ -4487,7 +4758,7 @@ mod tests {
         }]);
         let mut session = session(Mode::Ask);
         session.history = conversation(6);
-        session.compact(&provider, None).await.unwrap().unwrap();
+        session.compact(&provider, None, None).await.unwrap().unwrap();
 
         assert!(
             session.history[1].content.starts_with(SUMMARY_MARKER),
@@ -4565,7 +4836,7 @@ mod tests {
 
         // And the point of all of it: nothing is sent.
         let provider = answers(Vec::new());
-        assert!(session.compact(&provider, None).await.unwrap().is_none());
+        assert!(session.compact(&provider, None, None).await.unwrap().is_none());
         assert!(
             provider.seen.lock().unwrap().is_empty(),
             "the model was asked for a summary that was not worth paying for"
@@ -4584,7 +4855,7 @@ mod tests {
         let mut session = session(Mode::Ask);
         session.history = conversation(6);
 
-        assert!(session.compact(&provider, None).await.unwrap().is_some());
+        assert!(session.compact(&provider, None, None).await.unwrap().is_some());
         assert!(!session.plan().runnable(), "there is nothing left to reclaim");
     }
 
@@ -4601,7 +4872,7 @@ mod tests {
         session.history = conversation(6);
         session.context_used = 180_000;
 
-        let done = session.compact(&provider, None).await.unwrap().unwrap();
+        let done = session.compact(&provider, None, None).await.unwrap().unwrap();
 
         assert_eq!(session.context_used, session.estimated() as u32);
         assert!(session.context_used > 0, "the conversation did not vanish");
@@ -4627,7 +4898,7 @@ mod tests {
         let untouched = session.history.clone();
         let split = session.plan().split;
 
-        session.compact(&provider, None).await.unwrap();
+        session.compact(&provider, None, None).await.unwrap();
 
         let asked = provider.seen.lock().unwrap();
         let sent: usize = asked[0].iter().map(weigh).sum();
@@ -4648,7 +4919,7 @@ mod tests {
             }]);
             let mut session = session(Mode::Ask);
             session.history = conversation(6);
-            session.compact(&provider, focus).await.unwrap();
+            session.compact(&provider, focus, None).await.unwrap();
             let asked = provider.seen.lock().unwrap();
             asked[0].last().unwrap().content.clone()
         }
@@ -4700,7 +4971,7 @@ mod tests {
         history.insert(4, Message::tool_result("t2", "a file"));
         session.history = history;
 
-        assert!(session.compact(&provider, None).await.unwrap().is_some());
+        assert!(session.compact(&provider, None, None).await.unwrap().is_some());
 
         let after = session.history();
         assert!(
@@ -4729,7 +5000,7 @@ mod tests {
         }]);
         let mut session = session(Mode::Ask);
         session.history = conversation(6);
-        session.compact(&provider, None).await.unwrap();
+        session.compact(&provider, None, None).await.unwrap();
 
         let asked = provider.seen.lock().unwrap();
         assert_eq!(asked.len(), 1);

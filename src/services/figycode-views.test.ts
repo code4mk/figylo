@@ -123,6 +123,8 @@ function totals(over: Partial<Totals> = {}): Totals {
     costUsd: 0.12,
     toolCostUsd: 0.03,
     hitRate: 80,
+    estimatedTurns: 0,
+    asides: [],
     largestToolResult: 3_100,
     ...over,
   };
@@ -322,6 +324,46 @@ test("the total is the model plus the tools, and is the last row", () => {
   );
   assert.equal(view.spend[2].cost, view.spend[0].cost + view.spend[1].cost);
   assert.ok(view.spend[2].total, "the total row says it is the total");
+});
+
+/*
+  Summarising is the most expensive single request the harness makes —
+  it fires at 85% of the window, so it carries nearly the whole
+  conversation — and it was folded into "the model", where it could not
+  be told apart from the turns it was paying for.
+*/
+test("a summary is its own line, and comes out of the turns' cost rather than adding to it", () => {
+  const view = usageView(
+    totals({
+      costUsd: 0.12,
+      asides: [{ kind: "summarise", label: "Summarising", requests: 1, costUsd: 0.05 }],
+    })
+  );
+  assert.deepEqual(
+    view.spend.map((one) => one.key),
+    ["model", "summarise", "tools", "total"]
+  );
+  assert.equal(view.spend[0].label, "Turns");
+  assert.ok(
+    Math.abs(view.spend[0].cost - 0.07) < 1e-9,
+    "the turns alone, with the summary taken out"
+  );
+  assert.equal(view.spend[1].cost, 0.05);
+  assert.equal(view.spend[1].note, "one request");
+  assert.ok(
+    Math.abs(view.spend[3].cost - 0.15) < 1e-9,
+    "and the total is unchanged — this splits the money, it does not add any"
+  );
+});
+
+test("a session that was never summarised says nothing about summarising", () => {
+  // Rather than a reassuring row of $0.00 for something that did not
+  // happen.
+  const view = usageView(totals());
+  assert.deepEqual(
+    view.spend.map((one) => one.key),
+    ["model", "tools", "total"]
+  );
 });
 
 test("the tools' cost is kept apart from the model's", () => {
