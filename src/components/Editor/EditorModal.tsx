@@ -488,6 +488,7 @@ export function EditorModal({
     explorerWidth,
     previewWidth,
     showHidden,
+    changesOnly,
     expanded,
     diffLayout,
     diffStyle,
@@ -514,6 +515,7 @@ export function EditorModal({
     setExplorerWidth,
     setPreviewWidth,
     setShowHidden,
+    setChangesOnly,
     setDiffLayout,
     setDiffStyle,
     setEditorSettings,
@@ -3189,6 +3191,8 @@ export function EditorModal({
             activePath={activeBuffer?.path ?? null}
             showHidden={showHidden}
             onToggleHidden={() => setShowHidden(!showHidden)}
+            changesOnly={changesOnly}
+            onToggleChangesOnly={() => setChangesOnly(!changesOnly)}
             expanded={expanded}
             onToggleExpand={toggleExpanded}
             onCollapseAll={collapseAll}
