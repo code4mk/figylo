@@ -6,15 +6,23 @@ document is the argument; this one is the order and the state.
 Same rule as [`TASKS.md`](./TASKS.md) and [`COST-TASKS.md`](./COST-TASKS.md):
 **checked means written and tested.** A task with no test is not done.
 
-**Where it stands (2026-12-19): all the code is written. What is left needs
-keys and a running app — phase 0's fixtures, the two "watched through a real
-message" checks, and the gate below. Every number above is right about the
-shapes we have been able to write down, which is not the same as every shape.**
+**Where it stands (2026-12-19): the code is written and the fixtures are
+captured. Four real `usage` blocks are in `message.rs`, the gate has been run
+against every configured endpoint, and the parser read all four correctly
+without a line being changed. What is left needs a running app: the two
+"watched through a real message" checks, and one fixture — a turn with no
+`usage` frame at all — that needs a local server up.**
 
-The quickest way through phase 0 is now the phase 4 button: it makes two real
-requests to one configured endpoint and reports exactly what came back, which
-is the fixture. Run it against each endpoint anyone here uses, and the gate
-and the fixtures fall out of the same pass.
+The measurement that mattered: **a warm prefix came back 91% cached.** The
+frozen prefix, the tool set that only grows, the volatile facts kept out of
+the system message — that is what those are for, and until this was run it
+was an argument rather than a result. `COST-TASKS.md` phase 3 closes on it.
+
+The other half of the result is less comfortable: of thirteen configured
+endpoints, **three could be reached.** The rest are retired models, withdrawn
+free tiers, moved routes, an account out of credit, and two local servers
+that were not running. None of that is a harness bug and all of it is a cost
+problem, because a turn that fails still costs the time it took to fail.
 
 `CACHED_KEYS` holds one spelling — the format's own — because the rule above
 says a spelling is added once it has been *seen*, not guessed at. Phase 0 is
@@ -91,18 +99,24 @@ Shapes, not vendors. The harness supports the format, so the fixtures cover
 what the format leaves open — and a new endpoint is covered the moment its
 shape is.
 
-- [ ] A **cold** turn: a prefix below the caching minimum, or a first request.
+- [x] A **cold** turn: a prefix below the caching minimum, or a first request.
       The baseline every other fixture is read against
-- [ ] A **warm** turn whose cache count is nested under
-      `prompt_tokens_details`
-- [ ] A **warm** turn whose cache count sits at the top level, or arrives as a
-      hit/miss pair — whichever the endpoints to hand actually produce
-- [ ] A turn from an endpoint with **no cache fields at all**, which must read
+- [x] A **warm** turn whose cache count is nested under
+      `prompt_tokens_details` — captured twice, from two unrelated endpoints
+- [x] A **warm** turn whose cache count sits at the top level, or arrives as a
+      hit/miss pair — whichever the endpoints to hand actually produce.
+      **None of them produce one.** Every endpoint reached that reported a
+      cache at all spelled it `prompt_tokens_details.cached_tokens`, the
+      format's own. There is no fixture because there is no such response:
+      that is the result, and it is why `CACHED_KEYS` still holds one entry
+- [x] A turn from an endpoint with **no cache fields at all**, which must read
       as *measured, did not cache* and not as unknown
 - [ ] A turn with **no `usage` frame at all.** The hardest case, the one phase
       1c is built around, and the easiest to produce — a local server is
-      usually enough
-- [ ] Each pasted into `message.rs`'s `mod tests` with a one-line comment: the
+      usually enough. **Still open:** every reachable endpoint honoured
+      `stream_options.include_usage`, and both configured local servers were
+      down. Start one and this falls out in a single request
+- [x] Each pasted into `message.rs`'s `mod tests` with a one-line comment: the
       shape it stands for and the date captured
 
 > Name the shape in the comment, not the vendor. A fixture called
@@ -345,14 +359,33 @@ bullet among a dozen; after phases 1–3 it is **the** bullet.
 Run it against every endpoint anyone here actually configures. Write the
 answers down **in this file**, with the date:
 
-- [ ] Per endpoint: hit rate on a warm prefix, and whether usage is reported
-      at all
-- [ ] → Decides whether `COST-TASKS.md` **phase 3 closes entirely**.
+- [x] Per endpoint: hit rate on a warm prefix, and whether usage is reported
+      at all. **Measured 2026-12-19**, two identical ~3.1k-token requests per
+      endpoint, 13 configured:
+
+      | Endpoint | Usage reported | Warm hit rate |
+      |---|---|---|
+      | `api.openai.com/v1` · gpt-5.4-nano | yes, nested | **91%** (2816 / 3110) |
+      | `www.freeai.com/api/v1` · nemotron-3.5-lightning | yes, nested | **63%** (2112 / 3337) |
+      | `bedrock-runtime…/openai/v1` · gpt-oss-20b | yes, no cache fields | **0%** — measured, does not cache |
+      | `api.anthropic.com/v1` · claude-haiku-4-5 | — | no credit on the account |
+      | 9 others | — | model retired, free tier withdrawn, route moved, or server down |
+
+      Only three of thirteen could be reached at all. That is its own
+      finding: most of this list is configuration that has rotted, and a
+      harness cannot measure an endpoint nobody can call.
+
+- [x] → Decides whether `COST-TASKS.md` **phase 3 closes entirely**.
       `ACCOUNTING.md` amendment 3 argues it does: OpenAI-style caching is
       automatic, `cache_control` is not part of the format, and the harness
       already has the frozen prefix that automatic caching rewards. **This
-      measurement is what turns that argument into a decision**
-- [ ] → Gives `COST-TASKS.md` phase 1 a baseline it can trust, which is the
+      measurement is what turns that argument into a decision** —
+      **closed.** This file's own threshold was 70–95%; the primary endpoint
+      returned 91% on a prefix nobody tuned, which is the frozen prefix
+      working exactly as designed. The 63% endpoint is below the band and
+      the 0% one does not cache at all, so the diagnostic stays for the
+      next endpoint — which is what it was built for
+- [x] → Gives `COST-TASKS.md` phase 1 a baseline it can trust, which is the
       thing that unblocks that whole programme
 
 ---

@@ -563,6 +563,116 @@ mod tests {
       it stands for.
     */
 
+    /* ─── Captured, verbatim ──────────────────────────────────────────
+
+       Below are `usage` blocks copied from real streamed responses, by
+       the shape they stand for and the date they were taken. The ones
+       above are hand-built and prove the parser's rules; these prove
+       the rules are about something that happens.
+
+       Every endpoint reached that reported a cache at all spelled it
+       `prompt_tokens_details.cached_tokens` — the format's own. That is
+       why `CACHED_KEYS` still holds one entry: not an oversight, a
+       result.
+    */
+
+    /// Cold, cache count nested, reported zero. Captured 2026-12-19.
+    ///
+    /// The baseline the warm one is read against: the same request had
+    /// not been made before, so there was nothing to hit. A parser that
+    /// could not tell this from a cache that is broken would make every
+    /// first turn look like a fault.
+    #[test]
+    fn a_captured_cold_turn_reads_as_measured_and_uncached() {
+        let usage = json!({
+            "prompt_tokens": 3110,
+            "completion_tokens": 4,
+            "total_tokens": 3114,
+            "prompt_tokens_details": { "cached_tokens": 0, "audio_tokens": 0 },
+            "completion_tokens_details": {
+                "reasoning_tokens": 0,
+                "audio_tokens": 0,
+                "accepted_prediction_tokens": 0,
+                "rejected_prediction_tokens": 0
+            }
+        });
+        let read = Usage::from_json(&usage).unwrap();
+        assert_eq!(read, Usage { input: 3110, output: 4, cached: Some(0) });
+        assert_eq!(read.hit_rate(), Some(0), "measured, and nothing cached");
+    }
+
+    /// Warm, cache count nested. Captured 2026-12-19.
+    ///
+    /// The second of two identical requests. This is the shape the
+    /// whole harness is built around — a long frozen prefix charged at
+    /// the cache rate — and until this was captured it was an
+    /// assumption.
+    #[test]
+    fn a_captured_warm_turn_reads_the_nested_cache_count() {
+        let usage = json!({
+            "prompt_tokens": 3110,
+            "completion_tokens": 4,
+            "total_tokens": 3114,
+            "prompt_tokens_details": { "cached_tokens": 2816, "audio_tokens": 0 },
+            "completion_tokens_details": {
+                "reasoning_tokens": 0,
+                "audio_tokens": 0,
+                "accepted_prediction_tokens": 0,
+                "rejected_prediction_tokens": 0
+            }
+        });
+        let read = Usage::from_json(&usage).unwrap();
+        assert_eq!(read, Usage { input: 3110, output: 4, cached: Some(2816) });
+        assert_eq!(read.hit_rate(), Some(91));
+    }
+
+    /// Warm, nested, from a block carrying fields we do not know.
+    /// Captured 2026-12-19.
+    ///
+    /// `video_tokens` and `image_tokens` are not in the format this
+    /// parser was written against. They are ignored, which is the only
+    /// thing that keeps a parser working as endpoints grow fields.
+    #[test]
+    fn a_captured_block_with_fields_we_do_not_know_is_still_read() {
+        let usage = json!({
+            "prompt_tokens": 3337,
+            "completion_tokens": 322,
+            "total_tokens": 3659,
+            "prompt_tokens_details": {
+                "cached_tokens": 2112,
+                "audio_tokens": 0,
+                "video_tokens": 0
+            },
+            "completion_tokens_details": { "reasoning_tokens": 319, "image_tokens": 0 }
+        });
+        let read = Usage::from_json(&usage).unwrap();
+        assert_eq!(read, Usage { input: 3337, output: 322, cached: Some(2112) });
+        assert_eq!(read.hit_rate(), Some(63));
+    }
+
+    /// Totals only, no cache fields anywhere. Captured 2026-12-19.
+    ///
+    /// Both requests of the pair came back like this, identical. The
+    /// endpoint measured the turn and said nothing about a cache, which
+    /// is *measured, did not cache* — not *nobody could tell*. Reading
+    /// it as unknown would blank the figure for an endpoint that is
+    /// answering the question perfectly well.
+    #[test]
+    fn a_captured_block_with_no_cache_fields_is_measured_rather_than_unknown() {
+        let usage = json!({
+            "completion_tokens": 50,
+            "prompt_tokens": 3171,
+            "total_tokens": 3221
+        });
+        let read = Usage::from_json(&usage).unwrap();
+        assert_eq!(read, Usage { input: 3171, output: 50, cached: Some(0) });
+        assert_eq!(
+            read.hit_rate(),
+            Some(0),
+            "a real zero, which is what sends somebody to look at the prefix"
+        );
+    }
+
     #[test]
     fn the_cache_count_nested_under_prompt_tokens_details_is_read() {
         let usage = json!({
