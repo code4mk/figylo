@@ -3,9 +3,10 @@
  *
  * A list rather than a slot: a wallpaper somebody found is worth keeping even
  * while another one is up, and swapping between them should not mean pasting
- * an address again. The list lives in settings — a name and an address each —
- * and the files live on disk under the entry's id, downloaded once by the
- * backend and read from there afterwards. Settings say which id is in use.
+ * an address again. The list is a name and an address each, and it lives on
+ * disk beside the files — not with the settings, which live in storage the
+ * system clears. The files are kept under the entry's id, downloaded once by
+ * the backend and read from there afterwards.
  *
  * Nothing here knows about the three that ship with Figylo beyond listing
  * them: a default is an entry like any other, and picking one downloads it
@@ -151,4 +152,18 @@ export async function removeBackground(id: string): Promise<void> {
 /** Throws away the files of wallpapers that are no longer on the list. */
 export async function pruneBackgrounds(keep: string[]): Promise<void> {
   await invoke("prune_backgrounds", { keep });
+}
+
+/** The list as it is on disk: what was added, and which id is in use. */
+export interface Library {
+  selected: string | null;
+  added: BackgroundPick[];
+}
+
+export async function readLibrary(): Promise<Library> {
+  return await invoke<Library>("read_library");
+}
+
+export async function writeLibrary(library: Library): Promise<void> {
+  await invoke("write_library", { library });
 }

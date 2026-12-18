@@ -136,6 +136,7 @@ import { EditorTabs } from "./EditorTabs";
 import { EditorStatusBar } from "./EditorStatusBar";
 import { EditorDialog } from "./EditorDialog";
 import { ExplorerChange, FileExplorer } from "./FileExplorer";
+import { diffMovedBy } from "./editorDiffStale";
 import { SegmentedTabs } from "../Shared/SegmentedTabs";
 import { GlobalSearch } from "./GlobalSearch";
 import { WorkspacePicker } from "./WorkspacePicker";
@@ -273,6 +274,8 @@ interface EditorModalProps {
    * on macOS, so it can't be claimed in the webview. See `AppShell`.
    */
   closeTabRequest: number;
+  /** Bumped when the app hands ⌘N over, which here means a new untitled file. */
+  newTabRequest: number;
   /**
    * Filled in with a handler for the chords the native menu owns — ⌘Z, ⇧⌘Z
    * and ⌘A — which all arrive this way and for the same reason.
@@ -475,6 +478,7 @@ export function EditorModal({
   onOpenTerminal,
   openRequest,
   closeTabRequest,
+  newTabRequest,
   chordRef,
   docked = false,
 }: EditorModalProps) {
@@ -488,6 +492,7 @@ export function EditorModal({
     explorerWidth,
     previewWidth,
     showHidden,
+    changesOnly,
     expanded,
     diffLayout,
     diffStyle,
@@ -499,6 +504,7 @@ export function EditorModal({
     setRestoring,
     openScratch,
     closeBuffer,
+    closeAllBuffers,
     setActiveBuffer,
     reorderBuffers,
     setDirty,
@@ -514,6 +520,7 @@ export function EditorModal({
     setExplorerWidth,
     setPreviewWidth,
     setShowHidden,
+    setChangesOnly,
     setDiffLayout,
     setDiffStyle,
     setEditorSettings,
@@ -736,6 +743,8 @@ export function EditorModal({
   const [homeDir, setHomeDir] = useState<string | null>(null);
   const [conflictFor, setConflictFor] = useState<string | null>(null);
   const [closePrompt, setClosePrompt] = useState<string | null>(null);
+  /** Set while "Close All Tabs" waits on what to do with unsaved files. */
+  const [closeAllPrompt, setCloseAllPrompt] = useState(false);
   const [saveAsFor, setSaveAsFor] = useState<string | null>(null);
   const [draftPrompt, setDraftPrompt] = useState<ReturnType<typeof listDrafts> | null>(null);
   const [workspaceMenuOpen, setWorkspaceMenuOpen] = useState(false);
@@ -1862,6 +1871,31 @@ export function EditorModal({
   );
 
   /**
+   * Empties the tab strip: every file, the diff, and the preview beside them.
+   *
+   * The diff goes too. It is a tab like the others — closing "all" of them and
+   * leaving one behind is the kind of nearly-right that has to be noticed and
+   * then clicked away. The setters rather than `closeDiff`, which is declared
+   * further down and would be a temporal-dead-zone throw read from here.
+   */
+  const closeAllTabs = useCallback(() => {
+    setCloseAllPrompt(false);
+    surfaceRef.current?.forgetAll();
+    setPreview(null);
+    setDiffTarget(null);
+    setDiffFocused(false);
+    closeAllBuffers();
+  }, [closeAllBuffers]);
+
+  const requestCloseAllTabs = useCallback(() => {
+    if (useEditorStore.getState().buffers.some((buffer) => buffer.dirty)) {
+      setCloseAllPrompt(true);
+      return;
+    }
+    closeAllTabs();
+  }, [closeAllTabs]);
+
+  /**
    * ⌘W, arriving by way of the native menu — see `AppShell` for why it can't
    * simply be bound here. Compared against the last count seen rather than
    * fired on every change, so the value the editor mounts with closes nothing.
@@ -1872,6 +1906,22 @@ export function EditorModal({
     closeTabSeen.current = closeTabRequest;
     if (activeBufferId) requestCloseBuffer(activeBufferId);
   }, [closeTabRequest, activeBufferId, requestCloseBuffer]);
+
+  /**
+   * ⌘N, handed over the same way and for the same reason: on macOS the chord
+   * belongs to the native File menu, so the webview never sees the key.
+   *
+   * The diff loses focus first, or the new file would open behind it — the
+   * buffer would be made and the window would look as though nothing had
+   * happened.
+   */
+  const newTabSeen = useRef(newTabRequest);
+  useEffect(() => {
+    if (newTabRequest === newTabSeen.current) return;
+    newTabSeen.current = newTabRequest;
+    setDiffFocused(false);
+    openScratch();
+  }, [newTabRequest, openScratch]);
 
   /**
    * ⌘Z, ⇧⌘Z and ⌘A, by way of the native menu.
@@ -2650,15 +2700,63 @@ export function EditorModal({
   /** True only when the diff is what the editor column is showing. */
   const diffShown = !!diffTarget && diffFocused;
 
-  /** The diff text for whatever the panel asked to see. */
+  /** What the last read was of, so this one can tell what has moved since. */
+  const diffSeen = useRef({ showing: "", burst: -1, tick: -1 });
+  /** Numbers the reads, so only the newest one is allowed to land. */
+  const diffRead = useRef(0);
+
+  /**
+   * The diff text for whatever the panel asked to see.
+   *
+   * Two things this must not do while somebody is reading a diff that an
+   * agent is writing underneath them.
+   *
+   * It must not empty the panel to re-read it. Blanking the text put
+   * "Reading the diff…" inside the box that scrolls, which collapses it to
+   * one line: the reader was in the middle of a hunk and is now at the top,
+   * several times a second, for as long as the writing goes on. So the diff
+   * on screen stays there and is swapped when the new one is in hand — the
+   * same rule the blame above follows. Only a different file clears it, where
+   * the old text under a new header would be worse than a blank.
+   *
+   * And it must not re-read at all unless something could have changed what
+   * it is showing. A commit's diff is history: nothing written now can change
+   * what that commit did. A working tree's moves when the burst did something
+   * to it — see `diffMovedBy` — or when git was told to do something from in
+   * here, which `gitTick` answers without waiting for the watcher. An agent
+   * working elsewhere in the repository used to cost a `git diff` per burst
+   * for a panel whose answer could not have moved.
+   *
+   * A read is abandoned by number rather than by the effect's cleanup: a run
+   * that decides not to re-read must leave the one already in flight alone,
+   * and cleanup cannot tell the two apart.
+   */
   useEffect(() => {
-    if (!diffTarget || !root) return;
+    if (!diffTarget || !root) {
+      diffSeen.current = { showing: "", burst: -1, tick: -1 };
+      diffRead.current++;
+      return;
+    }
 
-    let cancelled = false;
-    setDiffLoading(true);
+    const identity = diffIdentity(diffTarget);
+    const showing = `${identity.revision ?? ""}:${identity.relative}`;
+    const seen = diffSeen.current;
+    const opened = seen.showing !== showing;
+    const stale =
+      diffTarget.kind === "working" &&
+      (seen.tick !== gitTick ||
+        (seen.burst !== change.token && diffMovedBy(change, diffTarget.file.path)));
+
+    diffSeen.current = { showing, burst: change.token, tick: gitTick };
+    if (!opened && !stale) return;
+
+    if (opened) {
+      setDiffText(null);
+      setDiffLoading(true);
+    }
     setDiffError(null);
-    setDiffText(null);
 
+    const ticket = ++diffRead.current;
     const request =
       diffTarget.kind === "working"
         ? gitFileDiff(root, diffTarget.file.relative)
@@ -2666,20 +2764,16 @@ export function EditorModal({
 
     void request
       .then((text) => {
-        if (cancelled) return;
+        if (ticket !== diffRead.current) return;
         setDiffText(text);
         setDiffLoading(false);
       })
       .catch((e) => {
-        if (cancelled) return;
+        if (ticket !== diffRead.current) return;
         setDiffError(String(e));
         setDiffLoading(false);
       });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [diffTarget, root, change.token, gitTick]);
+  }, [diffTarget, root, change, gitTick]);
 
   /**
    * A working-tree diff for a file that has stopped having changes is an empty
@@ -3189,6 +3283,8 @@ export function EditorModal({
             activePath={activeBuffer?.path ?? null}
             showHidden={showHidden}
             onToggleHidden={() => setShowHidden(!showHidden)}
+            changesOnly={changesOnly}
+            onToggleChangesOnly={() => setChangesOnly(!changesOnly)}
             expanded={expanded}
             onToggleExpand={toggleExpanded}
             onCollapseAll={collapseAll}
@@ -3308,6 +3404,7 @@ export function EditorModal({
                   setActiveBuffer(id);
                 }}
                 onClose={requestCloseBuffer}
+                onCloseAll={requestCloseAllTabs}
                 onNewScratch={() => {
                   setDiffFocused(false);
                   openScratch();
@@ -3702,6 +3799,8 @@ export function EditorModal({
                 <EmptyState
                   onQuickOpen={() => setQuickOpen(true)}
                   onNewFile={() => openScratch()}
+                  onShowExplorer={() => openPanel("files")}
+                  onShowChanges={() => openPanel("git")}
                 />
               ) : null}
 
@@ -4258,6 +4357,42 @@ export function EditorModal({
           />
         )}
 
+        {closeAllPrompt && (
+          <EditorDialog
+            title="Close every tab?"
+            message={`${buffers.filter((b) => b.dirty).length} of the open files have unsaved changes.`}
+            onCancel={() => setCloseAllPrompt(false)}
+            actions={[
+              {
+                label: "Save all and close",
+                primary: true,
+                onClick: () => {
+                  setCloseAllPrompt(false);
+                  void (async () => {
+                    for (const buffer of useEditorStore.getState().buffers) {
+                      if (buffer.dirty && buffer.path) await saveBuffer(buffer.id);
+                    }
+                    // A read-only file, or a scratch buffer with no name yet,
+                    // can't be saved — and closing it would throw the work
+                    // away, so the whole thing stops instead.
+                    if (useEditorStore.getState().buffers.some((b) => b.dirty)) {
+                      setError("Some files could not be saved, so the tabs were left open");
+                      return;
+                    }
+                    closeAllTabs();
+                  })();
+                },
+              },
+              {
+                label: "Discard and close",
+                danger: true,
+                onClick: closeAllTabs,
+              },
+              { label: "Cancel", onClick: () => setCloseAllPrompt(false) },
+            ]}
+          />
+        )}
+
         {saveAsBuffer && (
           <EditorDialog
             title="Save as"
@@ -4780,9 +4915,13 @@ function ImageView({
 function EmptyState({
   onQuickOpen,
   onNewFile,
+  onShowExplorer,
+  onShowChanges,
 }: {
   onQuickOpen: () => void;
   onNewFile: () => void;
+  onShowExplorer: () => void;
+  onShowChanges: () => void;
 }) {
   return (
     <div className="editor-placeholder h-full w-full flex flex-col items-center justify-center gap-3">
@@ -4795,8 +4934,19 @@ function EmptyState({
           New untitled file
         </button>
       </div>
-      <div className="editor-placeholder-text text-[11px]">
-        Or pick something from the tree.
+      {/*
+        The two columns that lead back to a file, named rather than described.
+        Closing every tab is exactly when the side panel is collapsed or
+        sitting on a mode nobody can see, so the way back is offered here.
+      */}
+      <div className="editor-placeholder-text flex items-center gap-1.5 text-[11px]">
+        <button className="editor-placeholder-link rounded" onClick={onShowExplorer}>
+          Explorer
+        </button>
+        <span className="opacity-50">·</span>
+        <button className="editor-placeholder-link rounded" onClick={onShowChanges}>
+          Source control
+        </button>
       </div>
     </div>
   );

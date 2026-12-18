@@ -1,4 +1,6 @@
 import { ReactNode, useCallback, useEffect, useRef } from "react";
+import { OverlayPortal } from "../Overlay/OverlayPortal";
+import { OVERLAY_Z_MAX } from "../../services/overlay-stack";
 
 /**
  * The editor's right-click menus — the file tree's and the text surface's.
@@ -18,6 +20,13 @@ import { ReactNode, useCallback, useEffect, useRef } from "react";
  * Position is clamped after measuring rather than against a guessed size: these
  * menus differ in length, and a fixed guess either clips the long one or floats
  * the short one away from the pointer.
+ *
+ * It renders in the overlay portal, and that is not decoration. A z-index only
+ * ranks an element against its own stacking context, and the tab strip sits
+ * inside `.editor-chrome`, which is `position: relative; z-index: 2` — so a
+ * menu opened on a tab was sealed into level 2 however high its own number
+ * was, and the editor body painted straight over it. Out at the document the
+ * number means what it says, and no ancestor's `overflow` can clip it either.
  */
 
 /** Enough for the longest label plus its chord, so the menu doesn't jump. */
@@ -78,24 +87,26 @@ export function ContextMenu({ x, y, onDismiss, children }: ContextMenuProps) {
   }, [x, y]);
 
   return (
-    <div
-      ref={ref}
-      role="menu"
-      className="editor-context-menu fixed z-[280] py-1 rounded-lg"
-      style={{ left: x, top: y, minWidth: MIN_WIDTH }}
-      /*
-        The press is cancelled outright, not merely kept from bubbling. A
-        mousedown inside the menu would otherwise move focus to the button —
-        and in the text surface that means blurring the editor, so the command
-        about to run would have no selection and nowhere to put the caret.
-      */
-      onMouseDown={(e) => {
-        e.preventDefault();
-        e.stopPropagation();
-      }}
-    >
-      {children}
-    </div>
+    <OverlayPortal>
+      <div
+        ref={ref}
+        role="menu"
+        className="editor-context-menu fixed py-1 rounded-lg"
+        style={{ left: x, top: y, minWidth: MIN_WIDTH, zIndex: OVERLAY_Z_MAX + 2 }}
+        /*
+          The press is cancelled outright, not merely kept from bubbling. A
+          mousedown inside the menu would otherwise move focus to the button —
+          and in the text surface that means blurring the editor, so the command
+          about to run would have no selection and nowhere to put the caret.
+        */
+        onMouseDown={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+        }}
+      >
+        {children}
+      </div>
+    </OverlayPortal>
   );
 }
 

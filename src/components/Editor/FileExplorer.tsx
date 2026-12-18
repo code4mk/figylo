@@ -5,6 +5,7 @@ import {
   Copy,
   Eye,
   EyeOff,
+  FileDiff,
   FilePlus,
   FolderInput,
   FolderPlus,
@@ -100,6 +101,14 @@ interface FileExplorerProps {
   activePath: string | null;
   showHidden: boolean;
   onToggleHidden: () => void;
+  /**
+   * Show only what git reports as changed, and the folders holding it.
+   *
+   * The whole tree is the view for finding a file; this one is the view for
+   * finishing a piece of work, where everything untouched is noise.
+   */
+  changesOnly: boolean;
+  onToggleChangesOnly: () => void;
   expanded: string[];
   onToggleExpand: (path: string) => void;
   onCollapseAll: () => void;
@@ -170,6 +179,8 @@ export function FileExplorer({
   activePath,
   showHidden,
   onToggleHidden,
+  changesOnly,
+  onToggleChangesOnly,
   expanded,
   onToggleExpand,
   onCollapseAll,
@@ -292,6 +303,23 @@ export function FileExplorer({
     });
   }, [root, expanded, children, load]);
 
+  /*
+    Reads the folders a change sits in, whether or not they were ever expanded.
+
+    The filtered tree shows a changed file wherever it is, and the walk below
+    can only reach it through a directory that has been read — so a change
+    three levels down in a folder nobody has opened would otherwise leave the
+    panel empty. Bounded by the number of changed directories, not by the size
+    of the project.
+  */
+  useEffect(() => {
+    if (!changesOnly || !root) return;
+    gitDirs.forEach((dir) => {
+      if (!isUnder(dir, root)) return;
+      if (!children.has(dir) && !failedRef.current.has(dir)) void load(dir);
+    });
+  }, [changesOnly, gitDirs, root, children, load]);
+
   /**
    * Re-reads what the watcher says changed.
    *
@@ -332,8 +360,14 @@ export function FileExplorer({
       if (!entries) return;
 
       for (const entry of entries) {
+        if (changesOnly && !(entry.isDir ? gitDirs.has(entry.path) : gitFiles.has(entry.path))) {
+          continue;
+        }
         out.push({ entry, depth });
-        if (entry.isDir && expandedSet.has(entry.path)) {
+        // Every folder left in the filtered tree holds a change, so it is
+        // walked into regardless of the expanded set: a closed one would hide
+        // the only rows the filter is there to show.
+        if (entry.isDir && (changesOnly || expandedSet.has(entry.path))) {
           walk(entry.path, depth + 1);
         }
       }
@@ -364,7 +398,7 @@ export function FileExplorer({
 
     walk(root, 0);
     return out;
-  }, [children, expandedSet, root, draft]);
+  }, [children, expandedSet, root, draft, changesOnly, gitFiles, gitDirs]);
 
   const first = Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN);
   const last = Math.min(
@@ -450,11 +484,11 @@ export function FileExplorer({
         rows.map((row) => ({
           path: row.entry.path,
           isDir: row.entry.isDir,
-          expanded: expandedSet.has(row.entry.path),
+          expanded: changesOnly || expandedSet.has(row.entry.path),
         })),
         root
       ),
-    [rows, expandedSet, root]
+    [rows, expandedSet, root, changesOnly]
   );
 
   const startHeaderDraft = useCallback(
@@ -744,7 +778,40 @@ export function FileExplorer({
         >
           <RefreshCw size={12} />
         </button>
+        <button
+          className={`editor-icon-btn p-0.5 rounded ${changesOnly ? "on" : ""}`}
+          onClick={onToggleChangesOnly}
+          title={changesOnly ? "Show all files" : "Show only changed files"}
+          aria-label={changesOnly ? "Show all files" : "Show only changed files"}
+          aria-pressed={changesOnly}
+        >
+          <FileDiff size={12} />
+        </button>
       </div>
+
+      {/*
+        Says the tree is filtered, and offers the way out of it.
+
+        A filter that hides most of a project has to admit it somewhere the eye
+        lands — the lit button in the header is the control, not the
+        explanation, and somebody who turned it on two hours ago is looking at
+        an explorer that has lost their files.
+      */}
+      {changesOnly && (
+        <div className="editor-explorer-filter flex items-center gap-1.5 px-2 py-1 shrink-0 text-[10px]">
+          <span className="flex-1 min-w-0 truncate">
+            {gitFiles.size === 0
+              ? "Changed files only"
+              : `Changed files only — ${gitFiles.size} of them`}
+          </span>
+          <button
+            className="editor-btn-text px-1.5 py-0.5 rounded shrink-0"
+            onClick={onToggleChangesOnly}
+          >
+            Show all
+          </button>
+        </div>
+      )}
 
       <div
         ref={scrollRef}
@@ -844,7 +911,7 @@ export function FileExplorer({
                 onClick={() => {
                   if (isDraftRow || renaming === row.entry.path) return;
                   if (row.entry.isDir) {
-                    onToggleExpand(row.entry.path);
+                    if (!changesOnly) onToggleExpand(row.entry.path);
                   } else {
                     onOpenFile(row.entry.path);
                   }
@@ -858,14 +925,16 @@ export function FileExplorer({
               >
                 {row.entry.isDir ? (
                   <>
+                    {/* No chevron while filtered: the folder cannot be closed
+                        there, and one that doesn't answer is worse than none. */}
                     <span className="editor-row-chevron shrink-0">
-                      {expandedSet.has(row.entry.path) ? (
+                      {changesOnly ? null : expandedSet.has(row.entry.path) ? (
                         <ChevronDown size={12} />
                       ) : (
                         <ChevronRight size={12} />
                       )}
                     </span>
-                    {expandedSet.has(row.entry.path) ? (
+                    {changesOnly || expandedSet.has(row.entry.path) ? (
                       <FolderOpen size={13} className="editor-icon-folder shrink-0" />
                     ) : (
                       <Folder size={13} className="editor-icon-folder shrink-0" />
@@ -936,6 +1005,12 @@ export function FileExplorer({
                   Try again
                 </button>
               </div>
+            ) : changesOnly ? (
+              gitFiles.size === 0 ? (
+                "Nothing has changed"
+              ) : (
+                "Reading…"
+              )
             ) : children.has(root) ? (
               "This folder is empty"
             ) : (

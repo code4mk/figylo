@@ -126,6 +126,14 @@ interface EditorStore {
   /** Width of the Markdown preview pane. */
   previewWidth: number;
   showHidden: boolean;
+  /**
+   * The explorer is filtered down to what git says has changed.
+   *
+   * Deliberately not persisted: a tree that hid most of the project on launch,
+   * because of a filter turned on days ago, reads as a broken explorer rather
+   * than as a filter still being on.
+   */
+  changesOnly: boolean;
   /** Directories the explorer has expanded. */
   expanded: string[];
 
@@ -204,6 +212,7 @@ interface EditorStore {
   setExplorerWidth: (width: number) => void;
   setPreviewWidth: (width: number) => void;
   setShowHidden: (show: boolean) => void;
+  setChangesOnly: (only: boolean) => void;
   setDiffLayout: (layout: DiffLayout) => void;
   setDiffStyle: (style: DiffStyle) => void;
   /** Patched rather than replaced, so a control only owns its own field. */
@@ -393,6 +402,7 @@ export const useEditorStore = create<EditorStore>((set, get) => ({
   explorerWidth: stored.explorerWidth,
   previewWidth: stored.previewWidth,
   showHidden: stored.showHidden,
+  changesOnly: false,
   expanded: initialWorkspace?.expanded ?? [],
 
   diffLayout: stored.diffLayout,
@@ -708,6 +718,8 @@ export const useEditorStore = create<EditorStore>((set, get) => ({
     set({ showHidden });
     persist(get());
   },
+
+  setChangesOnly: (changesOnly) => set({ changesOnly }),
 
   setDiffLayout: (diffLayout) => {
     set({ diffLayout });

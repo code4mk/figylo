@@ -7,16 +7,18 @@
 //! webview straight from disk — streamed, for a video, rather than held a
 //! second time in the window's memory.
 //!
-//! One file per wallpaper, named by the id the window gave it. Nothing here
-//! knows which one is in use, what any of them are called, or where they came
-//! from: that is a list the window keeps, and this is the shelf it stores them
-//! on. `prune` is how the shelf is told the list has changed.
+//! One file per wallpaper, named by the id the window gave it, and the list of
+//! them in a file beside the folder. The list was the window's business once,
+//! kept with the settings in the webview's local storage — which is storage the
+//! system is free to clear, and did. A preference survives being reset; a list
+//! of addresses somebody went and found does not.
 
-use serde::Serialize;
+use super::figy_home::{figy_dir, write_file};
+use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
 use std::time::{Duration, UNIX_EPOCH};
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// The whole download. A video over a hotel connection is a slow thing that is
@@ -60,12 +62,14 @@ pub struct Background {
     pub version: u64,
 }
 
+/// Beside the folder and not in it: `prune_backgrounds` sweeps that folder by
+/// file name, and the list is not one of the wallpapers.
+fn library_path(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(figy_dir(app)?.join("backgrounds.json"))
+}
+
 fn backgrounds_dir(app: &AppHandle) -> Result<PathBuf, String> {
-    let home = app
-        .path()
-        .home_dir()
-        .map_err(|e| format!("Could not find your home folder: {e}"))?;
-    let dir = home.join(".figyterm").join("backgrounds");
+    let dir = figy_dir(app)?.join("backgrounds");
     fs::create_dir_all(&dir).map_err(|e| format!("Could not create {}: {e}", dir.display()))?;
     Ok(dir)
 }
@@ -253,6 +257,51 @@ pub fn remove_background(app: AppHandle, id: String) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// A wallpaper on the list: what it is called and where it came from.
+///
+/// The bytes are not here. An entry outlives its file — a list copied to
+/// another machine is a list of addresses worth fetching again — and that is
+/// the whole reason the address is kept rather than thrown away after the
+/// first download.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Wallpaper {
+    id: String,
+    label: String,
+    url: String,
+}
+
+/// The wallpapers somebody added, and which one the welcome screen is showing.
+///
+/// `selected` can name one of these or one of the three Figylo ships, which
+/// the window knows about and this does not.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Library {
+    selected: Option<String>,
+    added: Vec<Wallpaper>,
+}
+
+/// The list, or an empty one.
+///
+/// Never an error: a file that is missing, unreadable or was written by
+/// something else reads as no wallpapers, which is where everybody starts.
+#[tauri::command]
+pub fn read_library(app: AppHandle) -> Library {
+    library_path(&app)
+        .and_then(|path| fs::read_to_string(path).map_err(|e| e.to_string()))
+        .ok()
+        .and_then(|json| serde_json::from_str(&json).ok())
+        .unwrap_or_default()
+}
+
+/// Writes the list, whole.
+#[tauri::command]
+pub fn write_library(app: AppHandle, library: Library) -> Result<(), String> {
+    let path = library_path(&app)?;
+    let json = serde_json::to_string_pretty(&library).map_err(|e| e.to_string())?;
+    write_file(&path, &json)
 }
 
 /// Throws away every file whose id is no longer on the window's list.

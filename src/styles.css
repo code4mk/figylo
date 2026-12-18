@@ -2334,6 +2334,17 @@
   color: #5d636e;
 }
 
+.editor-placeholder-link {
+  color: #5d636e;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  transition: color 0.12s ease;
+}
+
+.editor-placeholder-link:hover {
+  color: #a5b4fc;
+}
+
 /* Image preview */
 
 .editor-image {
@@ -2788,6 +2799,14 @@
 
 .editor-explorer-empty {
   color: #5d636e;
+}
+
+/* The filtered tree's own line, which is why it is tinted like the button
+   that filters it rather than like the header above it. */
+.editor-explorer-filter {
+  color: #a5b4fc;
+  background: rgba(99, 102, 241, 0.1);
+  border-bottom: 1px solid #2a2f37;
 }
 
 .editor-explorer-scroll::-webkit-scrollbar {
@@ -3557,6 +3576,12 @@
 .light .editor-explorer-title,
 .light .editor-search-head {
   color: #4b5163;
+}
+
+.light .editor-explorer-filter {
+  color: #4f46e5;
+  background: rgba(99, 102, 241, 0.09);
+  border-bottom: 1px solid #e2e5eb;
 }
 
 .light .editor-explorer-empty {
@@ -22865,7 +22890,7 @@ a.figy-view-page-url:hover {
    in white for the dark theme is drawn in black for it.
    ──────────────────────────────────────────────────────────────────────────── */
 
-.services-wall {
+.wallpaper {
   position: relative;
   height: 100%;
   background-position: center;
@@ -22873,10 +22898,19 @@ a.figy-view-page-url:hover {
   background-repeat: no-repeat;
 }
 
+/* The same picture as a backdrop under something else, rather than a frame
+   around it: the terminal's, while it is the primary and sheer. */
+.wallpaper.behind {
+  position: absolute;
+  inset: 0;
+  height: auto;
+  pointer-events: none;
+}
+
 /* A video fills the same frame a picture would, cropped rather than letter-
    boxed: bars around a wallpaper are a window that looks broken. The page
    above it is positioned too, which is what keeps it above. */
-.services-wall-video {
+.wallpaper-video {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -23047,4 +23081,43 @@ a.figy-view-page-url:hover {
   background-size: cover;
   background-repeat: no-repeat;
   object-fit: cover;
+}
+
+/* ─── The terminal over a wallpaper ──────────────────────────────────────────
+ *
+ * The primary fills the window and has nothing but the wallpaper behind it,
+ * which is the one arrangement where a see-through terminal shows a picture
+ * rather than somebody's work. A floating window stays solid: what is under
+ * one of those is the thing you were doing a moment ago.
+ *
+ * `--sheer` is how solid it stays, set on the frame from the setting. Every
+ * rule below is about keeping that one value the only tint there is — glass
+ * with a second pane behind it is a band, not a window.
+ * ──────────────────────────────────────────────────────────────────────────── */
+
+.terminal-sheer {
+  background-color: rgb(var(--ft-bg-rgb) / var(--sheer));
+  backdrop-filter: blur(16px) saturate(140%);
+}
+
+/* The strip and the footer draw their own colour against a frame that is
+   solid. Here the frame is the colour, and theirs would go over it twice. */
+.terminal-sheer .tab-bar,
+.terminal-sheer .terminal-footer {
+  background: transparent;
+}
+
+/* Which leaves the active tab with nothing to be told apart by: it is marked
+   with `--ft-bg`, and the strip it sits in is now that same colour. It takes
+   the light instead, the way the glass on the services screen does. */
+.terminal-sheer .tab-item.active {
+  background: rgb(var(--ft-text-rgb) / 0.1);
+}
+
+/* xterm puts the theme's background on the viewport as an inline style, so a
+   rule is the only way over it and it has to shout. Nothing else in a pane
+   paints: a cell with the default colours draws no background at all, which
+   is what lets the picture through to the text. */
+.terminal-sheer .xterm-viewport {
+  background-color: transparent !important;
 }

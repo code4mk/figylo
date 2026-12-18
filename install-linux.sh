@@ -71,13 +71,19 @@ fi
 
 if [ "$REQUESTED_VERSION" = "latest" ]; then
   step "Finding the latest release"
-  TAG=$(
-    curl -fsSL -H "Accept: application/vnd.github+json" \
-      "https://api.github.com/repos/$REPO/releases/latest" 2>/dev/null |
-      sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' |
-      head -n1
-  ) || die "Could not reach the GitHub API. Check your connection and try again."
-  [ -n "$TAG" ] || die "Could not determine the latest version."
+  # Resolved from the redirect rather than api.github.com: the API allows 60
+  # unauthenticated requests an hour per IP, which a shared office address or a
+  # CI runner exhausts between two installs. The web host has no such limit.
+  LATEST_URL=$(
+    curl -fsSLI -o /dev/null -w '%{url_effective}' \
+      "https://github.com/$REPO/releases/latest"
+  ) || die "Could not reach GitHub. Check your connection and try again."
+
+  # No releases at all lands on /releases, not on a tag page.
+  case "$LATEST_URL" in
+    */releases/tag/*) TAG="${LATEST_URL##*/}" ;;
+    *) die "Could not determine the latest version." ;;
+  esac
 else
   TAG="$REQUESTED_VERSION"
 fi

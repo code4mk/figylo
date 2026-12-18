@@ -8,6 +8,9 @@ import { fullscreenRect, useDraggableModal } from "../../hooks/useDraggableModal
 import { BASE_SLOT_Z, useBaseSlot } from "../../hooks/useBaseSlot";
 import { PrimaryHome } from "../AppShell/PrimaryChrome";
 import { WindowControls } from "../Shared/WindowControls";
+import { Wallpaper, useWallpaper } from "../Shared/Wallpaper";
+import { useSettingsStore } from "../../stores/settingsStore";
+import { SHEER_OPACITY } from "../../services/settings";
 
 /**
  * The frame the terminal lives in — the base slot, or a window above it.
@@ -66,6 +69,23 @@ export function TerminalWindow({
 }: TerminalWindowProps) {
   const modalRef = useRef<HTMLDivElement>(null);
   const [fullscreen, setFullscreen] = useState(false);
+
+  /**
+   * The wallpaper, through the terminal, while the terminal is the primary.
+   *
+   * Asked for in the terminal's own settings and off by default. The primary
+   * fills the window and has nothing behind it but the picture, so this is
+   * the one arrangement where seeing through the terminal shows a wallpaper
+   * rather than whatever somebody was doing a moment ago — which is why a
+   * floating window stays solid however this is set.
+   *
+   * The picture is drawn here too: the services screen paints it as the
+   * window's page, and the primary is what replaces that page.
+   */
+  const transparent = useSettingsStore((s) => s.settings.terminalTransparent);
+  const level = useSettingsStore((s) => s.settings.terminalSheer);
+  const wallpaper = useWallpaper(docked && transparent);
+  const sheer = wallpaper ? SHEER_OPACITY[level] : null;
 
   const { style, onDragStart, onResizeStart, place, expand, collapse, reset } =
     useDraggableModal({
@@ -156,10 +176,12 @@ export function TerminalWindow({
       role="dialog"
       aria-modal={false}
       aria-label="Terminal"
-      className={`service-window pointer-events-auto flex flex-col overflow-hidden bg-ft-bg ${
-        fullscreen || docked ? "rounded-none" : "rounded-xl"
-      }`}
-      style={style}
+      className={`service-window pointer-events-auto flex flex-col overflow-hidden ${
+        sheer === null ? "bg-ft-bg" : "terminal-sheer"
+      } ${fullscreen || docked ? "rounded-none" : "rounded-xl"}`}
+      style={
+        sheer === null ? style : ({ ...style, "--sheer": sheer } as React.CSSProperties)
+      }
       onPointerDownCapture={raise}
       /*
         No `stopPropagation` on the mouse events here, and the mouse-up is the
@@ -197,7 +219,7 @@ export function TerminalWindow({
         `h-7` matches the status bars the other six draw, so a service swapped
         into the slot does not change height.
       */}
-      <div className="flex h-7 shrink-0 items-center justify-end gap-1 border-t border-ft-border-subtle bg-ft-surface px-2">
+      <div className="terminal-footer flex h-7 shrink-0 items-center justify-end gap-1 border-t border-ft-border-subtle bg-ft-surface px-2">
         <button
           className="tab-nav-btn flex h-[18px] items-center gap-1.5 rounded px-1.5 text-[10px]"
           onPointerDown={(e) => e.stopPropagation()}
@@ -264,6 +286,8 @@ export function TerminalWindow({
         }`}
         style={{ zIndex: docked ? BASE_SLOT_Z : (frontZ ?? undefined) }}
       >
+        {/* Under the frame, which is positioned and so paints over it. */}
+        {wallpaper && <Wallpaper background={wallpaper} behind />}
         {frame}
       </div>
     </OverlayPortal>
