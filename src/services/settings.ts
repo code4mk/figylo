@@ -2,6 +2,21 @@ import { invoke } from "@tauri-apps/api/core";
 import { platform } from "./platform";
 import { DEFAULT_BACKGROUNDS, type BackgroundPick } from "./background";
 
+export type SheerLevel = "light" | "medium" | "heavy";
+
+/**
+ * How solid the terminal stays at each level.
+ *
+ * Named levels rather than a number anybody can type: below about half, text
+ * over a photograph stops being readable whatever the photograph is, and a
+ * field that offers that is a field that will be set to it once.
+ */
+export const SHEER_OPACITY: Record<SheerLevel, number> = {
+  light: 0.9,
+  medium: 0.78,
+  heavy: 0.62,
+};
+
 export interface Settings {
   theme: string;
   fontFamily: string;
@@ -14,6 +29,16 @@ export interface Settings {
   shell: string | null;
   showSuggestionPopup: boolean;
   showSystemStats: boolean;
+  /**
+   * Whether the terminal, while it is the primary, lets the wallpaper through.
+   *
+   * Only then. A window floating over something being used is opaque, because
+   * what is behind it is work and not a picture; the primary fills the window
+   * and has nothing but the wallpaper behind it.
+   */
+  terminalTransparent: boolean;
+  /** How much shows through when it does. */
+  terminalSheer: SheerLevel;
   autoCheckUpdates: boolean;
   updateChannel: "stable" | "prerelease";
   /** Epoch millis of the last successful check, or null if never checked. */
@@ -56,6 +81,8 @@ const DEFAULT_SETTINGS: Settings = {
   shell: null,
   showSuggestionPopup: true,
   showSystemStats: false,
+  terminalTransparent: false,
+  terminalSheer: "medium",
   autoCheckUpdates: true,
   updateChannel: "stable",
   lastUpdateCheck: null,

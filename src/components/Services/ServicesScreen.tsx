@@ -19,8 +19,7 @@ import {
 } from "../../services/catalog";
 import { keys } from "../../services/shortcuts";
 import { AUTHOR, AUTHOR_URL, SITE_URL, currentYear } from "../../services/site";
-import { findBackground, loadBackground, type Background } from "../../services/background";
-import { useWallpaperStore } from "../../stores/wallpaperStore";
+import { Wallpaper, useWallpaper } from "../Shared/Wallpaper";
 
 /**
  * The screen every launch opens on: everything this app can be.
@@ -141,17 +140,6 @@ export function ServicesScreen({
    */
   const [bare, setBare] = useState(false);
 
-  /**
-   * Whether a video wallpaper holds still.
-   *
-   * A loop playing behind a page is motion nobody asked for, and the system
-   * has already been told. Read once, on open: this screen does not outlive
-   * the setting changing under it, and a listener for that would.
-   */
-  const [stillness] = useState(
-    () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false
-  );
-
   const onKeyDown = useCallback(
     (event: React.KeyboardEvent) => {
       /*
@@ -229,37 +217,13 @@ export function ServicesScreen({
   }, []);
 
   /**
-   * The wallpaper, and only here.
+   * The wallpaper, and never under the modal form.
    *
-   * This screen is the window's own page, so it is the one surface a picture
-   * can sit behind without getting between anybody and their work — which is
-   * also why the modal form goes without: raised over something being used, a
-   * picker is in the way already.
-   *
-   * It comes off disk, a picture or a video. The library names which of the
-   * wallpapers it is, and holds the address it came from for the machine whose
-   * copy of the file is not there. See `services/background`.
+   * This screen is the window's own page, so it is a surface a picture can
+   * sit behind without getting between anybody and their work. Raised over
+   * something being used, a picker is in the way already.
    */
-  const chosen = useWallpaperStore((state) => findBackground(state.selected, state.added));
-  const [wallpaper, setWallpaper] = useState<Background | null>(null);
-
-  useEffect(() => {
-    if (asModal || !chosen) {
-      setWallpaper(null);
-      return;
-    }
-    let live = true;
-    loadBackground(chosen)
-      .then((stored) => {
-        if (live) setWallpaper(stored);
-      })
-      .catch(() => {});
-    return () => {
-      live = false;
-    };
-    // The entry's identity is what matters here, not the object's.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chosen?.id, chosen?.url, asModal]);
+  const wallpaper = useWallpaper(!asModal);
 
   /* The eye goes with the picture, so the page cannot be left put away with
      nothing to put it back — another window clearing the wallpaper clears
@@ -501,38 +465,7 @@ export function ServicesScreen({
 
   if (!asModal) {
     if (!wallpaper) return body;
-    return (
-      <div
-        className="services-wall"
-        style={
-          wallpaper.kind === "image" ? { backgroundImage: `url("${wallpaper.src}")` } : undefined
-        }
-      >
-        {wallpaper.kind === "video" && (
-          /*
-            Decoration, and treated as such: no controls, no sound, no place
-            in the tab order, and nothing announced. `muted` is set on the
-            element as well as declared, because a video that reaches the
-            webview unmuted is a video the webview refuses to start.
-          */
-          <video
-            className="services-wall-video"
-            src={wallpaper.src}
-            ref={(video) => {
-              if (video) video.muted = true;
-            }}
-            autoPlay={!stillness}
-            loop
-            muted
-            playsInline
-            preload="auto"
-            aria-hidden="true"
-            tabIndex={-1}
-          />
-        )}
-        {body}
-      </div>
-    );
+    return <Wallpaper background={wallpaper}>{body}</Wallpaper>;
   }
 
   return (

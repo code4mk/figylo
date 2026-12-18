@@ -241,6 +241,13 @@ const INDEX: SettingsEntry<SettingsTab>[] = [
   },
   {
     tab: "terminal",
+    label: "Transparency",
+    anchor: "terminal.transparency",
+    words:
+      "transparent transparency translucent see through opacity opaque glass blur wallpaper background picture behind primary",
+  },
+  {
+    tab: "terminal",
     label: "While you type",
     anchor: "terminal.typing",
     words:
@@ -1040,6 +1047,11 @@ function TerminalTab({
   zshTheme: string;
   section: Section;
 }) {
+  /** Whether there is a picture to see through to; see the toggle below. */
+  const wallpaperUp = useWallpaperStore(
+    (state) => findBackground(state.selected, state.added) !== null
+  );
+
   return (
     <>
       {/*
@@ -1137,6 +1149,40 @@ function TerminalTab({
           label="Blink the cursor"
           onClick={() => updateSettings({ cursorBlink: !settings.cursorBlink })}
         />
+      </div>
+
+      <div {...section("terminal.transparency")}>
+        <SectionHead
+          title="Over the wallpaper"
+          hint="Only while the terminal is the primary — the service filling the window, with the wallpaper behind it. A terminal floating over something else stays solid, because what is behind it then is work and not a picture."
+        />
+
+        <Toggle
+          on={settings.terminalTransparent}
+          label="Let the wallpaper through"
+          note={wallpaperUp ? undefined : "no wallpaper yet"}
+          hint="The picture is the one on the Background page of the app's settings. With none chosen there is nothing to see through to, and the terminal stays solid."
+          onClick={() =>
+            updateSettings({ terminalTransparent: !settings.terminalTransparent })
+          }
+        />
+
+        {settings.terminalTransparent && (
+          <div className="figy-form">
+            <Row label="How much">
+              <Select
+                value={settings.terminalSheer}
+                onChange={(terminalSheer) => updateSettings({ terminalSheer })}
+                ariaLabel="How much of the wallpaper shows through"
+                options={[
+                  { value: "light", label: "A hint", hint: "the picture is barely there" },
+                  { value: "medium", label: "Some", hint: "a tint of it behind the text" },
+                  { value: "heavy", label: "A lot", hint: "the picture reads through" },
+                ]}
+              />
+            </Row>
+          </div>
+        )}
       </div>
 
       <div {...section("terminal.typing")}>
