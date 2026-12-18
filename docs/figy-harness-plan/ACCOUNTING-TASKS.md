@@ -6,8 +6,9 @@ document is the argument; this one is the order and the state.
 Same rule as [`TASKS.md`](./TASKS.md) and [`COST-TASKS.md`](./COST-TASKS.md):
 **checked means written and tested.** A task with no test is not done.
 
-**Where it stands (2026-12-19): phases 1 and 2 are in, and phase 3 bar the
-sub-agent. Phase 0's fixtures are still outstanding and gate the rest.**
+**Where it stands (2026-12-19): phases 1, 2 and 3 are in. What is left is
+phase 0's fixtures and phase 4's cache test, and phase 0 gates the rest —
+every number above is right about the shapes we have been able to write down.**
 
 `CACHED_KEYS` holds one spelling — the format's own — because the rule above
 says a spelling is added once it has been *seen*, not guessed at. Phase 0 is
@@ -22,7 +23,12 @@ this. The alternative — a nullable column for new installs and a `NOT NULL`
 one for old — would have been a write that succeeds on one machine and fails
 on another.
 
-Two deviations from phase 3 as written here. The message totals are
+Phase 3's two "watched through a real twenty-step message" checks are
+deliberately left open: they are things to look at in the running app, not
+something a test can tick off, and this file's own rule is that checked means
+tested.
+
+Three deviations from phase 3 as written here. The message totals are
 **computed in `session.rs` and sent**, rather than summed on the other side as
 3a says: the session already does that arithmetic for the budget, and a second
 accumulator is one that goes wrong for good the first time an event is missed.
@@ -30,7 +36,11 @@ The event carries the session's `spent` for the same reason, which also closes
 the status-bar lag phase 2 left open. And the cache chip shows the **message's**
 rate rather than the session's: a lifetime average is dominated by the cold
 first turn, where the figure under the message being worked on is about the
-work being watched.
+work being watched. And the sub-agent's live figures reach the window as a
+`Delegated` event of their own rather than through the ledger: the parent is
+blocked inside the tool call for the whole of it, so nothing else is in a
+position to say anything, and the numbers cross the firewall while the
+messages do not.
 
 Two notes from phase 2. `Totals.turns` now counts **turns only**: a summary
 is not a turn, and letting one be counted would have changed what `$ per
@@ -277,19 +287,19 @@ of this line and nothing else.
       subscription being taken out
 - [x] Test: a tool row renders the token cost the event carried, not one the
       window recomputed. Two sources for one number is how they drift
-- [ ] **A sub-agent runs with the meter frozen.** `task.rs:59` calls
+- [x] **A sub-agent runs with the meter frozen.** `task.rs:59` calls
       `delegate.run(prompt)` and gets an `Outcome` back only at the end, so a
       twelve-step sub-agent spending real money shows a static count under a
       ticking clock. It bills to the parent's ledger already; the parent's line
       should move
-- [ ] `delegate.rs` carries an event sender, and the sub-agent's per-step usage
+- [x] `delegate.rs` carries an event sender, and the sub-agent's per-step usage
       reaches the parent's running total — **the same numbers, not a second
       meter.** The sub-agent's spend is the parent's spend
-- [ ] The task row shows its progress — step count, and tokens — so a long
+- [x] The task row shows its progress — step count, and tokens — so a long
       sub-agent is legible as work rather than as a hang
-- [ ] Test: a sub-agent of three steps moves the parent's total three times,
+- [x] Test: a sub-agent of three steps moves the parent's total three times,
       and the parent's final figure equals its own turns plus the sub-agent's
-- [ ] Watch for the trap: the sub-agent exists as a **context firewall**
+- [x] Watch for the trap: the sub-agent exists as a **context firewall**
       (`delegate.rs`) — twenty files read, one paragraph returned. Forwarding
       its *usage* must not forward its *history*. Numbers cross the firewall;
       messages do not

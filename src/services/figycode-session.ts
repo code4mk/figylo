@@ -159,6 +159,14 @@ export interface SessionState {
    */
   liveTokens: number;
   /**
+   * What each running sub-agent has written, by the call it runs in.
+   *
+   * Kept per call rather than as one number because the figures are
+   * running totals: the latest from a call replaces that call's last,
+   * and adding them up instead would count every round trip again.
+   */
+  delegated: Record<string, number>;
+  /**
    * Tool calls since the model last said anything about the plan.
    *
    * The honest half of "is this list current". The window cannot know
@@ -186,6 +194,7 @@ export function emptySession(): SessionState {
     spent: 0,
     streamed: 0,
     liveTokens: 0,
+    delegated: {},
     planAge: 0,
     nextId: 1,
   };
@@ -242,6 +251,7 @@ export function pushUser(
     status: "",
     streamed: 0,
     liveTokens: 0,
+    delegated: {},
     live: null,
   };
 }
@@ -278,11 +288,23 @@ const CHARS_A_TOKEN = 4;
  */
 function meter(state: SessionState, characters: number): Pick<SessionState, "streamed" | "liveTokens"> {
   const streamed = state.streamed + characters;
-  const measured = state.usage?.message.output ?? 0;
   return {
     streamed,
-    liveTokens: Math.max(state.liveTokens, measured + Math.round(streamed / CHARS_A_TOKEN)),
+    liveTokens: Math.max(state.liveTokens, written(state) + Math.round(streamed / CHARS_A_TOKEN)),
   };
+}
+
+/**
+ * Output measured so far: the message's own, plus whatever its
+ * sub-agents have written.
+ *
+ * Added rather than folded in, because a sub-agent's tokens never
+ * reach the parent's `message` — only its price does, as the tool's
+ * charge. The parent is paying for both, so the meter shows both.
+ */
+function written(state: SessionState): number {
+  const own = state.usage?.message.output ?? 0;
+  return Object.values(state.delegated).reduce((sum, output) => sum + output, own);
 }
 
 /**
@@ -1019,6 +1041,24 @@ export function applyEvent(
         live: [...(tool.live ?? []), event.line].slice(-LIVE_LINES),
       }));
 
+    /*
+      A sub-agent spending the parent's money, a round trip at a time.
+
+      Taken, not added: the figures are running totals of a
+      conversation the window cannot see, so the latest is the whole
+      of it. They go into the meter as well as onto the row, because
+      the pause they fill used to be the longest one in a turn with
+      nothing on screen moving but the clock.
+    */
+    case "delegated": {
+      const counted = { ...state, delegated: { ...state.delegated, [event.id]: event.output } };
+      return patchTool(
+        { ...counted, ...meter(counted, 0) },
+        event.id,
+        (tool) => ({ ...tool, rounds: event.steps, wrote: event.output })
+      );
+    }
+
     case "toolFailed":
       return patchTool(state, event.id, (tool) => ({
         ...tool,
@@ -1127,7 +1167,10 @@ export function applyEvent(
         },
         spent: event.spent,
         streamed: 0,
-        liveTokens: Math.max(state.liveTokens, event.message.output),
+        liveTokens: Math.max(
+          state.liveTokens,
+          event.message.output + written({ ...state, usage: null })
+        ),
       }, (turn) => ({ ...turn, costUsd: event.message.costUsd }));
 
     /*

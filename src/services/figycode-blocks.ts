@@ -299,6 +299,22 @@ export interface ToolRow {
    */
   scale?: string;
   /**
+   * Round trips a sub-agent has made inside this call.
+   *
+   * Only `task` has these: it is a whole conversation behind one row,
+   * and without them a minute-long call looked identical to a hung
+   * one.
+   */
+  rounds?: number;
+  /**
+   * Tokens a sub-agent has written so far, while it is writing them.
+   *
+   * Apart from `tokens`, which is what the *result* costs the
+   * conversation from here on. These two answer different questions
+   * and one of them stops being true the moment the call returns.
+   */
+  wrote?: number;
+  /**
    * What this result put into the conversation, in tokens.
    *
    * The backend has always worked this out — it is what the cap on

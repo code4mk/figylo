@@ -302,6 +302,72 @@ test("a tool result carries what it put into the conversation", () => {
   assert.equal(row?.kind === "tool" ? row.tool.tokens : undefined, 18_400);
 });
 
+/*
+  A sub-agent is a whole conversation inside one tool call, and it used
+  to run with the meter frozen: its events went to a channel that was
+  dropped, so its spending was thrown out along with its messages.
+*/
+test("a sub-agent's rounds move the parent's meter while it runs", () => {
+  let state = play(
+    {
+      kind: "turn", input: 1000, cached: 0, output: 200, costUsd: 0.001,
+      message: { input: 1000, cached: 0, output: 200, costUsd: 0.001 },
+      spent: 0.001, hitRate: 0, estimated: false, contextPercent: 1,
+    },
+    { kind: "toolStarted", id: "t1", name: "task" }
+  );
+  assert.equal(state.liveTokens, 200, "the parent's own, before the sub-agent writes");
+
+  const seen: number[] = [];
+  for (const [steps, output] of [[1, 90], [2, 240], [3, 410]]) {
+    state = applyEvent(state, {
+      kind: "delegated", id: "t1", steps, output, costUsd: output / 10_000,
+    });
+    seen.push(state.liveTokens);
+  }
+  assert.deepEqual(seen, [290, 440, 610], "the parent's 200, plus the latest total each time");
+});
+
+test("a sub-agent's figures are running totals, not increments to add up", () => {
+  // They come from a conversation the window cannot see, so the latest
+  // is the whole of it. Adding them would count every round trip again
+  // — 90 + 240 + 410 rather than 410.
+  const state = play(
+    { kind: "toolStarted", id: "t1", name: "task" },
+    { kind: "delegated", id: "t1", steps: 1, output: 90, costUsd: 0.01 },
+    { kind: "delegated", id: "t1", steps: 2, output: 240, costUsd: 0.02 },
+    { kind: "delegated", id: "t1", steps: 3, output: 410, costUsd: 0.03 }
+  );
+  assert.equal(state.liveTokens, 410);
+});
+
+test("a sub-agent's progress lands on its own row", () => {
+  const state = play(
+    { kind: "toolStarted", id: "t1", name: "task" },
+    { kind: "delegated", id: "t1", steps: 3, output: 410, costUsd: 0.03 }
+  );
+  const row = state.blocks.find((block) => block.kind === "tool");
+  assert.equal(row?.kind === "tool" ? row.tool.rounds : undefined, 3);
+  assert.equal(row?.kind === "tool" ? row.tool.wrote : undefined, 410);
+  assert.equal(
+    row?.kind === "tool" ? row.tool.tokens : "unset",
+    undefined,
+    "and not on `tokens`, which is what the finished result costs from here on"
+  );
+});
+
+test("the meter holds the sub-agent's work after its own text resumes", () => {
+  // The parent carries on writing once the task returns. What the
+  // sub-agent wrote was still written, and still paid for.
+  const state = play(
+    { kind: "toolStarted", id: "t1", name: "task" },
+    { kind: "delegated", id: "t1", steps: 2, output: 400, costUsd: 0.02 },
+    { kind: "toolFinished", id: "t1", name: "task", text: "the answer", detail: null, tokens: 60 },
+    { kind: "text", text: "c".repeat(400) }
+  );
+  assert.equal(state.liveTokens, 500, "400 from the sub-agent, 100 just streamed");
+});
+
 /* ─── Cost ─────────────────────────────────────────────────────────────────── */
 
 test("the running totals are taken from the backend, not added up here", () => {

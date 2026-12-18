@@ -163,6 +163,16 @@ export type TurnEvent =
    * watching a two-minute build.
    */
   | { kind: "toolProgress"; id: string; line: string }
+  /**
+   * What a sub-agent has spent so far, as the call it is running in.
+   *
+   * Running totals, never increments — see `TurnEvent::Delegated`.
+   * Only the numbers cross the firewall: a sub-agent's reading must
+   * not reach the parent's context and its tool calls must not be
+   * drawn as the parent's own work, but what it spends is the
+   * parent's money and counts against the parent's ceiling.
+   */
+  | { kind: "delegated"; id: string; steps: number; output: number; costUsd: number }
   | { kind: "toolFailed"; id: string; name: string; error: string }
   | { kind: "toolRefused"; id: string; name: string; reason: string }
   | {

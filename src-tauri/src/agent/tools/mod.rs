@@ -169,6 +169,26 @@ fn with_why(mut parameters: Value) -> Value {
 /// This is for the person watching.
 pub trait Progress: Send + Sync {
     fn line(&self, text: &str);
+
+    /*
+      Numbers from a conversation the person is not shown.
+
+      A sub-agent is a whole conversation inside one tool call, and the
+      firewall around it is the point of the thing: its reading must
+      not reach the parent's context, and its tool calls must not be
+      drawn as the parent's own work. None of that is a reason to hide
+      what it is *spending*, which is the parent's money and counts
+      against the parent's ceiling.
+
+      So the totals cross and the text does not. Tokens and a price are
+      not a transcript: there is nothing in a step count that could be
+      mistaken for something the parent read, and the alternative was a
+      minute of a frozen meter during the most expensive call the
+      agent can make.
+
+      Default empty, because every other tool has nothing to say here.
+    */
+    fn spent(&self, _steps: u32, _output: u32, _cost_usd: f64) {}
 }
 
 #[derive(Clone)]
@@ -292,6 +312,14 @@ impl ToolContext {
     pub fn progress(&self, line: &str) {
         if let Some(progress) = &self.progress {
             progress.line(line);
+        }
+    }
+
+    /// Reports what a sub-conversation has spent so far. Running
+    /// totals, not an increment: see `Progress::spent`.
+    pub fn spent(&self, steps: u32, output: u32, cost_usd: f64) {
+        if let Some(progress) = &self.progress {
+            progress.spent(steps, output, cost_usd);
         }
     }
 

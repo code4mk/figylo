@@ -583,6 +583,15 @@ impl tools::Progress for Reporter {
             line: text.to_string(),
         });
     }
+
+    fn spent(&self, steps: u32, output: u32, cost_usd: f64) {
+        let _ = self.events.send(TurnEvent::Delegated {
+            id: self.id.clone(),
+            steps,
+            output,
+            cost_usd,
+        });
+    }
 }
 
 /// What a picker answers with.
@@ -801,6 +810,26 @@ pub enum TurnEvent {
     ToolProgress {
         id: String,
         line: String,
+    },
+    /*
+      What a sub-agent has spent so far, as the call it is running in.
+
+      Running totals, never increments: this fires once per round trip
+      of a conversation the person cannot see, and a window that added
+      them up would be wrong for the rest of the session the first
+      time one went missing.
+
+      Only the numbers cross. A sub-agent's reading must not reach the
+      parent's context and its tool calls must not be drawn as the
+      parent's own work — but what it is spending is the parent's
+      money, against the parent's ceiling, and there is nothing in a
+      token count that could be mistaken for something the parent read.
+    */
+    Delegated {
+        id: String,
+        steps: u32,
+        output: u32,
+        cost_usd: f64,
     },
     ToolFailed {
         id: String,

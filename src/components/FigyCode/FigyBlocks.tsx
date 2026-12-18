@@ -296,7 +296,20 @@ export function ToolCall({
     ? `${tool.writing.split("\n").length} lines`
     : tool.live
       ? `${tool.live.length} lines`
-      : "";
+      : /*
+          A sub-agent is a whole conversation behind one row, and the
+          only thing it can honestly show is how far through it is.
+          Without this, a `task` that ran for a minute looked exactly
+          like one that had hung.
+        */
+        tool.rounds
+          ? [
+              tool.rounds === 1 ? "1 round" : `${tool.rounds} rounds`,
+              tool.wrote ? formatTokens(tool.wrote) : "",
+            ]
+              .filter(Boolean)
+              .join(" · ")
+          : "";
   const expandable = !!tool.view || (!!body && body.length > 0);
   // What was toggled by hand wins; `shouldOpen` decides the rest, and
   // has the reasoning for each case.
