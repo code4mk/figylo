@@ -69,7 +69,7 @@ import {
   Welcome,
 } from "./FigyScreens";
 import { SettingsDialog } from "./FigySettings";
-import { ModelPicker } from "./FigyModelPicker";
+import { ModelPicker, modelName } from "./FigyModelPicker";
 import { AGENT_NAME, SYSTEM_PROMPT } from "../../services/figycode-prompt";
 import { ContextDialog } from "./FigyContext";
 import { CompactDialog } from "./FigyCompact";
@@ -1037,7 +1037,28 @@ export const FigyLane = forwardRef<FigyLaneHandle, FigyLaneProps>(function FigyL
             <ModelPicker
               models={status.models}
               active={status.active}
-              onPick={(id) => saveSettings(settingsFrom(status, { active: id }), true)}
+              onPick={(id) => {
+                /*
+                  Said once, and only mid-conversation.
+
+                  A cache is keyed to the model that filled it, so the
+                  prefix this conversation has been paying a tenth for
+                  does not come with it: the next message buys the
+                  whole thing again at the new model's price. Worth a
+                  line, because the switch looks free and the bill for
+                  it arrives one message later.
+                */
+                const was = status.models.find((m) => m.id === status.active);
+                const now = status.models.find((m) => m.id === id);
+                if (session.blocks.length > 0 && was && now && was.id !== now.id) {
+                  notice({
+                    tone: "info",
+                    title: `${modelName(now)} takes over from ${modelName(was)}`,
+                    body: "This conversation's cached prefix stays with the old model, so your next message pays for the whole conversation again. A new conversation starts clean either way.",
+                  });
+                }
+                saveSettings(settingsFrom(status, { active: id }), true);
+              }}
               onManage={() => show("settings")}
             />
           }

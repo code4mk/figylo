@@ -287,6 +287,22 @@ impl Message {
 /// because [`Usage::from_json`] reports it as unknown rather than as zero.
 const CACHED_KEYS: [&str; 1] = ["cached_tokens"];
 
+/// The spellings that mean **input tokens written into a cache**.
+///
+/// Kept apart from [`CACHED_KEYS`] because the two are priced in opposite
+/// directions, and because a wrong entry here is cheap in a way a wrong
+/// entry there is not: [`Price::cost`](crate::agent::ledger::Price::cost)
+/// separates reads from the rest *by subtraction*, so a name that meant
+/// something else would corrupt the arithmetic. A write count is read, and
+/// charged at its own rate, and nothing is derived from it.
+///
+/// `cache_creation_input_tokens` is the only spelling in use, and it is
+/// read here on the same terms as every other key: where it is absent the
+/// answer is `None`. Until this harness sends a breakpoint, no endpoint
+/// has a reason to send it — which is why nothing above treats its absence
+/// as a cache that wrote nothing.
+const WRITE_KEYS: [&str; 1] = ["cache_creation_input_tokens"];
+
 /// Whether this block says anything about a cache at all.
 ///
 /// The difference between *it did not cache* and *we cannot read what it
@@ -316,6 +332,18 @@ pub struct Usage {
     ///
     /// `None` is not zero. See [`Usage::from_json`].
     pub cached: Option<u32>,
+    /// Input tokens the endpoint **wrote into** its cache, where it says.
+    ///
+    /// A write is a read's opposite number and costs the opposite way: a
+    /// premium now against a discount later. Summed into `cached` it would
+    /// make a cache that writes every turn and reads nothing look like a
+    /// cache that is working — which is the one failure explicit
+    /// breakpoints can introduce, so it has to be countable apart from the
+    /// reads before any are added.
+    ///
+    /// `None` on every endpoint that says nothing, which today is all of
+    /// them: nothing here asks for a cache to be written yet.
+    pub write: Option<u32>,
 }
 
 impl Usage {
@@ -357,6 +385,9 @@ impl Usage {
         let cached = CACHED_KEYS
             .iter()
             .find_map(|key| number(usage.get(*key)).or_else(|| number(details?.get(*key))));
+        let write = WRITE_KEYS
+            .iter()
+            .find_map(|key| number(usage.get(*key)).or_else(|| number(details?.get(*key))));
 
         Some(Self {
             input: input.unwrap_or(0),
@@ -366,6 +397,17 @@ impl Usage {
                 None if mentions_a_cache(usage) => None,
                 None => Some(0),
             },
+            /*
+              Absent means absent, and there is no `Some(0)` branch here.
+
+              The reasoning that gives `cached` one does not transfer: a
+              block that mentions a cache at all has said something about
+              reads, so silence about them is a gap worth marking. Nothing
+              has yet asked this endpoint to *write* one, so silence about
+              writes is the ordinary case rather than a gap, and `Some(0)`
+              would be a measurement nobody took.
+            */
+            write,
         })
     }
 
@@ -597,7 +639,7 @@ mod tests {
             }
         });
         let read = Usage::from_json(&usage).unwrap();
-        assert_eq!(read, Usage { input: 3110, output: 4, cached: Some(0) });
+        assert_eq!(read, Usage { input: 3110, output: 4, cached: Some(0), write: None });
         assert_eq!(read.hit_rate(), Some(0), "measured, and nothing cached");
     }
 
@@ -622,7 +664,7 @@ mod tests {
             }
         });
         let read = Usage::from_json(&usage).unwrap();
-        assert_eq!(read, Usage { input: 3110, output: 4, cached: Some(2816) });
+        assert_eq!(read, Usage { input: 3110, output: 4, cached: Some(2816), write: None });
         assert_eq!(read.hit_rate(), Some(91));
     }
 
@@ -646,7 +688,7 @@ mod tests {
             "completion_tokens_details": { "reasoning_tokens": 319, "image_tokens": 0 }
         });
         let read = Usage::from_json(&usage).unwrap();
-        assert_eq!(read, Usage { input: 3337, output: 322, cached: Some(2112) });
+        assert_eq!(read, Usage { input: 3337, output: 322, cached: Some(2112), write: None });
         assert_eq!(read.hit_rate(), Some(63));
     }
 
@@ -665,12 +707,53 @@ mod tests {
             "total_tokens": 3221
         });
         let read = Usage::from_json(&usage).unwrap();
-        assert_eq!(read, Usage { input: 3171, output: 50, cached: Some(0) });
+        assert_eq!(read, Usage { input: 3171, output: 50, cached: Some(0), write: None });
         assert_eq!(
             read.hit_rate(),
             Some(0),
             "a real zero, which is what sends somebody to look at the prefix"
         );
+    }
+
+    /*
+      A write count is read where one is sent, and is not a read.
+
+      The two are priced in opposite directions, so a block carrying both
+      has to come out of here as two numbers. Folded together, a
+      breakpoint that writes every turn and reads once would report a
+      healthy hit rate for the session it was making more expensive.
+    */
+    #[test]
+    fn a_block_that_reports_writing_a_cache_is_read_apart_from_one_that_reports_reading_it() {
+        let usage = json!({
+            "prompt_tokens": 4000,
+            "completion_tokens": 50,
+            "cached_tokens": 1000,
+            "cache_creation_input_tokens": 2800
+        });
+        let read = Usage::from_json(&usage).unwrap();
+        assert_eq!(read.cached, Some(1000));
+        assert_eq!(read.write, Some(2800));
+        assert_eq!(read.hit_rate(), Some(25), "the write is not a hit");
+    }
+
+    /*
+      And silence about writes is `None`, not `Some(0)`.
+
+      `cached` earns its zero from `mentions_a_cache`: a block that talks
+      about a cache at all has spoken about reads. Nothing has asked any
+      of these endpoints to *write* one, so silence there is the ordinary
+      case — and `Some(0)` would be a measurement nobody took, which is
+      the distinction this file is arranged around.
+    */
+    #[test]
+    fn an_endpoint_that_says_nothing_about_writing_is_unknown_rather_than_zero() {
+        let usage = json!({
+            "prompt_tokens": 1000,
+            "completion_tokens": 50,
+            "prompt_tokens_details": { "cached_tokens": 800 }
+        });
+        assert_eq!(Usage::from_json(&usage).unwrap().write, None);
     }
 
     #[test]
@@ -682,7 +765,7 @@ mod tests {
         });
         assert_eq!(
             Usage::from_json(&usage),
-            Some(Usage { input: 1000, output: 50, cached: Some(800) })
+            Some(Usage { input: 1000, output: 50, cached: Some(800), write: None })
         );
     }
 
@@ -693,7 +776,7 @@ mod tests {
         let usage = json!({ "prompt_tokens": 1000, "completion_tokens": 50 });
         assert_eq!(
             Usage::from_json(&usage),
-            Some(Usage { input: 1000, output: 50, cached: Some(0) })
+            Some(Usage { input: 1000, output: 50, cached: Some(0), write: None })
         );
     }
 
@@ -749,10 +832,10 @@ mod tests {
 
     #[test]
     fn the_hit_rate_is_the_number_a_broken_cache_shows_as_zero() {
-        let usage = Usage { input: 1000, output: 10, cached: Some(850) };
+        let usage = Usage { input: 1000, output: 10, cached: Some(850), write: None };
         assert_eq!(usage.hit_rate(), Some(85));
 
-        let cold = Usage { input: 1000, output: 10, cached: Some(0) };
+        let cold = Usage { input: 1000, output: 10, cached: Some(0), write: None };
         assert_eq!(cold.hit_rate(), Some(0), "measured, and it did not cache");
     }
 }

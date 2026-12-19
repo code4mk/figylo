@@ -18,7 +18,12 @@ use crate::filesystem::operations::{self, FileKind};
 
 /// Lines per call when the model does not say. Enough for a whole small file
 /// or a long function, and about 2K tokens of typical source.
-const DEFAULT_LIMIT: usize = 200;
+///
+/// Public because `session.rs` works out which range a call is asking
+/// for before deciding whether the conversation already holds it, and a
+/// second copy of this number would be a map that disagreed with the
+/// tool by however far the two had drifted.
+pub const DEFAULT_LIMIT: usize = 200;
 
 /// The most it may ask for in one call. A file that needs more than this read
 /// at once is a file that should be searched instead.

@@ -15,6 +15,7 @@
 //! that?" without a model in the way.
 
 use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::panic::AssertUnwindSafe;
 
 use futures_util::future::FutureExt;
@@ -28,7 +29,7 @@ use tauri::{AppHandle, Emitter, Manager, State, Window};
 use tokio::sync::oneshot;
 
 use crate::agent::ask::{Asker, Desk, Question};
-use crate::agent::cache;
+use crate::agent::cache::{self, CacheVerdict};
 use crate::agent::atlas::probe;
 use crate::agent::atlas::service::Indexer;
 use crate::agent::atlas::run as atlas_run;
@@ -133,6 +134,22 @@ pub struct ProviderModel {
     /// it belongs to the model rather than to the session — which is
     /// why it moved here when there was more than one model.
     pub context_window: Option<u32>,
+    /// What two identical requests found out about this endpoint's
+    /// cache, and when.
+    ///
+    /// Stored rather than asked each time: it costs two real requests,
+    /// it is a property of the endpoint rather than a figure that
+    /// moves, and the thing it decides — whether explicit breakpoints
+    /// would buy anything here — is a decision nobody should have to
+    /// pay to re-take.
+    ///
+    /// Backend-owned, like the atlas. The form has no field for it, so
+    /// `merge` carries it across a save; see the rule there for when it
+    /// does *not*.
+    pub cache_verdict: Option<CacheVerdict>,
+    /// Unix milliseconds. A verdict with no date is one measured before
+    /// this was stored, and the window says so rather than dating it.
+    pub cache_checked_at: Option<u64>,
     /// Whether it can be sent pictures.
     ///
     /// A setting rather than something to find out, because finding
@@ -142,6 +159,17 @@ pub struct ProviderModel {
     /// is the safe assumption, and the window can say so at the
     /// moment an image is attached rather than after it is sent.
     pub vision: bool,
+    /// Whether to name this conversation in the request, so an
+    /// endpoint that spreads requests over many machines can route it
+    /// back to the one holding its cache.
+    ///
+    /// Opt-in and off by default, because it is an extra field in the
+    /// body and not every compatible endpoint tolerates one: a strict
+    /// gateway answers an unknown key with a 400, which arrives as
+    /// "the turn failed" on a conversation that worked a minute ago.
+    ///
+    /// Nothing about the project may go in the value — see `cache_key`.
+    pub prompt_cache_key: bool,
 }
 
 impl ProviderModel {
@@ -279,6 +307,10 @@ impl LegacySettings {
             // The old shape predates it, and a model nobody told us
             // about cannot be assumed to see.
             vision: false,
+            prompt_cache_key: false,
+            // Nothing has asked this endpoint anything yet.
+            cache_verdict: None,
+            cache_checked_at: None,
         };
         Some(AgentSettings {
             active: Some(one.id.clone()),
@@ -578,12 +610,29 @@ fn merge(old: AgentSettings, settings: AgentSettings) -> AgentSettings {
     };
 
     for model in &mut next.models {
-        let stored = old
-            .models
-            .iter()
-            .find(|m| m.id == model.id)
-            .and_then(|m| m.api_key.clone());
-        model.api_key = keep(model.api_key.take(), stored);
+        let stored = old.models.iter().find(|m| m.id == model.id);
+        model.api_key = keep(model.api_key.take(), stored.and_then(|m| m.api_key.clone()));
+
+        /*
+          The cache verdict comes across, unless the row stopped being
+          about the same endpoint.
+
+          It is backend-owned and the form has no field for it, so
+          without the first half a save would erase a measurement that
+          cost two requests. The second half is the other way this goes
+          wrong: a verdict measured against one host says nothing about
+          the next one, and carrying it over would have `/context`
+          reporting a local llama.cpp as a caching endpoint on the
+          strength of what OpenAI did last month.
+        */
+        let same_endpoint = stored.is_some_and(|m| m.base_url == model.base_url && m.model == model.model);
+        if same_endpoint {
+            model.cache_verdict = stored.and_then(|m| m.cache_verdict);
+            model.cache_checked_at = stored.and_then(|m| m.cache_checked_at);
+        } else {
+            model.cache_verdict = None;
+            model.cache_checked_at = None;
+        }
     }
     next.exa_key = keep(next.exa_key, old.exa_key);
     next.router_key = keep(next.router_key, old.router_key);
@@ -664,6 +713,7 @@ pub struct PublicModel {
     pub output_price: Option<f64>,
     pub context_window: Option<u32>,
     pub vision: bool,
+    pub prompt_cache_key: bool,
 }
 
 #[tauri::command]
@@ -711,6 +761,7 @@ fn status_of(app: &AppHandle, settings: &AgentSettings) -> AgentStatus {
                 output_price: m.output_price,
                 context_window: m.context_window,
                 vision: m.vision,
+                prompt_cache_key: m.prompt_cache_key,
             })
             .collect(),
         budget_usd: settings.budget_usd,
@@ -1869,7 +1920,7 @@ pub async fn agent_send(
     // Built twice rather than shared: the sub-agent in `task` talks to
     // the same endpoint with the same key, and a client is a config and
     // a connection pool rather than anything worth passing around.
-    let settings_for_provider = endpoint(&chosen, key);
+    let settings_for_provider = endpoint(&chosen, key, &session_key);
     let provider = OpenAiProvider::new(settings_for_provider.clone());
 
     // The session is taken out of the map for the turn and put back after,
@@ -2635,8 +2686,40 @@ pub async fn agent_test_cache(
         });
     };
 
-    let provider = OpenAiProvider::new(endpoint(model, key));
-    Ok(cache::check(&provider, price_of(model)).await)
+    /*
+      The check is one conversation of two requests, and names itself
+      as one.
+
+      Both requests carry the same name, which is what routing wants;
+      and it is a constant rather than a session's, so measuring an
+      endpoint twice does not land on two different machines.
+    */
+    let provider = OpenAiProvider::new(endpoint(model, key, "cache-check"));
+    let check = cache::check(&provider, price_of(model)).await;
+
+    /*
+      And the answer is kept, on the row it is about.
+
+      The check costs two requests. Leaving the result in the window
+      meant it lived until the dialog closed, so the question — does
+      this endpoint cache — was re-bought every time anybody wanted it,
+      and nothing outside that dialog could see the answer at all.
+
+      Nothing is written where nothing was settled: `verdict` is `None`
+      for a request that failed, and a stored `cold` for a wrong API key
+      would be worse than no verdict.
+    */
+    if let Some(verdict) = check.verdict() {
+        let mut settings = settings;
+        if let Some(model) = settings.models.iter_mut().find(|model| model.id == model_id) {
+            model.cache_verdict = Some(verdict);
+            model.cache_checked_at = Some(now_ms() as u64);
+        }
+        write_settings(&app, &settings)?;
+        *state.settings.lock().map_err(|e| e.to_string())? = Some(settings);
+    }
+
+    Ok(check)
 }
 
 /// The model a request would go to, with its key, or the sentence to
@@ -2684,14 +2767,43 @@ fn not_while_running(state: &AgentState, session_key: &str) -> Result<(), String
     Ok(())
 }
 
+/// A name for a conversation that says nothing about it.
+///
+/// The session key is a window label and a lane, which is internal
+/// naming rather than anything secret — but it goes to someone else's
+/// server on every request once this is on, and the endpoint has no use
+/// for its spelling. All it needs is a value that is the same for every
+/// request of one conversation and different between two, which a
+/// digest is.
+fn cache_name(session_key: &str) -> String {
+    let mut hasher = DefaultHasher::new();
+    session_key.hash(&mut hasher);
+    format!("figy-{:016x}", hasher.finish())
+}
+
 /// Where a request goes, built from a model and its key.
-fn endpoint(model: &ProviderModel, key: String) -> ProviderConfig {
+///
+/// `session` names the conversation for cache routing, and is used only
+/// when the model's row asks for it.
+fn endpoint(model: &ProviderModel, key: String, session: &str) -> ProviderConfig {
     ProviderConfig {
         base_url: model.base_url.clone(),
         api_key: key,
         model: model.model.clone(),
         temperature: model.temperature,
         timeout: Duration::from_secs(300),
+        /*
+          Breakpoints are sent to an endpoint that has been measured and
+          found to cache nothing on its own, and to no other.
+
+          Not a guess about who the endpoint is. A cache write costs
+          1.25× what the tokens cost, so telling an endpoint that
+          already caches to cache would be paying a premium for
+          something it was doing anyway — and `cache_verdict` is only
+          ever set by two identical requests having actually been sent.
+        */
+        cache_breakpoints: model.cache_verdict == Some(CacheVerdict::Cold),
+        cache_key: model.prompt_cache_key.then(|| cache_name(session)),
     }
 }
 
@@ -2715,18 +2827,41 @@ fn price_of(model: &ProviderModel) -> Price {
 /// ledger, and both are true.
 #[tauri::command]
 pub fn agent_context(
+    app: AppHandle,
     window: Window,
     state: State<AgentState>,
     lane: Lane,
 ) -> Result<Option<Breakdown>, String> {
     let tools = tools::openai_tools_for(lane.surface);
     let tool_tokens = tools::output::approx_tokens(&tools.to_string());
-    Ok(state
+    let breakdown = state
         .sessions
         .lock()
         .map_err(|e| e.to_string())?
         .get(&lane.key(window.label()))
-        .map(|session| session.breakdown(tool_tokens)))
+        .map(|session| session.breakdown(tool_tokens));
+
+    /*
+      The cache verdict is attached here, from the model this
+      conversation is actually being sent to.
+
+      Not from "the last check anybody ran": somebody with four models
+      configured has four answers, and showing the most recent one
+      against whichever conversation is open is how a screen comes to
+      report a caching endpoint for a session running on a cold one.
+    */
+    let Some(breakdown) = breakdown else {
+        return Ok(None);
+    };
+    let chosen = current(&app, &state)?
+        .unwrap_or_default()
+        .chosen()
+        .cloned();
+    Ok(Some(Breakdown {
+        cache_verdict: chosen.as_ref().and_then(|model| model.cache_verdict),
+        cache_checked_at: chosen.as_ref().and_then(|model| model.cache_checked_at),
+        ..breakdown
+    }))
 }
 
 /* ─── Compaction ─────────────────────────────────────────────────────────── */
@@ -2786,6 +2921,9 @@ fn usage(input: usize, cached: usize, output: usize) -> Usage {
         // has rather than one an endpoint failed to send.
         cached: Some(cached as u32),
         output: output as u32,
+        // A projection of what a session will cost, and nothing in it
+        // writes a cache. `Some(0)` would be a reading nobody took.
+        write: None,
     }
 }
 
@@ -2874,7 +3012,7 @@ pub async fn agent_compact(
 
     let settings = current(&app, &state)?.unwrap_or_default();
     let (chosen, api_key) = ready_model(&settings)?;
-    let provider = OpenAiProvider::new(endpoint(&chosen, api_key));
+    let provider = OpenAiProvider::new(endpoint(&chosen, api_key, &session_key));
     // A compaction asked for by hand costs the same as one the loop
     // decided on, and is written down the same way.
     let ledger = ledger(&app, &state);
@@ -3517,6 +3655,34 @@ mod tests {
         assert_eq!(forwarded.exa_key.as_deref(), Some("exa-secret"));
     }
 
+    /*
+      It goes to someone else's server on every request, so what it is
+      made of matters more than what it is for.
+    */
+    #[test]
+    fn the_name_sent_for_routing_is_steady_distinct_and_says_nothing() {
+        let one = cache_name("main/window-1");
+        assert_eq!(one, cache_name("main/window-1"), "one conversation, one name");
+        assert_ne!(one, cache_name("main/window-2"), "two conversations, two names");
+        assert!(
+            !one.contains("main") && !one.contains("window"),
+            "the session's own spelling must not travel: {one}"
+        );
+    }
+
+    #[test]
+    fn an_endpoint_is_told_which_conversation_this_is_only_when_its_row_asks() {
+        let quiet = ProviderModel {
+            base_url: "http://one".into(),
+            model: "m".into(),
+            ..Default::default()
+        };
+        let named = ProviderModel { prompt_cache_key: true, ..quiet.clone() };
+
+        assert!(endpoint(&quiet, "k".into(), "main/1").cache_key.is_none());
+        assert!(endpoint(&named, "k".into(), "main/1").cache_key.is_some());
+    }
+
     #[test]
     fn an_empty_old_file_is_not_forwarded_as_a_blank_model() {
         let empty = serde_json::from_str::<LegacySettings>("{}").unwrap();
@@ -3540,6 +3706,9 @@ mod tests {
                 output_price: Some(2.0),
                 context_window: Some(128_000),
                 vision: true,
+                prompt_cache_key: true,
+                cache_verdict: Some(CacheVerdict::Caching),
+                cache_checked_at: Some(1_700_000_000_000),
             }],
             active: Some("m1".into()),
             budget_usd: Some(2.5),
@@ -3550,6 +3719,161 @@ mod tests {
         let back: AgentSettings = serde_json::from_str(&json).unwrap();
         assert_eq!(back.models[0].cached_price, Some(0.03));
         assert_eq!(back.chosen().unwrap().id, "m1");
+        assert_eq!(back.models[0].cache_verdict, Some(CacheVerdict::Caching));
+    }
+
+    /*
+      A verdict cost two real requests. Saving the model list must not
+      spend them again.
+
+      The same shape as the atlas bug above, and found by looking for
+      it: the settings window has no field for this, `#[serde(default)]`
+      fills in `None` on its behalf, and without `merge` carrying the
+      stored one across, pressing Save on an unrelated row would blank
+      it.
+    */
+    #[test]
+    fn saving_the_model_list_does_not_erase_a_cache_verdict_the_form_cannot_see() {
+        let from_the_window: AgentSettings = serde_json::from_str(
+            r#"{"models":[{"id":"m1","baseUrl":"https://api.openai.com/v1",
+                 "model":"gpt-4o","label":"Renamed","apiKey":null}],"active":"m1"}"#,
+        )
+        .unwrap();
+        assert_eq!(from_the_window.models[0].cache_verdict, None, "the payload carries none");
+
+        let old = AgentSettings {
+            models: vec![ProviderModel {
+                id: "m1".into(),
+                base_url: "https://api.openai.com/v1".into(),
+                model: "gpt-4o".into(),
+                cache_verdict: Some(CacheVerdict::Cold),
+                cache_checked_at: Some(1_700_000_000_000),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+
+        let next = merge(old, from_the_window);
+        assert_eq!(next.models[0].cache_verdict, Some(CacheVerdict::Cold));
+        assert_eq!(next.models[0].cache_checked_at, Some(1_700_000_000_000));
+        assert_eq!(next.models[0].label, "Renamed", "and the form's own field was taken");
+    }
+
+    /*
+      And the other way, which is the one that would be wrong on
+      screen rather than merely lost.
+
+      A verdict is about an endpoint. Point the row at a local server
+      and what OpenAI did last month says nothing about it — carrying
+      the word across would have `/context` reporting a caching
+      endpoint for one nobody has measured.
+    */
+    #[test]
+    fn pointing_a_model_row_somewhere_else_drops_the_verdict_measured_against_the_old_one() {
+        let old = AgentSettings {
+            models: vec![ProviderModel {
+                id: "m1".into(),
+                base_url: "https://api.openai.com/v1".into(),
+                model: "gpt-4o".into(),
+                cache_verdict: Some(CacheVerdict::Caching),
+                cache_checked_at: Some(1_700_000_000_000),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+
+        let moved = AgentSettings {
+            models: vec![ProviderModel {
+                id: "m1".into(),
+                base_url: "http://localhost:11434/v1".into(),
+                model: "gpt-4o".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        assert_eq!(merge(old.clone(), moved).models[0].cache_verdict, None);
+
+        // The model name is half the endpoint too: the same host
+        // serving something else is a different answer.
+        let renamed = AgentSettings {
+            models: vec![ProviderModel {
+                id: "m1".into(),
+                base_url: "https://api.openai.com/v1".into(),
+                model: "gpt-4o-mini".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        assert_eq!(merge(old, renamed).models[0].cache_verdict, None);
+    }
+
+    /*
+      The verdict on screen belongs to the model this conversation is
+      being sent to.
+
+      `agent_context` reads it off `chosen()` for that reason. Somebody
+      with four endpoints configured has four answers, and showing the
+      most recently measured one against whichever conversation is open
+      is how a screen comes to report a caching endpoint for a session
+      running on a cold one.
+    */
+    #[test]
+    fn the_cache_verdict_shown_is_the_chosen_model_s_and_not_the_last_one_measured() {
+        let with_verdict = |id: &str, verdict: CacheVerdict| ProviderModel {
+            id: id.into(),
+            base_url: "https://api.openai.com/v1".into(),
+            model: format!("model-{id}"),
+            cache_verdict: Some(verdict),
+            ..Default::default()
+        };
+        let mut settings = AgentSettings {
+            models: vec![
+                with_verdict("cold", CacheVerdict::Cold),
+                with_verdict("warm", CacheVerdict::Caching),
+            ],
+            active: Some("cold".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            settings.chosen().and_then(|m| m.cache_verdict),
+            Some(CacheVerdict::Cold)
+        );
+
+        settings.active = Some("warm".into());
+        assert_eq!(
+            settings.chosen().and_then(|m| m.cache_verdict),
+            Some(CacheVerdict::Caching)
+        );
+    }
+
+    /*
+      Three answers, and the third is why this is an enum rather than a
+      boolean.
+
+      An endpoint that reports no cache count may be caching perfectly.
+      Stored as `cold` it would send somebody to fix a configuration
+      that is fine; stored as `caching` it would promise a discount
+      nobody can see. It is its own word.
+    */
+    #[test]
+    fn a_check_that_settled_nothing_is_not_written_down_as_a_verdict() {
+        use crate::agent::cache::CacheCheck;
+
+        let caching = CacheCheck { caching: true, hit_rate: Some(91), ..Default::default() };
+        assert_eq!(caching.verdict(), Some(CacheVerdict::Caching));
+
+        let cold = CacheCheck { caching: false, hit_rate: Some(0), ..Default::default() };
+        assert_eq!(cold.verdict(), Some(CacheVerdict::Cold));
+
+        let quiet = CacheCheck { caching: false, unreported: true, ..Default::default() };
+        assert_eq!(quiet.verdict(), Some(CacheVerdict::Unreported));
+
+        // A key that was refused is not an endpoint that does not cache.
+        let failed = CacheCheck {
+            error: Some("401 unauthorized".into()),
+            ..Default::default()
+        };
+        assert_eq!(failed.verdict(), None);
     }
 
     /* ─── Closing a window ────────────────────────────────────────────── */

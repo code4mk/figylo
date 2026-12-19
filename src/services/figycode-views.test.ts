@@ -112,6 +112,8 @@ function breakdown(over: Partial<ContextBreakdown> = {}): ContextBreakdown {
     toolsTotal: 24,
     picker: null,
     heaviest: [],
+    cacheVerdict: null,
+    cacheCheckedAt: null,
     ...over,
   };
 }
@@ -128,6 +130,8 @@ function totals(over: Partial<Totals> = {}): Totals {
     estimatedTurns: 0,
     asides: [],
     largestToolResult: 3_100,
+    cacheWrite: 0,
+    prefixRewrites: 0,
     ...over,
   };
 }
@@ -278,6 +282,45 @@ test("a picker that narrowed says so, here and nowhere else", () => {
   */
   const view = contextView(breakdown({ toolsOffered: 5, picker: "jev-latest" }));
   assert.equal(fact(view, "Tools offered"), "5 of 24 · jev-latest");
+});
+
+test("an endpoint nobody has measured says so, rather than saying nothing", () => {
+  /*
+    The commonest state and the one worth naming. Automatic caching is
+    a discount applied silently, so an endpoint applying none behaves
+    exactly like one applying a great deal — and a blank row would read
+    as "fine" for the case that costs the most.
+  */
+  assert.equal(fact(contextView(breakdown()), "Endpoint cache"), "not measured");
+});
+
+test("a measured endpoint is reported in its own words, with when it was asked", () => {
+  const hour = 60 * 60 * 1000;
+  const view = contextView(
+    breakdown({ cacheVerdict: "caching", cacheCheckedAt: Date.now() - 3 * hour })
+  );
+  assert.equal(fact(view, "Endpoint cache"), "caching · checked 3h ago");
+
+  const cold = contextView(breakdown({ cacheVerdict: "cold", cacheCheckedAt: Date.now() }));
+  assert.equal(fact(cold, "Endpoint cache"), "not caching · checked just now");
+
+  /*
+    The third answer, which is not the second. An endpoint that reports
+    no cache count may be caching perfectly; "not caching" would send
+    somebody hunting a prefix that is not broken.
+  */
+  const quiet = contextView(breakdown({ cacheVerdict: "unreported", cacheCheckedAt: Date.now() }));
+  assert.match(fact(quiet, "Endpoint cache") ?? "", /does not report/);
+});
+
+test("a verdict older than a month is what it said then, not what the endpoint does now", () => {
+  // Providers turn caching on and move models between hardware, and
+  // none of it announces itself.
+  const old = Date.now() - 40 * 24 * 60 * 60 * 1000;
+  const view = contextView(breakdown({ cacheVerdict: "caching", cacheCheckedAt: old }));
+  const said = fact(view, "Endpoint cache") ?? "";
+  assert.match(said, /^last said caching/);
+  assert.ok(!said.includes("checked"), "it is not a current reading any more");
 });
 
 test("pictures are counted in the facts only when there are some", () => {
@@ -441,6 +484,28 @@ test("the flow is cached, fresh and written, and fresh is the remainder", () => 
   // Shares are of input *and* output together, which is what the bar
   // is drawn against.
   assert.equal(view.flow[2].share, 2_000 / 42_000);
+});
+
+test("a session that wrote a cache says so, and the write comes out of the fresh tokens", () => {
+  const view = usageView(totals({ cacheWrite: 3_000 }));
+  assert.deepEqual(
+    view.flow.map((one) => one.label),
+    ["Read from cache", "Written to cache", "Sent fresh", "Written back"]
+  );
+  assert.equal(view.tokens.cacheWrite, 3_000);
+  assert.equal(
+    view.flow[2].tokens,
+    5_000,
+    "input minus cached minus written: counted beside fresh it would add up to more than was sent"
+  );
+});
+
+test("a session that wrote no cache has no row for it, rather than a zero", () => {
+  // Nothing asks an endpoint to write one yet, so every screen would
+  // carry the row — and a zero among figures reads as a measurement.
+  const view = usageView(totals());
+  assert.ok(!view.flow.some((one) => one.key === "cacheWrite"));
+  assert.equal(view.tokens.cacheWrite, 0);
 });
 
 test("cached greater than input does not produce a negative slice", () => {

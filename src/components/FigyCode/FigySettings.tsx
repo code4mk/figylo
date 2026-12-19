@@ -148,7 +148,7 @@ const INDEX: SettingsEntry<Tab>[] = [
     label: "Models and endpoints",
     anchor: "models.table",
     words:
-      "model provider endpoint base url api key secret token openai compatible chat completions anthropic ollama lmstudio vllm groq together local price cost billing per million input output cached context window tokens temperature vision images active default",
+      "model provider endpoint base url api key secret token openai compatible chat completions anthropic ollama lmstudio vllm groq together local price cost billing per million input output cached context window tokens temperature vision images prompt cache key routing active default",
   },
   {
     tab: "models",
@@ -266,6 +266,7 @@ const MODEL_FIELDS = [
   "contextWindow",
   "temperature",
   "vision",
+  "promptCacheKey",
 ] as const;
 
 function sameModels(a: ProviderModel[], b: ProviderModel[]): boolean {
@@ -1389,6 +1390,27 @@ export function SettingsDialog({
                                 label="Reads images"
                                 note={one.vision ? "attachable" : "will be refused"}
                                 onClick={() => change(one.id, { vision: !one.vision })}
+                              />
+                            </Row>
+
+                            {/* Off by default because an unknown field
+                                is a 400 on a strict gateway, and that
+                                arrives as a failed turn rather than as
+                                a setting that did not take. It helps
+                                the endpoints big enough to have more
+                                than one machine to route between. */}
+                            <Row label="Cache routing">
+                              <Toggle
+                                on={!!one.promptCacheKey}
+                                label="Name the conversation"
+                                note={
+                                  one.promptCacheKey
+                                    ? "sent as prompt_cache_key"
+                                    : "nothing extra is sent"
+                                }
+                                onClick={() =>
+                                  change(one.id, { promptCacheKey: !one.promptCacheKey })
+                                }
                               />
                             </Row>
                           </div>

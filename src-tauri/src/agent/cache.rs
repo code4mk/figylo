@@ -51,6 +51,26 @@ fn prefix() -> Vec<Message> {
     ]
 }
 
+/// What two identical requests settled about an endpoint, in one word.
+///
+/// Three answers, because the third is real: an endpoint that reports no
+/// cache count **may be caching perfectly**, and calling that a failure
+/// sends somebody to fix a configuration that is fine. Derived from a
+/// [`CacheCheck`] rather than decided a second time, so the stored word
+/// and the sentence on the screen cannot disagree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CacheVerdict {
+    /// Most of the prefix came back at a cache rate. Breakpoints would
+    /// add nothing here but writes to pay for.
+    Caching,
+    /// It answered the question, and the answer was no. Every input
+    /// token is at full rate.
+    Cold,
+    /// It said nothing about a cache either way.
+    Unreported,
+}
+
 /// What two identical requests revealed about an endpoint.
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -74,6 +94,25 @@ pub struct CacheCheck {
     pub error: Option<String>,
 }
 
+impl CacheCheck {
+    /// The one word worth storing, or `None` where nothing was settled.
+    ///
+    /// A request that failed answers nothing about caching — the key was
+    /// wrong, the host was down — and storing `cold` for it would be a
+    /// measurement of the network written down as a fact about the
+    /// endpoint.
+    pub fn verdict(&self) -> Option<CacheVerdict> {
+        if self.error.is_some() {
+            return None;
+        }
+        Some(match (self.caching, self.unreported) {
+            (true, _) => CacheVerdict::Caching,
+            (false, true) => CacheVerdict::Unreported,
+            (false, false) => CacheVerdict::Cold,
+        })
+    }
+}
+
 /*
   Below this, a "hit" is more likely to be a coincidence than a cache.
 
@@ -93,7 +132,18 @@ pub async fn check<P: Provider>(provider: &P, price: Price) -> CacheCheck {
     for round in 0..2 {
         let (events, _drop) = tokio::sync::mpsc::unbounded_channel();
         let (_never, cancel) = tokio::sync::oneshot::channel();
-        let request = TurnRequest { messages: prefix(), tools: serde_json::json!([]) };
+        /*
+          No breakpoints, on purpose.
+
+          This asks whether the endpoint caches on its own. Telling it
+          what to cache would answer a different question, and the
+          answer to this one is what decides whether it is ever told.
+        */
+        let request = TurnRequest {
+            messages: prefix(),
+            tools: serde_json::json!([]),
+            pins: Vec::new(),
+        };
 
         let completion = match provider.complete(request, events, cancel).await {
             Ok(completion) => completion,
@@ -170,7 +220,7 @@ mod tests {
     }
 
     fn usage(input: u32, cached: Option<u32>) -> Option<Usage> {
-        Some(Usage { input, output: 2, cached })
+        Some(Usage { input, output: 2, cached, write: None })
     }
 
     #[tokio::test]

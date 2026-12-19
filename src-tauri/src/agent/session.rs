@@ -49,12 +49,16 @@ use serde::Serialize;
 use serde_json::Value;
 use tokio::sync::{mpsc::UnboundedSender, oneshot};
 
+use futures_util::future::join_all;
+
+use crate::agent::cache::CacheVerdict;
+use crate::agent::files;
 use crate::agent::ledger::{Kind, Ledger, Price, Surface, TurnRecord};
 use crate::agent::message::{Image, Message, Role, ToolCall, Usage};
 use crate::agent::store::Snapshot;
 use crate::agent::permissions::Verdict;
 use crate::agent::policy::{approval_key, decide, Decision, Mode, ModeCell};
-use crate::agent::provider::{Provider, StreamEvent, TurnRequest, CANCELLED};
+use crate::agent::provider::{Breakpoint, Provider, StreamEvent, TurnRequest, CANCELLED};
 use crate::agent::tools::{self, output::approx_tokens, ToolContext};
 
 /* ─── Compaction ─────────────────────────────────────────────────────────── */
@@ -86,6 +90,13 @@ pub const DEFAULT_COMPACT_PERCENT: u8 = 85;
 /// would be a bill nobody typed.
 pub const COMPACT_FLOOR: u8 = 50;
 pub const COMPACT_CEILING: u8 = 95;
+
+/// The most breakpoints one request may carry.
+///
+/// Four is what every endpoint that takes them allows, and it is enough:
+/// two that never move, one that moves at a compaction, and one that
+/// moves when a message is sent.
+const MAX_PINS: usize = 4;
 
 /// User turns kept verbatim at the end. Everything before them, except
 /// the first request, becomes a summary.
@@ -526,6 +537,47 @@ fn destination_of(arguments: &Value) -> String {
 /// A lookup rather than a table kept beside this one: `ToolSpec` is
 /// where a tool's class is declared, and a second copy of that
 /// mapping is a second thing to forget.
+/// The model's calls, split into the groups that may happen at once.
+///
+/// **Only reads batch, and only consecutive ones.** Two reads in a row
+/// have no order between them — neither can see what the other did — so
+/// running them together costs nothing and saves the whole of the
+/// second one's wall time. Everything else is a batch of one, in the
+/// order the model asked:
+///
+/// - A `write` between two reads still happens between them, because
+///   the run ends at the write and a new one starts after it. Merging
+///   across it would let a read see a file before or after an edit
+///   depending on which thread got there first.
+/// - `exec` and `net` are serial for the same reason and one more: they
+///   ask. Two approval cards in flight at once is a question nobody can
+///   answer, and a batch of one is what keeps that impossible.
+/// - A name no tool has is not a read. It is an error, answered in
+///   order with everything else.
+///
+/// Returns slices of the original list, so nothing is cloned and the
+/// order of the whole is the order it arrived in.
+fn batches(calls: &[ToolCall]) -> Vec<&[ToolCall]> {
+    let reads = |call: &ToolCall| class_of(&call.name) == Some(tools::Class::Read);
+
+    let mut out = Vec::new();
+    let mut start = 0;
+    while start < calls.len() {
+        if !reads(&calls[start]) {
+            out.push(&calls[start..start + 1]);
+            start += 1;
+            continue;
+        }
+        let mut end = start;
+        while end < calls.len() && reads(&calls[end]) {
+            end += 1;
+        }
+        out.push(&calls[start..end]);
+        start = end;
+    }
+    out
+}
+
 fn class_of(name: &str) -> Option<tools::Class> {
     tools::specs()
         .into_iter()
@@ -551,6 +603,30 @@ struct Ran {
     headline: Option<String>,
     /// Dollars the tool itself spent, if it spends any.
     charged: f64,
+    /// What this call did to the project's files, for the map of what
+    /// the conversation is already holding.
+    ///
+    /// Carried back rather than applied in place because `run` has only
+    /// `&self` — a batch of reads runs concurrently, and the map is
+    /// written in the loop that collects them, one at a time and in the
+    /// order the model asked.
+    touched: Option<Touched>,
+}
+
+/// What a finished call means for [`files::Files`].
+enum Touched {
+    /// These lines of this file are now in the conversation.
+    Read {
+        path: String,
+        from: usize,
+        to: usize,
+        /// How long the file was, so a later request running past the
+        /// end of it is still recognised as held.
+        total: usize,
+        stamp: files::Stamp,
+    },
+    /// This file was changed, so whatever was held of it is stale.
+    Wrote { path: String },
 }
 
 impl Ran {
@@ -561,6 +637,7 @@ impl Ran {
             text: text.into(),
             headline: None,
             charged: 0.0,
+            touched: None,
         }
     }
 }
@@ -1057,6 +1134,22 @@ pub struct Breakdown {
     /// The five largest tool results, which is where a window usually
     /// goes. Each one is re-sent on every later turn of the session.
     pub heaviest: Vec<ToolWeight>,
+    /// What this model's endpoint does about caching, and when that was
+    /// last measured.
+    ///
+    /// **Filled by the command, not here.** It is a fact about the
+    /// endpoint rather than about the conversation, and a session that
+    /// looked it up would be a session reading settings — which is how
+    /// the model's own name came to be stored in three places. The
+    /// session leaves it `None`; `agent_context` puts the chosen
+    /// model's row on it.
+    ///
+    /// It belongs on this screen because this screen is where somebody
+    /// reads what the conversation is costing, and whether the prefix
+    /// behind it is being charged at full price is the largest term in
+    /// that answer.
+    pub cache_verdict: Option<CacheVerdict>,
+    pub cache_checked_at: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1182,6 +1275,21 @@ pub struct Session {
     /// Not persisted: a resumed conversation has no message in flight,
     /// and the one it was resumed from finished long ago.
     step: u32,
+    /// Which lines of which files this conversation already holds.
+    ///
+    /// Not persisted either, and that is the conservative direction: a
+    /// resumed conversation carries the text in its history but starts
+    /// this map empty, so the first read of a file it already holds is
+    /// paid for again. The other way round — a map claiming lines that
+    /// a restored history turned out not to have — would hand the model
+    /// a sentence where it needed the code.
+    files: files::Files,
+    /// Whether `offer` has grown the tool set since the last row was
+    /// written, so the row that carries the new schema is the one marked.
+    ///
+    /// Taken rather than read: the rewrite happens on one request, and a
+    /// flag left set would mark every step after it as a rewrite too.
+    tools_changed: bool,
 }
 
 impl Session {
@@ -1195,6 +1303,8 @@ impl Session {
             seed: None,
             name: None,
             named: false,
+            tools_changed: false,
+            files: files::Files::default(),
             history: Vec::new(),
             offered: BTreeSet::new(),
             tools: None,
@@ -1260,7 +1370,14 @@ impl Session {
             offered: BTreeSet::new(),
             tools: None,
             last_pick: None,
+            files: files::Files::default(),
             system: snapshot.system,
+            // A resumed conversation builds its tool schema again from
+            // scratch, so the first request after it carries one nothing
+            // was holding. That is not a prefix being rewritten — there
+            // was no prefix to rewrite — and marking it would put a
+            // thrash on the chart at the start of every resumed session.
+            tools_changed: false,
             // A resumed conversation already had its first user message, so
             // there is nothing for a seed to attach to. Re-seeding on resume
             // would also put today's branch in the middle of a conversation
@@ -1643,6 +1760,10 @@ impl Session {
                     // No tools: this is not a turn, and offering them
                     // invites the model to go and look things up again.
                     tools: Value::Array(Vec::new()),
+                    // And no breakpoints. An aside is one request with
+                    // its own messages; there is no prefix here that a
+                    // later request will ask for again.
+                    pins: Vec::new(),
                 },
                 events,
                 cancel_rx,
@@ -1694,6 +1815,23 @@ impl Session {
         }
         rebuilt.extend(tail);
         self.history = rebuilt;
+
+        /*
+          And the conversation no longer holds the files it held.
+
+          The reads that were in the middle are a summary now. A map
+          still claiming those lines would answer the next read of them
+          with "you have this already" about text that has been
+          summarised away — the one failure this whole map has to be
+          incapable of.
+
+          All of it, rather than the part before the split: working out
+          which spans survived in the tail is arithmetic to save a
+          handful of reads at the exact moment the conversation is
+          being thrown away, and getting it wrong costs far more than
+          the reads do.
+        */
+        self.files.clear();
 
         /*
           Re-estimated, not zeroed.
@@ -1844,6 +1982,7 @@ impl Session {
                     // invites the model to go and look at the project
                     // before answering a question about two messages.
                     tools: Value::Array(Vec::new()),
+                    pins: Vec::new(),
                 },
                 events,
                 cancel_rx,
@@ -1945,6 +2084,16 @@ impl Session {
             grew = true;
         }
 
+        /*
+          A rewrite needs something to rewrite.
+
+          The first schema of a session is the prefix being built, not a
+          change to it, and marking it would put a rewrite on the first
+          row of every conversation — which would bury the signal this
+          exists for, a *run* of them on consecutive messages.
+        */
+        self.tools_changed = grew && self.tools.is_some();
+
         if grew || self.tools.is_none() {
             let names: Vec<&str> = available
                 .iter()
@@ -1963,6 +2112,88 @@ impl Session {
             self.offered.len(),
             tools::specs_for(self.config.surface).len(),
         )
+    }
+
+    /// Where this conversation would like the prefix pinned.
+    ///
+    /// Indices into [`Self::messages`], so the system prompt is 0 and
+    /// the history begins at 1. Four at the very most, and each one is
+    /// a boundary that holds still for a reason:
+    ///
+    /// 1. **Through the system prompt.** Tool definitions and the
+    ///    preamble, which includes the project's rules and the repo
+    ///    card. Frozen when the session was made and never touched
+    ///    again, so this one is free for the life of the conversation.
+    /// 2. **Through the first user message.** The seed — the branch,
+    ///    how fresh the index is — is on it, and it is written once.
+    /// 3. **Through the last compaction boundary**, where there has
+    ///    been one. The summary replaced everything before it exactly
+    ///    once, and the prefix has been stable since.
+    /// 4. **Through everything before the message in flight.** The
+    ///    rolling one.
+    ///
+    /// **The rolling pin moves on a user message and never on a tool
+    /// round trip**, and that is the rule the whole arrangement rests
+    /// on. A pin that advanced mid-turn would pay a cache write per
+    /// tool call and read each one once, which is how explicit caching
+    /// ends up costing more than none at all. It is defined off the
+    /// last user message's position, and no user message arrives in the
+    /// middle of a turn, so it cannot move until the turn is over.
+    ///
+    /// Its position is the boundary *before* the message in flight,
+    /// rather than two messages back as first sketched. Two back leaves
+    /// a whole message of tool results outside the pin, paid at full
+    /// rate on every step of this one; one back is the largest prefix
+    /// that is stable for the whole message, which is the thing worth
+    /// having.
+    fn pins(&self) -> Vec<Breakpoint> {
+        let mut at: Vec<usize> = vec![0];
+
+        // Offset by one: `messages()` puts the system prompt in front.
+        let user_turns: Vec<usize> = self
+            .history
+            .iter()
+            .enumerate()
+            .filter(|(_, message)| message.role == Role::User)
+            .map(|(i, _)| i + 1)
+            .collect();
+
+        if let Some(first) = user_turns.first() {
+            at.push(*first);
+        }
+        if let Some(boundary) = self
+            .history
+            .iter()
+            .rposition(|message| message.content.starts_with(SUMMARY_MARKER))
+        {
+            at.push(boundary + 1);
+        }
+        /*
+          Everything before the message in flight.
+
+          `len() >= 2` because with one user message this is the pin
+          above it, and a conversation does not need two breakpoints in
+          the same place.
+        */
+        if user_turns.len() >= 2 {
+            if let Some(head) = user_turns.last() {
+                at.push(head.saturating_sub(1));
+            }
+        }
+
+        /*
+          Sorted, deduplicated, and the first two are never given up.
+
+          Four is the ceiling every endpoint that takes these imposes,
+          and the two frozen ones are worth more than any moving one —
+          so if a conversation ever produced five positions, the one
+          nearest the head is the one to lose. Sorting makes that the
+          truncation it looks like.
+        */
+        at.sort_unstable();
+        at.dedup();
+        at.truncate(MAX_PINS);
+        at.into_iter().map(|after| Breakpoint { after }).collect()
     }
 
     /// The messages for a request: the frozen system prompt, then everything
@@ -2126,6 +2357,7 @@ impl Session {
             let request = TurnRequest {
                 messages: self.messages(),
                 tools: tools.clone(),
+                pins: self.pins(),
             };
 
             let outcome = tokio::select! {
@@ -2167,6 +2399,7 @@ impl Session {
                             input: self.estimated() as u32,
                             output: 0,
                             cached: None,
+                            write: None,
                         },
                         true,
                         0,
@@ -2272,7 +2505,7 @@ impl Session {
               the half that was broken.
             */
             let mut interrupted = cancel.try_recv().is_ok();
-            for call in &completion.tool_calls {
+            for batch in batches(&completion.tool_calls) {
                 if interrupted {
                     /*
                       Every remaining call is answered, not just the one
@@ -2284,44 +2517,79 @@ impl Session {
                       three tool calls in it used to leave a
                       conversation that could not be continued at all.
                     */
-                    self.history.push(Message::tool_result(&call.id, INTERRUPTED));
+                    for call in batch {
+                        self.history.push(Message::tool_result(&call.id, INTERRUPTED));
+                    }
                     continue;
                 }
 
-                let ran = tokio::select! {
+                /*
+                  One batch, awaited together.
+
+                  A batch is one call in every case but a run of reads,
+                  so this is the loop it replaced for everything that
+                  writes, runs or asks. `join_all` keeps the results in
+                  the order they were asked for, whatever order they
+                  finish in — and that order is the history, which is
+                  the cache prefix, so a conversation ordered by a race
+                  would be a prefix that differs between two runs of the
+                  same work.
+                */
+                let outcomes: Vec<Ran> = tokio::select! {
                     biased;
                     _ = &mut cancel => {
                         interrupted = true;
-                        Ran::said(INTERRUPTED)
+                        batch.iter().map(|_| Ran::said(INTERRUPTED)).collect()
                     }
-                    out = self.run(call, approver, ctx, &events) => out,
+                    done = join_all(
+                        batch.iter().map(|call| self.run(call, approver, ctx, &events))
+                    ) => done,
                 };
-                if interrupted {
-                    // The row is still spinning in the window: say what
-                    // became of it rather than leaving it there.
-                    let _ = events.send(TurnEvent::ToolRefused {
-                        id: call.id.clone(),
-                        name: call.name.clone(),
-                        reason: "Interrupted by you".into(),
+
+                for (call, ran) in batch.iter().zip(outcomes) {
+                    if interrupted {
+                        // The row is still spinning in the window: say what
+                        // became of it rather than leaving it there.
+                        let _ = events.send(TurnEvent::ToolRefused {
+                            id: call.id.clone(),
+                            name: call.name.clone(),
+                            reason: "Interrupted by you".into(),
+                        });
+                    }
+                    tool_cost += ran.charged;
+                    biggest = biggest.max(approx_tokens(&ran.text) as u32);
+                    /*
+                      The map, written here rather than inside the call.
+
+                      One at a time and in the order the model asked,
+                      which is the order the results go into the
+                      history — so what the map says the conversation
+                      holds is what the conversation holds, whatever
+                      order a batch finished in.
+                    */
+                    match ran.touched {
+                        Some(Touched::Read { ref path, from, to, total, stamp }) => {
+                            self.files.saw(path, from, to, total, stamp)
+                        }
+                        Some(Touched::Wrote { ref path }) => self.files.forget(path),
+                        None => {}
+                    }
+                    /*
+                      The headline rides along into the history.
+
+                      `as_openai` does not write it, so the request is the
+                      same request. It is here for the *next* time this
+                      conversation is opened: a resumed transcript draws
+                      its rows from stored messages, and this is the one
+                      thing it was missing to draw them the way a live
+                      turn does.
+                    */
+                    let result = Message::tool_result(&call.id, ran.text);
+                    self.history.push(match ran.headline {
+                        Some(headline) => result.with_headline(headline),
+                        None => result,
                     });
                 }
-                tool_cost += ran.charged;
-                biggest = biggest.max(approx_tokens(&ran.text) as u32);
-                /*
-                  The headline rides along into the history.
-
-                  `as_openai` does not write it, so the request is the
-                  same request. It is here for the *next* time this
-                  conversation is opened: a resumed transcript draws
-                  its rows from stored messages, and this is the one
-                  thing it was missing to draw them the way a live
-                  turn does.
-                */
-                let result = Message::tool_result(&call.id, ran.text);
-                self.history.push(match ran.headline {
-                    Some(headline) => result.with_headline(headline),
-                    None => result,
-                });
             }
 
             if interrupted {
@@ -2677,6 +2945,31 @@ impl Session {
             allowed_by,
         });
 
+        /*
+          Already here, and still true?
+
+          A tool result is re-sent on every later turn until the session
+          ends, so a file read twice is two copies of the same text in
+          every request from then on. The second copy answers nothing
+          the first did not — unless the file has moved, which is what
+          the stamp is for.
+
+          Below the policy rather than above it: everything that would
+          refuse this call still refuses it, and a range the model has
+          already been shown is not a way around `.env`.
+        */
+        if let Some(held) = self.held(ctx, spec.name, &arguments) {
+            let _ = events.send(TurnEvent::ToolFinished {
+                id: call.id.clone(),
+                name: call.name.clone(),
+                headline: held.headline.clone().unwrap_or_default(),
+                text: held.text.clone(),
+                detail: None,
+                tokens: approx_tokens(&held.text),
+            });
+            return held;
+        }
+
         let dispatch = {
             /*
               The context, plus somewhere to put output as it appears.
@@ -2725,10 +3018,12 @@ impl Session {
                     .and_then(|d| d.get("costUsd"))
                     .and_then(Value::as_f64)
                     .unwrap_or(0.0);
+                let touched = Self::touched(&call.name, ctx, &arguments, &out);
                 Ran {
                     text,
                     headline: Some(out.headline),
                     charged,
+                    touched,
                 }
             }
             Err(error) => {
@@ -2740,6 +3035,98 @@ impl Session {
                 Ran::said(error)
             }
         }
+    }
+
+    /// The answer to a read this conversation can already answer, or
+    /// `None` if it cannot.
+    ///
+    /// Only `read` is deduplicated, and deliberately only `read`. A
+    /// `grep` answers a question rather than handing over a range, and
+    /// `ls` describes a folder that anything at all may have changed;
+    /// neither has a stamp that means what this one means.
+    ///
+    /// The sentence costs about twenty tokens against the eight hundred
+    /// a two-hundred-line read costs — and it saves them on every turn
+    /// after this one too, which is where almost all of the money is.
+    fn held(&self, ctx: &ToolContext, name: &str, arguments: &Value) -> Option<Ran> {
+        if name != "read" {
+            return None;
+        }
+        let raw = arguments.get("path").and_then(Value::as_str)?;
+        let path = ctx.resolve(raw).ok()?;
+        let shown = ctx.display(&path);
+        let stamp = files::Stamp::of(&path)?;
+
+        /*
+          The same default the tool itself applies, imported rather
+          than restated.
+
+          Two copies of it would drift, and one direction of that drift
+          is dangerous: a smaller number here than there would answer
+          "you already have this" to a call asking for more than the
+          conversation holds.
+        */
+        let from = arguments
+            .get("offset")
+            .and_then(Value::as_u64)
+            .unwrap_or(1)
+            .max(1) as usize;
+        let limit = arguments
+            .get("limit")
+            .and_then(Value::as_u64)
+            .unwrap_or(tools::read::DEFAULT_LIMIT as u64) as usize;
+        let to = from.saturating_add(limit).saturating_sub(1);
+
+        let (start, end) = self.files.already(&shown, from, to, stamp)?;
+        let text = format!(
+            "read: {shown} lines {start}–{end} are already in this conversation, unchanged. \
+             Look above rather than reading them again."
+        );
+        Some(Ran {
+            headline: Some(format!("{shown} already in context")),
+            text,
+            charged: 0.0,
+            touched: None,
+        })
+    }
+
+    /// What a finished call did to the files the conversation holds.
+    ///
+    /// Read from the tool's own `detail` rather than worked out again
+    /// here: `read` already knows which lines it returned, and a second
+    /// calculation of that is a second thing to get wrong — it would
+    /// have to repeat the clamping, the end-of-file truncation and the
+    /// defaults, and a map that disagreed with the tool by one line
+    /// would hand the model a sentence where it wanted the code.
+    fn touched(name: &str, ctx: &ToolContext, arguments: &Value, out: &tools::ToolOutput) -> Option<Touched> {
+        let class = class_of(name)?;
+        if class == tools::Class::Read {
+            if name != "read" {
+                return None;
+            }
+            let detail = out.detail.as_ref()?;
+            let path = detail.get("path").and_then(Value::as_str)?.to_string();
+            let from = detail.get("from").and_then(Value::as_u64)? as usize;
+            let to = detail.get("to").and_then(Value::as_u64)? as usize;
+            let total = detail.get("total").and_then(Value::as_u64)? as usize;
+            let stamp = files::Stamp::of(&ctx.resolve(&path).ok()?)?;
+            return Some(Touched::Read { path, from, to, total, stamp });
+        }
+
+        /*
+          Everything that is not a read may have changed a file, and the
+          ones that name a path say which.
+
+          `bash` does not, and that is the case the stamp exists for —
+          `sed -i` moves the modified time, and the next read finds a
+          file it no longer recognises. This half is for the change too
+          quick and too neat for a stamp to catch: an `edit` inside one
+          millisecond that leaves the length alone.
+        */
+        let path = arguments.get("path").and_then(Value::as_str)?;
+        Some(Touched::Wrote {
+            path: ctx.display(&ctx.resolve(path).ok()?),
+        })
     }
 
     /// Writes the turn down and tells the window what it cost.
@@ -2778,6 +3165,7 @@ impl Session {
                             .sum::<usize>() as u32,
                     // Not `Some(0)`: nothing measured whether it cached.
                     cached: None,
+                    write: None,
                 },
                 true,
             ),
@@ -2858,6 +3246,18 @@ impl Session {
                             tool_cost_usd,
                             largest_tool_result,
                             wall_ms,
+                            /*
+                              Spent here, and only by a turn.
+
+                              The request that carried the new schema is
+                              the one that paid to write the prefix again.
+                              A summary in between must not take the flag
+                              off it — summaries carry their own messages,
+                              not this session's tools — so the `&&`
+                              short-circuits and leaves it for the turn.
+                            */
+                            tools_changed: matches!(kind, Kind::Turn)
+                                && take(&mut self.tools_changed),
                         },
                         self.config.price,
                     )
@@ -2906,6 +3306,7 @@ impl Session {
                     input: weight_of(sent) as u32,
                     output: approx_tokens(&completion.content) as u32,
                     cached: None,
+                    write: None,
                 },
                 true,
             ),
@@ -3000,6 +3401,8 @@ mod tests {
         answers: Mutex<Vec<Completion>>,
         /// Every request it was handed, to assert on the prefix.
         seen: Mutex<Vec<Vec<Message>>>,
+        /// And where each one asked for the prefix to be pinned.
+        pinned: Mutex<Vec<Vec<Breakpoint>>>,
     }
 
     impl Scripted {
@@ -3007,6 +3410,7 @@ mod tests {
             Self {
                 answers: Mutex::new(answers),
                 seen: Mutex::new(Vec::new()),
+                pinned: Mutex::new(Vec::new()),
             }
         }
     }
@@ -3018,6 +3422,7 @@ mod tests {
             _events: UnboundedSender<StreamEvent>,
             _cancel: oneshot::Receiver<()>,
         ) -> Result<Completion, String> {
+            self.pinned.lock().unwrap().push(request.pins);
             self.seen.lock().unwrap().push(request.messages);
             let mut answers = self.answers.lock().unwrap();
             if answers.is_empty() {
@@ -3116,7 +3521,7 @@ mod tests {
         Completion {
             content: String::new(),
             tool_calls: calls,
-            usage: Some(Usage { input: 1000, output: 20, cached: Some(800) }),
+            usage: Some(Usage { input: 1000, output: 20, cached: Some(800), write: None }),
             finish_reason: "tool_calls".into(),
         }
     }
@@ -3125,7 +3530,7 @@ mod tests {
         Completion {
             content: text.into(),
             tool_calls: Vec::new(),
-            usage: Some(Usage { input: 1200, output: 40, cached: Some(1000) }),
+            usage: Some(Usage { input: 1200, output: 40, cached: Some(1000), write: None }),
             finish_reason: "stop".into(),
         }
     }
@@ -4118,11 +4523,11 @@ mod tests {
     #[test]
     fn a_step_with_no_cache_count_leaves_the_message_unknown_rather_than_zero() {
         let mut spend = Spend::default();
-        spend.add(&Usage { input: 100, output: 10, cached: None }, 0.01);
+        spend.add(&Usage { input: 100, output: 10, cached: None, write: None }, 0.01);
         assert_eq!(spend.cached, None);
         assert_eq!(spend.input, 100, "the tokens were still counted");
 
-        spend.add(&Usage { input: 100, output: 10, cached: Some(80) }, 0.01);
+        spend.add(&Usage { input: 100, output: 10, cached: Some(80), write: None }, 0.01);
         assert_eq!(
             spend.cached,
             Some(80),
@@ -4603,6 +5008,580 @@ mod tests {
         );
     }
 
+
+    /* ─── Recorded weights ───────────────────────────────────────────── */
+
+    /*
+      Read off a passing run, and here so that a change has to move them
+      on purpose.
+    */
+    const WEIGH_ASK: usize = 14;
+    const WEIGH_EDIT: usize = 263;
+    const WEIGH_EDIT_RESULTS: usize = 250;
+    const WEIGH_SEARCH: usize = 976;
+    const WEIGH_SEARCH_RESULTS: usize = 960;
+
+    /* ─── The replay ─────────────────────────────────────────────────── */
+
+    /*
+      A fixed task, run against a scripted endpoint, weighed.
+
+      The point is not that these numbers are right. It is that they are
+      written down: a change that adds a paragraph to a tool result or a
+      round trip to a turn shows up here as a number that moved, in the
+      same `cargo test` that catches a broken one.
+
+      Every figure below was read off a passing run. To move one on
+      purpose, run the test, read the number it reports, and put it
+      here with the reason in the commit.
+    */
+
+    /// What one replayed task cost, in the only units a test can see.
+    #[derive(Debug, PartialEq, Eq)]
+    struct Weighed {
+        /// Round trips. The thing phase 3 set out to reduce.
+        requests: usize,
+        /// Tokens of tool results in the finished conversation — the
+        /// part that is re-sent on every later turn.
+        results: usize,
+        /// Reads answered from what the conversation already held.
+        deduped: usize,
+        /// The whole conversation, system prompt included.
+        total: usize,
+    }
+
+    async fn replay(ctx: &ToolContext, mut session: Session, provider: &Scripted) -> Weighed {
+        run(&mut session, provider, &Yes, ctx, None).await.0.unwrap();
+
+        let results: Vec<&Message> = session
+            .history
+            .iter()
+            .filter(|m| m.role == Role::Tool)
+            .collect();
+
+        Weighed {
+            requests: provider.seen.lock().unwrap().len(),
+            results: results.iter().map(|m| approx_tokens(&m.content)).sum(),
+            deduped: results
+                .iter()
+                .filter(|m| m.content.contains("already in this conversation"))
+                .count(),
+            total: session
+                .messages()
+                .iter()
+                .map(|m| approx_tokens(&m.content))
+                .sum(),
+        }
+    }
+
+    /// A question with no tools in it: the floor of what a message costs.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn replay_a_question_that_needs_nothing_looked_up() {
+        let ctx = scratch("replay-ask");
+        let provider = answers(vec![text_turn("It is the turn loop.")]);
+
+        let weighed = replay(&ctx, session(Mode::Ask), &provider).await;
+
+        assert_eq!(
+            weighed,
+            Weighed { requests: 1, results: 0, deduped: 0, total: WEIGH_ASK },
+            "the cost of answering a question changed"
+        );
+    }
+
+    /// Two files read and both edited, which is most real work.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn replay_a_two_file_edit() {
+        let ctx = scratch("replay-edit");
+        for name in ["a.txt", "b.txt"] {
+            std::fs::write(
+                ctx.root().join(name),
+                (1..=30).map(|n| format!("line {n}\n")).collect::<String>(),
+            )
+            .unwrap();
+        }
+
+        let provider = answers(vec![
+            // Asked for together, so they run together.
+            tool_turn(vec![
+                with_id("r1", "read", json!({ "path": "a.txt" })),
+                with_id("r2", "read", json!({ "path": "b.txt" })),
+            ]),
+            tool_turn(vec![
+                with_id("e1", "edit", json!({ "path": "a.txt", "old": "line 1\n", "new": "LINE 1\n" })),
+            ]),
+            tool_turn(vec![
+                with_id("e2", "edit", json!({ "path": "b.txt", "old": "line 1\n", "new": "LINE 1\n" })),
+            ]),
+            text_turn("Both changed."),
+        ]);
+
+        let weighed = replay(&ctx, session(Mode::AcceptEdits), &provider).await;
+
+        assert_eq!(
+            weighed,
+            Weighed {
+                requests: 4,
+                results: WEIGH_EDIT_RESULTS,
+                deduped: 0,
+                total: WEIGH_EDIT,
+            },
+            "the cost of a two-file edit changed"
+        );
+    }
+
+    /// A search that reads the same file twice, which is what phase 4
+    /// was built for: the second read is a sentence.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn replay_a_search_that_circles_back_to_a_file() {
+        let ctx = scratch("replay-search");
+        std::fs::write(
+            ctx.root().join("big.txt"),
+            (1..=120).map(|n| format!("line {n} of the file\n")).collect::<String>(),
+        )
+        .unwrap();
+
+        let provider = answers(vec![
+            tool_turn(vec![with_id("r1", "read", json!({ "path": "big.txt" }))]),
+            tool_turn(vec![with_id("g1", "grep", json!({ "pattern": "line 7" }))]),
+            // Back to a file it already has.
+            tool_turn(vec![with_id("r2", "read", json!({ "path": "big.txt" }))]),
+            text_turn("Line 7 is where you thought."),
+        ]);
+
+        let weighed = replay(&ctx, session(Mode::Ask), &provider).await;
+
+        assert_eq!(
+            weighed.deduped, 1,
+            "the second read of an unchanged file should have been answered from context"
+        );
+        assert_eq!(
+            weighed,
+            Weighed {
+                requests: 4,
+                results: WEIGH_SEARCH_RESULTS,
+                deduped: 1,
+                total: WEIGH_SEARCH,
+            },
+            "the cost of a search that revisits a file changed"
+        );
+    }
+
+    /* ─── Where the prefix is pinned ─────────────────────────────────── */
+
+    /*
+      The rule the arrangement rests on.
+
+      A breakpoint that advanced between tool calls would pay a cache
+      write on every step of a turn and read each one back once — which
+      is how telling an endpoint what to cache ends up dearer than not
+      telling it anything.
+    */
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_pins_do_not_move_between_the_steps_of_one_message() {
+        let ctx = scratch("pins-steady");
+        std::fs::write(ctx.root().join("a.txt"), "a\n").unwrap();
+        std::fs::write(ctx.root().join("b.txt"), "b\n").unwrap();
+
+        let mut session = session(Mode::Ask);
+        session.history.push(Message::user("earlier"));
+        session.history.push(Message::assistant("earlier answer"));
+
+        let provider = answers(vec![
+            tool_turn(vec![with_id("r1", "read", json!({ "path": "a.txt" }))]),
+            tool_turn(vec![with_id("r2", "read", json!({ "path": "b.txt" }))]),
+            text_turn("Both read."),
+        ]);
+
+        run(&mut session, &provider, &Yes, &ctx, None).await.0.unwrap();
+
+        let pinned = provider.pinned.lock().unwrap().clone();
+        assert_eq!(pinned.len(), 3, "three requests: two tool rounds and the answer");
+        assert!(
+            pinned.windows(2).all(|pair| pair[0] == pair[1]),
+            "a turn's tool calls moved a breakpoint, which is a cache write per step: {pinned:?}"
+        );
+    }
+
+    #[test]
+    fn a_new_message_moves_the_rolling_pin_and_leaves_the_frozen_ones_alone() {
+        let mut session = session(Mode::Ask);
+        session.history.push(Message::user("first"));
+        session.history.push(Message::assistant("answer"));
+        let one = session.pins();
+
+        session.history.push(Message::user("second"));
+        let two = session.pins();
+
+        assert_eq!(one[0], Breakpoint { after: 0 }, "the system prompt, always");
+        assert_eq!(two[0], Breakpoint { after: 0 });
+        assert_eq!(one[1], two[1], "the first user message, once it exists");
+        assert!(
+            two.len() > one.len() || two.last() != one.last(),
+            "the second message should have brought a rolling pin with it"
+        );
+        assert_eq!(
+            two.last(),
+            Some(&Breakpoint { after: 2 }),
+            "everything before the message in flight"
+        );
+    }
+
+    /*
+      Four is the ceiling every endpoint that takes these imposes, and
+      the two frozen ones are worth more than any moving one: they are
+      read on every request for the life of the session.
+    */
+    #[test]
+    fn there_are_never_more_than_four_and_the_frozen_ones_are_kept() {
+        let mut session = session(Mode::Ask);
+        session.history.push(Message::user("first"));
+        session.history.push(Message::assistant(format!("{SUMMARY_MARKER}\nearlier")));
+        for n in 0..6 {
+            session.history.push(Message::user(format!("message {n}")));
+            session.history.push(Message::assistant("answer"));
+        }
+
+        let pins = session.pins();
+        assert!(pins.len() <= MAX_PINS, "{} pins is more than any endpoint takes", pins.len());
+        assert_eq!(pins[0], Breakpoint { after: 0 }, "the system prompt survives");
+        assert_eq!(pins[1], Breakpoint { after: 1 }, "the first user message survives");
+        let mut sorted = pins.clone();
+        sorted.sort_by_key(|pin| pin.after);
+        assert_eq!(pins, sorted, "in order, so the truncation drops the newest");
+    }
+
+    #[test]
+    fn one_place_is_not_pinned_twice() {
+        // A conversation of a single message puts the rolling pin where
+        // a frozen one already is.
+        let mut session = session(Mode::Ask);
+        session.history.push(Message::user("only"));
+
+        let pins = session.pins();
+        let mut unique = pins.clone();
+        unique.dedup();
+        assert_eq!(pins, unique);
+        assert_eq!(pins.len(), 2, "the system prompt and the one message: {pins:?}");
+    }
+
+    /* ─── What the conversation already holds ────────────────────────── */
+
+    /*
+      The same range twice is bought once.
+
+      A tool result is re-sent on every later turn until the session
+      ends, so the second copy is not one wasted call — it is one
+      wasted call plus its weight in every request after it.
+    */
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_range_already_in_the_conversation_is_answered_with_a_sentence() {
+        let ctx = scratch("held-read");
+        std::fs::write(
+            ctx.root().join("notes.txt"),
+            (1..=40).map(|n| format!("line {n}\n")).collect::<String>(),
+        )
+        .unwrap();
+
+        let provider = answers(vec![
+            tool_turn(vec![with_id("r1", "read", json!({ "path": "notes.txt" }))]),
+            tool_turn(vec![with_id("r2", "read", json!({ "path": "notes.txt" }))]),
+            text_turn("Read once."),
+        ]);
+        let mut session = session(Mode::Ask);
+        run(&mut session, &provider, &Yes, &ctx, None).await.0.unwrap();
+
+        let results: Vec<&str> = session
+            .history()
+            .iter()
+            .filter(|m| m.role == Role::Tool)
+            .map(|m| m.content.as_str())
+            .collect();
+        assert_eq!(results.len(), 2, "both calls are answered");
+        assert!(results[0].contains("line 40"), "the first one is the file");
+        assert!(
+            results[1].contains("already in this conversation"),
+            "the second should not be the file again: {}",
+            results[1]
+        );
+        assert!(
+            approx_tokens(results[1]) < 40,
+            "a sentence, not a file: {} tokens",
+            approx_tokens(results[1])
+        );
+        assert!(approx_tokens(results[1]) * 4 < approx_tokens(results[0]));
+    }
+
+    /*
+      And a file that changed in between is read again, in full.
+
+      This is the half that makes the other half safe. An agent told it
+      already has a file it has just edited is an agent reasoning about
+      text that is no longer there, which costs more than the read it
+      saved.
+    */
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_file_that_changed_between_two_reads_is_read_again() {
+        let ctx = scratch("held-stale");
+        let path = ctx.root().join("notes.txt");
+        std::fs::write(&path, "before\n").unwrap();
+
+        let provider = answers(vec![
+            tool_turn(vec![with_id("r1", "read", json!({ "path": "notes.txt" }))]),
+            tool_turn(vec![with_id(
+                "w1",
+                "write",
+                json!({ "path": "notes.txt", "content": "after the edit\n", "overwrite": true }),
+            )]),
+            tool_turn(vec![with_id("r2", "read", json!({ "path": "notes.txt" }))]),
+            text_turn("Changed it."),
+        ]);
+        let mut session = session(Mode::AcceptEdits);
+        run(&mut session, &provider, &Yes, &ctx, None).await.0.unwrap();
+
+        let last = session
+            .history()
+            .iter()
+            .filter(|m| m.role == Role::Tool)
+            .next_back()
+            .expect("the second read was answered");
+        assert!(
+            last.content.contains("after the edit"),
+            "the file moved, so the read is a read: {}",
+            last.content
+        );
+    }
+
+    /*
+      A sub-agent's reading is not the parent's.
+
+      The map is on the `Session`, and a sub-agent has its own —
+      its conversation is thrown away when it answers, so a parent
+      believing it had been handed those lines would be a parent
+      missing a file it was told it had.
+    */
+    #[test]
+    fn a_sub_agent_reads_into_its_own_conversation_and_not_the_parent_s() {
+        let parent = session(Mode::Ask);
+        let child = session(Mode::Plan);
+
+        assert_eq!(parent.files.len(), 0);
+        assert_eq!(child.files.len(), 0);
+
+        // They are separate values on separate sessions; the type
+        // system is the enforcement, and this is the assertion that
+        // says so out loud if `ToolContext` is ever tempted to carry it.
+        let mut parent = parent;
+        parent
+            .files
+            .saw("src/main.rs", 1, 40, 40, files::Stamp { modified_ms: 1, size: 2 });
+        assert_eq!(parent.files.len(), 1);
+        assert_eq!(child.files.len(), 0);
+    }
+
+    /* ─── What may happen at once ────────────────────────────────────── */
+
+    fn with_id(id: &str, name: &str, args: Value) -> ToolCall {
+        ToolCall { id: id.into(), name: name.into(), arguments: args.to_string() }
+    }
+
+    /*
+      Reads have no order between them; everything else does.
+
+      Two reads in one message cannot see each other's work, so running
+      them together costs nothing. A write in the middle is the case
+      this function exists to get right: merging across it would let a
+      read see the file before or after the edit depending on which
+      thread arrived first, which is a conversation that cannot be
+      reproduced.
+    */
+    #[test]
+    fn a_run_of_reads_is_one_batch_and_anything_that_writes_breaks_it() {
+        fn names(calls: &[ToolCall]) -> Vec<Vec<&str>> {
+            batches(calls)
+                .iter()
+                .map(|batch| batch.iter().map(|c| c.name.as_str()).collect())
+                .collect()
+        }
+
+        let reads = vec![
+            with_id("a", "read", json!({ "path": "one.rs" })),
+            with_id("b", "read", json!({ "path": "two.rs" })),
+            with_id("c", "grep", json!({ "pattern": "fn" })),
+        ];
+        assert_eq!(names(&reads), vec![vec!["read", "read", "grep"]]);
+
+        let mixed = vec![
+            with_id("a", "read", json!({ "path": "one.rs" })),
+            with_id("b", "write", json!({ "path": "one.rs", "content": "x" })),
+            with_id("c", "read", json!({ "path": "one.rs" })),
+        ];
+        assert_eq!(names(&mixed), vec![vec!["read"], vec!["write"], vec!["read"]]);
+
+        // Asking and running are serial for the second reason as well:
+        // two approval cards at once is a question nobody can answer.
+        let asks = vec![
+            with_id("a", "bash", json!({ "cmd": "ls" })),
+            with_id("b", "bash", json!({ "cmd": "pwd" })),
+        ];
+        assert_eq!(names(&asks), vec![vec!["bash"], vec!["bash"]]);
+
+        // A name no tool has is an error, answered in its own place.
+        let unknown = vec![
+            with_id("a", "read", json!({ "path": "one.rs" })),
+            with_id("b", "summon", json!({})),
+            with_id("c", "read", json!({ "path": "two.rs" })),
+        ];
+        assert_eq!(names(&unknown), vec![vec!["read"], vec!["summon"], vec!["read"]]);
+
+        assert!(batches(&[]).is_empty());
+    }
+
+    /*
+      The batch is in flight together, not one after another.
+
+      Every call in it announces itself before any of them can finish,
+      because each `run` reaches its `spawn_blocking` and yields before
+      the next is polled. That ordering is structural rather than a
+      matter of timing, which is why it can be asserted at all — and
+      serially it would read Running, Finished, Running, Finished.
+    */
+    #[tokio::test(flavor = "multi_thread")]
+    async fn every_read_in_a_batch_starts_before_any_of_them_finishes() {
+        let ctx = scratch("batch-together");
+        std::fs::write(ctx.root().join("one.txt"), "first\n").unwrap();
+        std::fs::write(ctx.root().join("two.txt"), "second\n").unwrap();
+
+        let provider = answers(vec![
+            tool_turn(vec![
+                with_id("r1", "read", json!({ "path": "one.txt" })),
+                with_id("r2", "read", json!({ "path": "two.txt" })),
+                with_id("r3", "ls", json!({})),
+            ]),
+            text_turn("Read them."),
+        ]);
+        let mut session = session(Mode::Ask);
+        let (_, events) = run(&mut session, &provider, &Yes, &ctx, None).await;
+
+        let order: Vec<&str> = events
+            .iter()
+            .filter_map(|event| match event {
+                TurnEvent::ToolRunning { id, .. } => Some(id.as_str()),
+                TurnEvent::ToolFinished { id, .. } => Some(id.as_str()),
+                _ => None,
+            })
+            .collect();
+        let first_finish = events
+            .iter()
+            .position(|e| matches!(e, TurnEvent::ToolFinished { .. }))
+            .expect("they all finished");
+        let last_start = events
+            .iter()
+            .rposition(|e| matches!(e, TurnEvent::ToolRunning { .. }))
+            .expect("they all started");
+
+        assert!(
+            last_start < first_finish,
+            "all three were asked for at once, so all three should be running at once: {order:?}"
+        );
+    }
+
+    /*
+      And the results go into the history in the order the model asked
+      for them, whichever order they come back in.
+
+      The history is the cache prefix. Ordered by completion it would
+      differ between two runs of the same work, so every later turn
+      would be charged for a prefix the endpoint has never seen.
+    */
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_batch_lands_in_the_history_in_the_order_it_was_asked_for() {
+        let ctx = scratch("batch-order");
+        std::fs::write(ctx.root().join("one.txt"), "first\n").unwrap();
+        std::fs::write(ctx.root().join("two.txt"), "second\n").unwrap();
+        std::fs::write(ctx.root().join("three.txt"), "third\n").unwrap();
+
+        let provider = answers(vec![
+            tool_turn(vec![
+                with_id("r1", "read", json!({ "path": "one.txt" })),
+                with_id("r2", "read", json!({ "path": "two.txt" })),
+                with_id("r3", "read", json!({ "path": "three.txt" })),
+            ]),
+            text_turn("All three."),
+        ]);
+        let mut session = session(Mode::Ask);
+        run(&mut session, &provider, &Yes, &ctx, None).await.0.unwrap();
+
+        let answered: Vec<&str> = session
+            .history()
+            .iter()
+            .filter_map(|m| m.tool_call_id.as_deref())
+            .collect();
+        assert_eq!(answered, vec!["r1", "r2", "r3"]);
+
+        // And each answer is the file its call asked for, rather than
+        // whichever one landed first.
+        let said: Vec<&str> = session
+            .history()
+            .iter()
+            .filter(|m| m.role == Role::Tool)
+            .map(|m| m.content.as_str())
+            .collect();
+        assert!(said[0].contains("first"), "{said:?}");
+        assert!(said[1].contains("second"), "{said:?}");
+        assert!(said[2].contains("third"), "{said:?}");
+    }
+
+    /*
+      Escape during an earlier call still answers a batch that never ran.
+
+      The batch path answers its own calls, and a call with no result is
+      a message every provider rejects — so this is the same rule as the
+      serial one, enforced in the other loop.
+    */
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_batch_that_never_ran_is_still_answered_when_the_turn_is_interrupted() {
+        let ctx = scratch("batch-cancel");
+        std::fs::write(ctx.root().join("one.txt"), "first\n").unwrap();
+        let provider = answers(vec![tool_turn(vec![
+            with_id("slow", "bash", json!({ "cmd": "sleep 3" })),
+            with_id("r1", "read", json!({ "path": "one.txt" })),
+            with_id("r2", "read", json!({ "path": "one.txt" })),
+        ])]);
+        let mut session = session(Mode::Ask);
+
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let (cancel_tx, cancel_rx) = oneshot::channel();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            let _ = cancel_tx.send(());
+        });
+
+        let result = session
+            .send(
+                "read them",
+                Vec::new(),
+                Turn {
+                    provider: &provider,
+                    picker: &OfferEverything(Surface::Window),
+                    approver: &Yes,
+                    ctx: &ctx,
+                    ledger: None,
+                },
+                tx,
+                cancel_rx,
+            )
+            .await;
+
+        assert_eq!(result.unwrap_err(), CANCELLED);
+        let answered: Vec<&str> = session
+            .history()
+            .iter()
+            .filter_map(|m| m.tool_call_id.as_deref())
+            .collect();
+        assert_eq!(answered, vec!["slow", "r1", "r2"], "all three, in order");
+    }
+
     /*
       What `/context` draws.
 
@@ -4723,6 +5702,38 @@ mod tests {
         let wider = session.offer(vec!["bash".into()]);
         assert_eq!(names_in(&wider), vec!["read", "grep", "bash"]);
         assert_eq!(session.offered().0, 3);
+    }
+
+    /*
+      Growing the set rewrites the prefix, and the row says so.
+
+      Once or twice in a session is the design. The reading that matters
+      is the other one: a mark on turn after turn is a router paying to
+      write the whole conversation into the cache again every message,
+      which is otherwise visible only on a bill.
+    */
+    #[test]
+    fn the_prefix_being_rewritten_is_marked_on_the_request_that_rewrote_it() {
+        let mut session = session(Mode::Ask);
+
+        session.offer(vec!["read".into()]);
+        assert!(
+            !session.tools_changed,
+            "the first schema is the prefix being built, not a rewrite of one"
+        );
+
+        // An answer that adds nothing changes no bytes, so there is
+        // nothing to mark.
+        session.offer(vec!["read".into()]);
+        assert!(!session.tools_changed);
+
+        session.offer(vec!["bash".into()]);
+        assert!(session.tools_changed, "a tool that was not there is a new schema");
+
+        // And it is spent by the row that carried it, exactly once: a
+        // flag left set would mark every step after it too.
+        assert!(take(&mut session.tools_changed));
+        assert!(!session.tools_changed);
     }
 
     #[test]

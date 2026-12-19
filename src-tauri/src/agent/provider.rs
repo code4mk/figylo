@@ -42,6 +42,31 @@ pub struct ProviderConfig {
     /// explicit `null` and others have their own default worth keeping.
     pub temperature: Option<f32>,
     pub timeout: Duration,
+    /// Whether this endpoint is one that has to be *told* what to cache.
+    ///
+    /// Off unless two identical requests have shown that it caches
+    /// nothing on its own — `cache.rs` asks that question and
+    /// `ProviderModel::cache_verdict` is where the answer is kept. Off
+    /// is not a guess about the endpoint: it is this harness declining
+    /// to pay 1.25× to write a cache that may already be there, on the
+    /// strength of nothing.
+    ///
+    /// With it off, [`OpenAiProvider::body`] produces exactly the bytes
+    /// it produced before breakpoints existed, pins or no pins.
+    pub cache_breakpoints: bool,
+    /// A name for this conversation, sent so an endpoint that spreads
+    /// requests over many machines can send this one back to the
+    /// machine already holding its prefix.
+    ///
+    /// `None` leaves the field out of the body entirely, which is the
+    /// default and has to be: a strict gateway rejects a key it does
+    /// not know, and a rejected body is a turn that fails.
+    ///
+    /// **It is an opaque name, never anything about the project.** It
+    /// goes to someone else's server on every request, so a path, a
+    /// branch or a folder name in it would be a leak that nobody is in
+    /// a position to notice.
+    pub cache_key: Option<String>,
 }
 
 /// One request for one turn.
@@ -50,6 +75,30 @@ pub struct TurnRequest {
     /// The tool definitions, already in OpenAI form. **Byte-identical across
     /// every turn of a session** — see `tools::registry`.
     pub tools: Value,
+    /// Where the session would like the prefix pinned, if this endpoint
+    /// has any use for being told.
+    ///
+    /// **The session decides where; the provider decides how.** An
+    /// endpoint that caches automatically wants none of this and gets
+    /// none of it — see [`ProviderConfig::cache_breakpoints`] — and one
+    /// that has never been measured is treated as one that does.
+    pub pins: Vec<Breakpoint>,
+}
+
+/// A point in the message list that the prefix up to it is worth
+/// keeping.
+///
+/// An index, because that is the only thing the session can honestly
+/// say: how a breakpoint is spelled is the provider's business, and two
+/// of them spell it differently.
+///
+/// Named for the wire rather than for the plan, which calls these pins
+/// — `std::pin::Pin` is already in scope where they are decided.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Breakpoint {
+    /// Index into `messages`. The prefix **through** this message is
+    /// what is being asked for.
+    pub after: usize,
 }
 
 /// What came back when the stream ended.
@@ -203,9 +252,17 @@ impl OpenAiProvider {
     /// thing that makes a cost regression visible — records zeroes for every
     /// turn while looking like it works.
     pub fn body(&self, request: &TurnRequest) -> Value {
+        let mut messages: Vec<Value> =
+            request.messages.iter().map(Message::as_openai).collect();
+        if self.config.cache_breakpoints {
+            for pin in &request.pins {
+                pin_message(&mut messages, pin.after);
+            }
+        }
+
         let mut body = json!({
             "model": self.config.model,
-            "messages": request.messages.iter().map(Message::as_openai).collect::<Vec<_>>(),
+            "messages": messages,
             "stream": true,
             "stream_options": { "include_usage": true },
         });
@@ -216,6 +273,17 @@ impl OpenAiProvider {
                 body["tool_choice"] = json!("auto");
             }
         }
+        /*
+          Only when asked for, and asked for per endpoint.
+
+          An unknown field is a 400 on a strict gateway, and the
+          endpoints this helps are the ones big enough to have more
+          than one machine to route between.
+        */
+        if let Some(key) = &self.config.cache_key {
+            body["prompt_cache_key"] = Value::String(key.clone());
+        }
+
         if let Some(temperature) = self.config.temperature {
             body["temperature"] = json!(temperature);
         }
@@ -328,6 +396,51 @@ impl Provider for OpenAiProvider {
             finish_reason: completion.finish_reason.clone(),
         });
         Ok(completion)
+    }
+}
+
+/// Marks one message as the end of a prefix worth keeping.
+///
+/// The spelling is `cache_control` on a content block, which is what
+/// every endpoint that takes being told uses, and what the routers in
+/// front of them pass through.
+///
+/// Three shapes of content have to survive this, and the third is the
+/// reason it is a function rather than a line:
+///
+/// - **A string** becomes a one-element array carrying the marker. The
+///   text is unchanged, so the tokens are unchanged.
+/// - **An array** — a message with pictures in it — keeps its parts and
+///   the marker goes on the last one. Appending a block instead would
+///   add a part the model has to read.
+/// - **Null**, which an assistant turn that only called tools sends. A
+///   marker needs a block to sit on and there is none, so the pin is
+///   dropped rather than invented. A dropped pin costs a cache write;
+///   a block conjured onto that message would change what the model is
+///   handed.
+fn pin_message(messages: &mut [Value], at: usize) {
+    let Some(message) = messages.get_mut(at) else {
+        return;
+    };
+    let marker = json!({ "type": "ephemeral" });
+
+    match message.get_mut("content") {
+        Some(Value::String(text)) => {
+            let text = std::mem::take(text);
+            message["content"] = json!([{
+                "type": "text",
+                "text": text,
+                "cache_control": marker,
+            }]);
+        }
+        Some(Value::Array(parts)) => {
+            if let Some(last) = parts.last_mut() {
+                if let Some(object) = last.as_object_mut() {
+                    object.insert("cache_control".into(), marker);
+                }
+            }
+        }
+        _ => {}
     }
 }
 
@@ -571,6 +684,7 @@ fn clean_name(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agent::message::Image;
 
     fn frame(delta: Value) -> String {
         format!("data: {}\n\n", json!({ "choices": [{ "delta": delta }] }))
@@ -839,20 +953,28 @@ mod tests {
         assert_eq!(a.finish().tool_calls[0].id, "call_0");
     }
 
-    #[test]
-    fn usage_is_asked_for_explicitly_in_the_body() {
-        // Without `include_usage` a streamed turn reports nothing, and the
-        // ledger records zeroes while appearing to work.
-        let provider = OpenAiProvider::new(ProviderConfig {
+    /// An endpoint, told or not told to cache.
+    fn config(cache_breakpoints: bool) -> ProviderConfig {
+        ProviderConfig {
             base_url: "http://x/v1".into(),
             api_key: "k".into(),
             model: "m".into(),
             temperature: None,
             timeout: Duration::from_secs(1),
-        });
+            cache_breakpoints,
+            cache_key: None,
+        }
+    }
+
+    #[test]
+    fn usage_is_asked_for_explicitly_in_the_body() {
+        // Without `include_usage` a streamed turn reports nothing, and the
+        // ledger records zeroes while appearing to work.
+        let provider = OpenAiProvider::new(config(false));
         let body = provider.body(&TurnRequest {
             messages: vec![Message::user("hi")],
             tools: json!([]),
+            pins: Vec::new(),
         });
         assert_eq!(body["stream"], true);
         assert_eq!(body["stream_options"]["include_usage"], true);
@@ -860,6 +982,141 @@ mod tests {
         // `tools: []`.
         assert!(body.get("tools").is_none());
         assert!(body.get("temperature").is_none());
+    }
+
+
+    /* ─── Telling an endpoint what to keep ───────────────────────────── */
+
+    /*
+      The safety property of the whole phase.
+
+      Breakpoints are off until a measurement says the endpoint caches
+      nothing by itself. Off, a request has to be the bytes it was
+      before any of this existed — pins asked for or not.
+    */
+    #[test]
+    fn an_endpoint_that_was_never_measured_is_sent_exactly_what_it_was_sent_before() {
+        let request = || TurnRequest {
+            messages: vec![Message::user("hi"), Message::assistant("hello")],
+            tools: json!([]),
+            pins: vec![Breakpoint { after: 0 }, Breakpoint { after: 1 }],
+        };
+
+        let silent = OpenAiProvider::new(config(false)).body(&request());
+        let told = OpenAiProvider::new(config(true)).body(&request());
+
+        assert_eq!(silent["messages"][0]["content"], json!("hi"));
+        assert_ne!(
+            silent["messages"], told["messages"],
+            "the pins have to do something when they are turned on, or this proves nothing"
+        );
+    }
+
+    #[test]
+    fn a_pinned_message_carries_the_marker_and_the_same_words() {
+        let provider = OpenAiProvider::new(config(true));
+        let body = provider.body(&TurnRequest {
+            messages: vec![Message::user("hi"), Message::assistant("hello")],
+            tools: json!([]),
+            pins: vec![Breakpoint { after: 0 }],
+        });
+
+        let pinned = &body["messages"][0]["content"][0];
+        assert_eq!(pinned["type"], "text");
+        assert_eq!(pinned["text"], "hi", "the text is untouched, so the tokens are");
+        assert_eq!(pinned["cache_control"]["type"], "ephemeral");
+        // And nothing else is marked.
+        assert_eq!(body["messages"][1]["content"], json!("hello"));
+    }
+
+    /*
+      An assistant turn that only called tools sends `content: null`,
+      and a marker needs a block to sit on.
+
+      Dropping the pin costs a cache write. Inventing a block to hang it
+      from would change what the model is handed, which costs
+      correctness — so the pin goes.
+    */
+    #[test]
+    fn a_message_with_no_content_to_mark_is_left_alone_rather_than_given_some() {
+        let mut calling = Message::assistant("");
+        calling.tool_calls = vec![ToolCall {
+            id: "c1".into(),
+            name: "read".into(),
+            arguments: "{}".into(),
+        }];
+
+        let provider = OpenAiProvider::new(config(true));
+        let body = provider.body(&TurnRequest {
+            messages: vec![calling],
+            tools: json!([]),
+            pins: vec![Breakpoint { after: 0 }],
+        });
+
+        assert_eq!(body["messages"][0]["content"], Value::Null);
+        assert!(body["messages"][0]["tool_calls"].is_array());
+    }
+
+    #[test]
+    fn a_message_with_pictures_in_it_keeps_them_and_is_marked_on_the_last_part() {
+        let mut shown = Message::user("look");
+        shown.images = vec![Image { mime: "image/png".into(), data: "AAA".into() }];
+
+        let provider = OpenAiProvider::new(config(true));
+        let body = provider.body(&TurnRequest {
+            messages: vec![shown],
+            tools: json!([]),
+            pins: vec![Breakpoint { after: 0 }],
+        });
+
+        let parts = body["messages"][0]["content"].as_array().unwrap();
+        assert_eq!(parts.len(), 2, "the text and the picture both survive");
+        assert_eq!(parts[0]["text"], "look");
+        assert!(parts[0].get("cache_control").is_none());
+        assert_eq!(parts[1]["cache_control"]["type"], "ephemeral");
+    }
+
+    #[test]
+    fn a_pin_past_the_end_of_the_conversation_is_ignored_rather_than_fatal() {
+        let provider = OpenAiProvider::new(config(true));
+        let body = provider.body(&TurnRequest {
+            messages: vec![Message::user("hi")],
+            tools: json!([]),
+            pins: vec![Breakpoint { after: 9 }],
+        });
+
+        assert_eq!(body["messages"].as_array().unwrap().len(), 1);
+        assert_eq!(body["messages"][0]["content"], json!("hi"));
+    }
+
+    /*
+      The property the whole opt-in exists for.
+
+      A strict gateway answers a field it does not know with a 400, and
+      that arrives as a conversation that worked a minute ago and now
+      does not. So the field is absent unless somebody asked for it.
+    */
+    #[test]
+    fn nothing_extra_is_in_the_body_of_an_endpoint_that_did_not_ask_for_it() {
+        let body = OpenAiProvider::new(config(false)).body(&TurnRequest {
+            messages: vec![Message::user("hi")],
+            tools: json!([]),
+            pins: Vec::new(),
+        });
+        assert!(body.get("prompt_cache_key").is_none());
+    }
+
+    #[test]
+    fn an_endpoint_that_asked_for_it_is_told_which_conversation_this_is() {
+        let mut named = config(false);
+        named.cache_key = Some("figy-0123456789abcdef".into());
+
+        let body = OpenAiProvider::new(named).body(&TurnRequest {
+            messages: vec![Message::user("hi")],
+            tools: json!([]),
+            pins: Vec::new(),
+        });
+        assert_eq!(body["prompt_cache_key"], "figy-0123456789abcdef");
     }
 
     #[test]

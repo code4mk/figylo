@@ -144,6 +144,12 @@ pub struct TurnRecord {
     /// rather than twenty.
     pub largest_tool_result: u32,
     pub wall_ms: u32,
+    /// Whether this request carried a tool schema the one before it did not.
+    ///
+    /// The prefix was rewritten here, which is a cache write for the whole
+    /// conversation behind it. Once per session is the design; a run of
+    /// them is a router thrashing.
+    pub tools_changed: bool,
 }
 
 /// What a model costs, per million tokens.
@@ -159,6 +165,19 @@ pub struct Price {
     pub output: f64,
 }
 
+/// What writing a token into the cache costs, as a multiple of the input
+/// rate.
+///
+/// Every endpoint that charges for a write charges this for the
+/// five-minute term, and twice the input rate for the hour. A multiple
+/// rather than a fourth price in settings because it is a property of the
+/// term, not of the model — and when breakpoints arrive carrying a term,
+/// this becomes a function of it rather than a constant.
+///
+/// It applies only to a write an endpoint **reported**. Nothing here asks
+/// for one yet, so today it multiplies nothing.
+const WRITE_PREMIUM: f64 = 1.25;
+
 impl Price {
     /// Dollars for one turn.
     ///
@@ -167,15 +186,34 @@ impl Price {
     /// well-cached session by about 10× at a 0.1× read rate, which is
     /// precisely the session the cache was supposed to make cheap.
     ///
+    /// Written tokens are the same arrangement pointing the other way:
+    /// part of the input, charged once, at a premium instead of at the
+    /// plain rate. Billed at the plain rate they would be invisible, and a
+    /// breakpoint that writes every turn and reads once would look free
+    /// — which is the one way explicit caching loses money, and the
+    /// reason this is separated before any breakpoint exists.
+    ///
     /// An **unknown** cache count is billed as though nothing cached. That
     /// overstates rather than understates, which is the right direction for
     /// a figure a budget ceiling reads — but it is a guess either way, so
     /// the row it lands on is marked estimated and says why.
     pub fn cost(&self, usage: &Usage) -> f64 {
         let cached = usage.cached.unwrap_or(0);
-        let fresh = usage.input.saturating_sub(cached) as f64;
+        /*
+          Both are subsets of `input`, so neither is added to it.
+
+          `saturating_sub` is what holds if an endpoint ever reports a
+          write as a separate total instead: the fresh count floors at
+          zero rather than wrapping, and the turn is undercharged by a
+          little rather than by a wrapped `u32`.
+        */
+        let write = usage.write.unwrap_or(0);
+        let fresh = usage.input.saturating_sub(cached).saturating_sub(write) as f64;
         let output = usage.output as f64;
-        (fresh * self.input + cached as f64 * self.cached_input + output * self.output)
+        (fresh * self.input
+            + cached as f64 * self.cached_input
+            + write as f64 * self.input * WRITE_PREMIUM
+            + output * self.output)
             / 1_000_000.0
     }
 }
@@ -220,6 +258,19 @@ pub struct Totals {
     /// another number cannot answer it.
     pub asides: Vec<Aside>,
     pub largest_tool_result: u32,
+    /// Input tokens this session paid to **write** into a cache.
+    ///
+    /// Zero until something asks for a cache to be written, and the
+    /// number to watch once something does: writes that are never read
+    /// back are the one way caching costs more than not caching, and
+    /// against `cached` they say which happened.
+    pub cache_write: u64,
+    /// Requests that carried a tool schema the one before them did not.
+    ///
+    /// One or two over a session is the design — `offer()` grows when the
+    /// model needs something it was not given. A count near the turn
+    /// count means the prefix is being rewritten over and over.
+    pub prefix_rewrites: u32,
 }
 
 /// What one kind of non-turn request cost this session.
@@ -301,7 +352,15 @@ impl Ledger {
                    -- A turn the endpoint reported nothing for is not a
                    -- turn that cost nothing, and the difference has to
                    -- survive into the row or it is lost for good.
-                   estimated           INTEGER NOT NULL DEFAULT 0
+                   estimated           INTEGER NOT NULL DEFAULT 0,
+                   -- Input tokens written into the endpoint's cache.
+                   -- Nullable for the reason `cached_tokens` is: null
+                   -- means it did not say, which is every endpoint that
+                   -- was never asked to write one.
+                   cache_write         INTEGER,
+                   -- Whether this request carried a tool schema the one
+                   -- before it did not, which rewrites the prefix.
+                   tools_changed       INTEGER NOT NULL DEFAULT 0
                  );
                  CREATE INDEX IF NOT EXISTS turns_by_session ON turns(session_id);
 
@@ -353,6 +412,26 @@ impl Ledger {
               prevent.
             */
             "step INTEGER",
+            /*
+              Nullable, for the reason `cached_tokens` is.
+
+              Null is *the endpoint did not say*, which is every row
+              written so far and every row written by an endpoint that is
+              not asked to write a cache. Zero is a different claim — it
+              wrote nothing, and we watched — and only a turn that carried
+              a breakpoint can make it.
+            */
+            "cache_write INTEGER",
+            /*
+              Whether the tool schema changed on this request.
+
+              `offer()` only ever grows the offered set, so this is true
+              at most once per tool per session by design. True on a
+              string of consecutive rows means a router is thrashing the
+              prefix, which costs a full cache write each time and is
+              otherwise visible only as a bill.
+            */
+            "tools_changed INTEGER NOT NULL DEFAULT 0",
         ] {
             let _ = connection.execute(&format!("ALTER TABLE turns ADD COLUMN {column}"), []);
         }
@@ -371,8 +450,8 @@ impl Ledger {
                 "INSERT INTO turns (session_id, surface, turn, step, model, input_tokens,
                                     cached_tokens, output_tokens, cost_usd, tool_calls,
                                     largest_tool_result, wall_ms, at, tool_cost_usd,
-                                    estimated, kind)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)",
+                                    estimated, kind, cache_write, tools_changed)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18)",
                 params![
                     record.session_id,
                     record.surface.as_str(),
@@ -394,6 +473,9 @@ impl Ledger {
                     record.tool_cost_usd,
                     record.estimated,
                     record.kind.as_str(),
+                    // Unknown stays unknown here too: see the column.
+                    record.usage.write,
+                    record.tools_changed,
                 ],
             )
             .map_err(|e| format!("The agent ledger would not write: {e}"))?;
@@ -495,7 +577,8 @@ impl Ledger {
                         COALESCE(MAX(largest_tool_result),0), COALESCE(SUM(tool_cost_usd),0),
                         COALESCE(SUM(estimated),0),
                         COALESCE(SUM(CASE WHEN cached_tokens IS NULL
-                                          THEN 0 ELSE input_tokens END),0)
+                                          THEN 0 ELSE input_tokens END),0),
+                        COALESCE(SUM(cache_write),0), COALESCE(SUM(tools_changed),0)
                  FROM turns WHERE session_id = ?1",
                 params![session_id],
                 |row| {
@@ -515,6 +598,8 @@ impl Ledger {
                         estimated_turns: row.get(7)?,
                         asides: Vec::new(),
                         largest_tool_result: row.get(5)?,
+                        cache_write: row.get(9)?,
+                        prefix_rewrites: row.get(10)?,
                     })
                 },
             )
@@ -627,16 +712,20 @@ fn widen_cached_tokens(connection: &Connection) -> Result<(), String> {
                wall_ms             INTEGER NOT NULL,
                at                  INTEGER NOT NULL,
                estimated           INTEGER NOT NULL DEFAULT 0,
-               kind                TEXT    NOT NULL DEFAULT 'turn'
+               kind                TEXT    NOT NULL DEFAULT 'turn',
+               cache_write         INTEGER,
+               tools_changed       INTEGER NOT NULL DEFAULT 0
              );
              INSERT INTO turns_widened
                (id, session_id, surface, turn, step, model, input_tokens, cached_tokens,
                 output_tokens, cost_usd, tool_calls, tool_cost_usd,
-                largest_tool_result, wall_ms, at, estimated, kind)
+                largest_tool_result, wall_ms, at, estimated, kind, cache_write,
+                tools_changed)
              SELECT
                 id, session_id, surface, turn, step, model, input_tokens, cached_tokens,
                 output_tokens, cost_usd, tool_calls, tool_cost_usd,
-                largest_tool_result, wall_ms, at, estimated, kind
+                largest_tool_result, wall_ms, at, estimated, kind, cache_write,
+                tools_changed
              FROM turns;
              DROP TABLE turns;
              ALTER TABLE turns_widened RENAME TO turns;
@@ -670,6 +759,7 @@ mod tests {
             tool_cost_usd: 0.0,
             largest_tool_result: 1200,
             wall_ms: 900,
+            tools_changed: false,
         }
     }
 
@@ -677,14 +767,14 @@ mod tests {
     fn a_cached_token_is_billed_once_at_the_cached_rate() {
         // Billing it at both rates overstates a well-cached session roughly
         // tenfold — the exact session caching exists to make cheap.
-        let usage = Usage { input: 1_000_000, output: 0, cached: Some(900_000) };
+        let usage = Usage { input: 1_000_000, output: 0, cached: Some(900_000), write: None };
         // 100k fresh at $3 + 900k cached at $0.30 = 0.30 + 0.27
         assert!((SONNET.cost(&usage) - 0.57).abs() < 1e-9);
     }
 
     #[test]
     fn output_is_the_expensive_side_and_is_priced_as_such() {
-        let usage = Usage { input: 0, output: 1_000_000, cached: Some(0) };
+        let usage = Usage { input: 0, output: 1_000_000, cached: Some(0), write: None };
         assert!((SONNET.cost(&usage) - 15.0).abs() < 1e-9);
     }
 
@@ -703,10 +793,10 @@ mod tests {
     */
     #[test]
     fn an_unknown_cache_count_is_billed_at_the_full_rate_rather_than_assumed_free() {
-        let unknown = Usage { input: 1_000_000, output: 0, cached: None };
+        let unknown = Usage { input: 1_000_000, output: 0, cached: None, write: None };
         assert!((SONNET.cost(&unknown) - 3.0).abs() < 1e-9);
 
-        let measured = Usage { input: 1_000_000, output: 0, cached: Some(900_000) };
+        let measured = Usage { input: 1_000_000, output: 0, cached: Some(900_000), write: None };
         assert!(
             SONNET.cost(&unknown) > SONNET.cost(&measured),
             "not knowing must never be cheaper than knowing"
@@ -728,7 +818,7 @@ mod tests {
     */
     #[test]
     fn a_cache_count_larger_than_the_input_is_a_bug_and_still_never_a_credit() {
-        let impossible = Usage { input: 100, output: 0, cached: Some(900) };
+        let impossible = Usage { input: 100, output: 0, cached: Some(900), write: None };
         assert!(SONNET.cost(&impossible) >= 0.0);
     }
 
@@ -736,10 +826,10 @@ mod tests {
     fn turns_add_up_into_the_number_the_status_bar_shows() {
         let ledger = Ledger::in_memory().unwrap();
         ledger
-            .record(&record(1, Usage { input: 1000, output: 100, cached: Some(0) }), SONNET)
+            .record(&record(1, Usage { input: 1000, output: 100, cached: Some(0), write: None }), SONNET)
             .unwrap();
         ledger
-            .record(&record(2, Usage { input: 3000, output: 100, cached: Some(2400) }), SONNET)
+            .record(&record(2, Usage { input: 3000, output: 100, cached: Some(2400), write: None }), SONNET)
             .unwrap();
 
         let totals = ledger.totals("s1").unwrap();
@@ -764,10 +854,10 @@ mod tests {
     fn turns_with_an_unreadable_cache_count_do_not_drag_the_hit_rate_down() {
         let ledger = Ledger::in_memory().unwrap();
         ledger
-            .record(&record(1, Usage { input: 1000, output: 10, cached: Some(900) }), SONNET)
+            .record(&record(1, Usage { input: 1000, output: 10, cached: Some(900), write: None }), SONNET)
             .unwrap();
         ledger
-            .record(&record(2, Usage { input: 1000, output: 10, cached: None }), SONNET)
+            .record(&record(2, Usage { input: 1000, output: 10, cached: None, write: None }), SONNET)
             .unwrap();
 
         let totals = ledger.totals("s1").unwrap();
@@ -782,7 +872,7 @@ mod tests {
         // is really a missing line in `CACHED_KEYS`.
         let ledger = Ledger::in_memory().unwrap();
         ledger
-            .record(&record(1, Usage { input: 1000, output: 10, cached: None }), SONNET)
+            .record(&record(1, Usage { input: 1000, output: 10, cached: None, write: None }), SONNET)
             .unwrap();
 
         assert_eq!(ledger.totals("s1").unwrap().hit_rate, None);
@@ -791,11 +881,11 @@ mod tests {
     #[test]
     fn a_turn_whose_numbers_were_worked_out_says_so_in_its_row() {
         let ledger = Ledger::in_memory().unwrap();
-        let mut guessed = record(1, Usage { input: 800, output: 40, cached: None });
+        let mut guessed = record(1, Usage { input: 800, output: 40, cached: None, write: None });
         guessed.estimated = true;
         ledger.record(&guessed, SONNET).unwrap();
         ledger
-            .record(&record(2, Usage { input: 1000, output: 10, cached: Some(0) }), SONNET)
+            .record(&record(2, Usage { input: 1000, output: 10, cached: Some(0), write: None }), SONNET)
             .unwrap();
 
         let totals = ledger.totals("s1").unwrap();
@@ -856,7 +946,7 @@ mod tests {
 
         // And the column it could not hold now holds it.
         ledger
-            .record(&record(2, Usage { input: 1000, output: 10, cached: None }), SONNET)
+            .record(&record(2, Usage { input: 1000, output: 10, cached: None, write: None }), SONNET)
             .unwrap();
         let after = ledger.totals("s1").unwrap();
         assert_eq!(after.turns, 2);
@@ -925,9 +1015,129 @@ mod tests {
             .map(Result::unwrap)
             .collect();
 
-        for column in ["step", "kind", "estimated", "tool_cost_usd"] {
+        for column in [
+            "step",
+            "kind",
+            "estimated",
+            "tool_cost_usd",
+            "cache_write",
+            "tools_changed",
+        ] {
             assert!(columns.contains(&column.to_string()), "the rebuild dropped {column}");
         }
+    }
+
+    /*
+      A ledger written before these columns existed still reads and still
+      writes.
+
+      The file is a local record that nobody migrates by hand, so the
+      only acceptable answer to an old one is to open it. The rows in it
+      keep a null write count, which is the truth about them: nothing
+      measured what they wrote.
+    */
+    #[test]
+    fn a_ledger_written_before_the_cache_columns_still_takes_a_turn() {
+        let connection = Connection::open_in_memory().unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE turns (
+                   id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+                   session_id          TEXT    NOT NULL,
+                   surface             TEXT    NOT NULL,
+                   turn                INTEGER NOT NULL,
+                   model               TEXT    NOT NULL,
+                   input_tokens        INTEGER NOT NULL,
+                   cached_tokens       INTEGER,
+                   output_tokens       INTEGER NOT NULL,
+                   cost_usd            REAL    NOT NULL,
+                   tool_calls          INTEGER NOT NULL,
+                   largest_tool_result INTEGER NOT NULL,
+                   wall_ms             INTEGER NOT NULL,
+                   at                  INTEGER NOT NULL
+                 );
+                 INSERT INTO turns (session_id, surface, turn, model, input_tokens,
+                                    cached_tokens, output_tokens, cost_usd, tool_calls,
+                                    largest_tool_result, wall_ms, at)
+                 VALUES ('s1','window',1,'figy-pro',1000,900,10,0.01,0,0,100,0);",
+            )
+            .unwrap();
+        let ledger = Ledger::from_connection(connection).unwrap();
+
+        ledger
+            .record(
+                &record(2, Usage { input: 1000, output: 10, cached: Some(900), write: Some(400) }),
+                SONNET,
+            )
+            .unwrap();
+
+        let totals = ledger.totals("s1").unwrap();
+        assert_eq!(totals.turns, 2, "the row written before the columns is still a turn");
+        assert_eq!(totals.cache_write, 400, "and the old row contributes no writes it never had");
+    }
+
+    /*
+      A write is not a read, and billing it as one is how a breakpoint
+      that writes every turn and reads once comes to look free.
+    */
+    #[test]
+    fn a_written_token_is_billed_at_a_premium_rather_than_at_the_cached_rate() {
+        let wrote = Usage { input: 1_000_000, output: 0, cached: Some(0), write: Some(1_000_000) };
+        // A million written at 1.25 × $3.
+        assert!((SONNET.cost(&wrote) - 3.75).abs() < 1e-9);
+
+        let read = Usage { input: 1_000_000, output: 0, cached: Some(1_000_000), write: None };
+        assert!(
+            SONNET.cost(&wrote) > SONNET.cost(&read),
+            "writing a cache must cost more than reading one, or the ledger cannot tell them apart"
+        );
+    }
+
+    #[test]
+    fn a_written_token_is_billed_once_and_not_also_as_fresh_input() {
+        // The same arrangement as `cached`, pointing the other way: the
+        // write is part of the input, not a second total beside it.
+        let usage = Usage { input: 1_000_000, output: 0, cached: Some(600_000), write: Some(400_000) };
+        // 600k read at $0.30 + 400k written at $3.75, and nothing fresh.
+        assert!((SONNET.cost(&usage) - (0.18 + 1.5)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn an_endpoint_that_said_nothing_about_writing_stores_unknown_rather_than_zero() {
+        let ledger = Ledger::in_memory().unwrap();
+        ledger
+            .record(&record(1, Usage { input: 1000, output: 10, cached: Some(900), write: None }), SONNET)
+            .unwrap();
+
+        let stored: Option<u32> = ledger
+            .connection
+            .lock()
+            .unwrap()
+            .query_row("SELECT cache_write FROM turns WHERE session_id = 's1'", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(stored, None, "zero would be a measurement nobody took");
+    }
+
+    /*
+      The prefix being rewritten is a fact about one request.
+
+      `offer` grows the tool set once per tool, so one or two of these in
+      a session is the design. A count near the turn count is a router
+      thrashing the cache, and this column is the only place it shows.
+    */
+    #[test]
+    fn the_request_that_carried_a_new_tool_schema_is_the_one_marked() {
+        let ledger = Ledger::in_memory().unwrap();
+        let mut grew = record(1, Usage { input: 1000, output: 10, cached: Some(0), write: None });
+        grew.tools_changed = true;
+        ledger.record(&grew, SONNET).unwrap();
+        ledger
+            .record(&record(2, Usage { input: 1000, output: 10, cached: Some(900), write: None }), SONNET)
+            .unwrap();
+
+        assert_eq!(ledger.totals("s1").unwrap().prefix_rewrites, 1);
     }
 
     #[test]
@@ -936,7 +1146,7 @@ mod tests {
         // column and return, rather than rebuild the table again.
         let ledger = Ledger::in_memory().unwrap();
         ledger
-            .record(&record(1, Usage { input: 1000, output: 10, cached: Some(900) }), SONNET)
+            .record(&record(1, Usage { input: 1000, output: 10, cached: Some(900), write: None }), SONNET)
             .unwrap();
 
         let connection = ledger.connection.lock().unwrap();
@@ -951,9 +1161,9 @@ mod tests {
     fn one_session_does_not_see_another() {
         let ledger = Ledger::in_memory().unwrap();
         ledger
-            .record(&record(1, Usage { input: 1000, output: 10, cached: Some(0) }), SONNET)
+            .record(&record(1, Usage { input: 1000, output: 10, cached: Some(0), write: None }), SONNET)
             .unwrap();
-        let mut other = record(1, Usage { input: 9999, output: 10, cached: Some(0) });
+        let mut other = record(1, Usage { input: 9999, output: 10, cached: Some(0), write: None });
         other.session_id = "s2".into();
         ledger.record(&other, SONNET).unwrap();
 
@@ -966,7 +1176,7 @@ mod tests {
         // Exa bills per call. Folding it into the model's cost would make
         // a search-heavy session look like an expensive model.
         let ledger = Ledger::in_memory().unwrap();
-        let mut turn = record(1, Usage { input: 100, output: 10, cached: Some(0) });
+        let mut turn = record(1, Usage { input: 100, output: 10, cached: Some(0), write: None });
         turn.tool_cost_usd = 0.012;
         ledger.record(&turn, SONNET).unwrap();
 
@@ -992,7 +1202,7 @@ mod tests {
         for turn in 1..=20 {
             ledger
                 .record(
-                    &record(turn, Usage { input: 20_000, output: 300, cached: Some(0) }),
+                    &record(turn, Usage { input: 20_000, output: 300, cached: Some(0), write: None }),
                     SONNET,
                 )
                 .unwrap();

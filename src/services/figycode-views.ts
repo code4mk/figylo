@@ -28,6 +28,7 @@
  */
 
 import type {
+  CacheAnswer,
   CacheCheck,
   CompactionPlan,
   CompactPreview,
@@ -229,6 +230,49 @@ export interface ContextView {
  */
 const FLOOR_SHARE = 0.5;
 
+/**
+ * A verdict goes stale, because an endpoint can change its mind.
+ *
+ * Providers turn caching on, change what they charge for a write, and
+ * move a model to different hardware, and none of that announces
+ * itself. A month is long enough that nobody is re-measuring for the
+ * sake of it and short enough that the word on screen is still about
+ * the endpoint somebody is using today.
+ */
+const VERDICT_STALE_AFTER = 30 * 24 * 60 * 60 * 1000;
+
+const VERDICT_WORD: Record<CacheAnswer, string> = {
+  caching: "caching",
+  cold: "not caching",
+  /*
+    Not "unknown", which would read as *we did not look*. The check ran
+    and the endpoint answered; what it did not do is say anything about
+    a cache, and it may be caching perfectly.
+  */
+  unreported: "does not report",
+};
+
+/**
+ * What `/context` says about the endpoint behind this conversation.
+ *
+ * Never measured is its own answer and the commonest one: automatic
+ * caching is a discount applied silently, so an endpoint applying none
+ * looks exactly like one applying a great deal until somebody asks.
+ */
+function cacheVerdictReads(context: ContextBreakdown): string {
+  if (!context.cacheVerdict) return "not measured";
+
+  const word = VERDICT_WORD[context.cacheVerdict];
+  const at = context.cacheCheckedAt;
+  if (at === null) return word;
+
+  // Past the month, the word is reported as what it said then rather
+  // than as what the endpoint does now.
+  return Date.now() - at > VERDICT_STALE_AFTER
+    ? `last said ${word} · ${when(at)}`
+    : `${word} · checked ${when(at)}`;
+}
+
 export function contextView(context: ContextBreakdown): ContextView {
   const raw = CONTEXT_PARTS.map((part) => ({ ...part, tokens: context[part.key] }));
   const estimated = raw.reduce((sum, part) => sum + part.tokens, 0);
@@ -309,6 +353,7 @@ export function contextView(context: ContextBreakdown): ContextView {
         value: context.measured > 0 ? formatTokens(context.measured) : "not yet measured",
       },
       { label: "Model", value: context.model || "none" },
+      { label: "Endpoint cache", value: cacheVerdictReads(context) },
     ],
     caveat:
       context.measured > 0
@@ -528,6 +573,8 @@ export interface UsageView {
     cached: number;
     /** The part of input it had not seen before. */
     fresh: number;
+    /** The part of input it was paid a premium to remember. */
+    cacheWrite: number;
     /** `all` over the turns, for the figure under the headline. */
     perTurn: number;
   };
@@ -553,7 +600,16 @@ export interface UsageView {
 }
 
 export function usageView(totals: Totals): UsageView {
-  const fresh = Math.max(0, totals.input - totals.cached);
+  /*
+    Written tokens come out of the fresh ones, not out of thin air.
+
+    They are part of the input, charged at a premium instead of at the
+    plain rate — the same arrangement as the cached ones, pointing the
+    other way. Counted beside `fresh` rather than taken out of it, the
+    screen would add up to more than was sent.
+  */
+  const written = totals.cacheWrite;
+  const fresh = Math.max(0, totals.input - totals.cached - written);
   const all = Math.max(1, totals.input + totals.output);
   const total = totals.costUsd + totals.toolCostUsd;
   const asideCost = totals.asides.reduce((sum, aside) => sum + aside.costUsd, 0);
@@ -579,6 +635,7 @@ export function usageView(totals: Totals): UsageView {
       output: totals.output,
       cached: totals.cached,
       fresh,
+      cacheWrite: written,
       perTurn: totals.turns > 0 ? Math.round(allTokens / totals.turns) : 0,
     },
     hitRate: totals.hitRate,
@@ -586,6 +643,23 @@ export function usageView(totals: Totals): UsageView {
     estimatedTurns: totals.estimatedTurns,
     flow: [
       { key: "user", label: "Read from cache", tokens: totals.cached, share: totals.cached / all },
+      /*
+        Only where it happened, like the asides below.
+
+        Nothing asks an endpoint to write a cache yet, so this row would
+        otherwise be a zero on every screen — and a zero in a list of
+        figures reads as a measurement of something, which this is not.
+      */
+      ...(written > 0
+        ? [
+            {
+              key: "cacheWrite",
+              label: "Written to cache",
+              tokens: written,
+              share: written / all,
+            },
+          ]
+        : []),
       { key: "toolResults", label: "Sent fresh", tokens: fresh, share: fresh / all },
       {
         key: "assistant",
@@ -1001,4 +1075,6 @@ export const EMPTY_TOTALS: Totals = {
   estimatedTurns: 0,
   asides: [],
   largestToolResult: 0,
+  cacheWrite: 0,
+  prefixRewrites: 0,
 };

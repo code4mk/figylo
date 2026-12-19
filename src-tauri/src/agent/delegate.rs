@@ -377,7 +377,7 @@ mod tests {
         Completion {
             content: text.into(),
             tool_calls: Vec::new(),
-            usage: Some(Usage { input: 4000, output: 100, cached: Some(0) }),
+            usage: Some(Usage { input: 4000, output: 100, cached: Some(0), write: None }),
             finish_reason: "stop".into(),
         }
     }
@@ -454,7 +454,7 @@ mod tests {
                 name: call.into(),
                 arguments: args.to_string(),
             }],
-            usage: Some(Usage { input: 4000, output: 100, cached: Some(0) }),
+            usage: Some(Usage { input: 4000, output: 100, cached: Some(0), write: None }),
             finish_reason: "tool_calls".into(),
         }
     }

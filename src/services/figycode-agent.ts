@@ -311,6 +311,15 @@ export interface ProviderModel {
    * attached a screenshot and typed a question. Off by default.
    */
   vision?: boolean;
+  /**
+   * Whether to name this conversation in the request, so an endpoint
+   * with many machines can route it back to the one holding its cache.
+   *
+   * Off by default: it is an extra field in the body, and a strict
+   * gateway answers one it does not know with a 400. Worth turning on
+   * for the big hosted endpoints and nothing else.
+   */
+  promptCacheKey?: boolean;
 }
 
 export interface AgentSettings {
@@ -400,6 +409,22 @@ export interface Totals {
    */
   asides: Aside[];
   largestToolResult: number;
+  /**
+   * Input tokens paid for at the write rate rather than the read one.
+   *
+   * Zero until something asks for a cache to be written. Once something
+   * does, this against `cached` is the only way to tell a cache that is
+   * saving money from one that is writing pages nobody reads back.
+   */
+  cacheWrite: number;
+  /**
+   * Requests that carried a tool schema the one before them did not.
+   *
+   * One or two in a session is the design — the model needed a tool it
+   * had not been given. A count near `turns` is the prefix being written
+   * again every message.
+   */
+  prefixRewrites: number;
 }
 
 /** Every tool the model will be offered, in prefix order. */
@@ -696,7 +721,28 @@ export interface ContextBreakdown {
   picker: string | null;
   /** The five largest tool results — where a window usually goes. */
   heaviest: { name: string; tokens: number }[];
+  /**
+   * What two identical requests settled about this model's endpoint.
+   *
+   * `null` until somebody runs the check in settings. It is on this
+   * screen because this screen says what the conversation costs, and
+   * whether the prefix behind it is charged at full price is the
+   * largest term in that.
+   */
+  cacheVerdict: CacheAnswer | null;
+  /** Unix ms. `null` where the verdict predates this being stored. */
+  cacheCheckedAt: number | null;
 }
+
+/**
+ * What an endpoint does about caching, in one word.
+ *
+ * Three, because the third is real: `unreported` is an endpoint that
+ * may be caching perfectly and does not say. Drawn as its own answer,
+ * never as `cold` — one sends somebody to fix a configuration that is
+ * fine, and the other to look for a prefix that is not broken.
+ */
+export type CacheAnswer = "caching" | "cold" | "unreported";
 
 /** What one real call to the tool picker did. */
 export interface RouterCheck {
