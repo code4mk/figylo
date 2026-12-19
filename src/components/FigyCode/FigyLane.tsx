@@ -57,7 +57,7 @@ import { ModelBar, PlanBar, Transcript, useModelChange } from "./FigyBlocks";
 import { openTarget } from "../../services/figycode-open";
 import { emitToSelf } from "../../services/windows";
 import { PromptCard, PromptDetails } from "./FigyPrompt";
-import { escapeMeans } from "../../services/figycode-session";
+import { escapeMeans, messageHitRate } from "../../services/figycode-session";
 import { hasDetails } from "../../services/figycode-proposal";
 import { Composer, CompletionPopup, RunningLine } from "./FigyComposer";
 import { Background } from "./FigyBackground";
@@ -69,7 +69,7 @@ import {
   Welcome,
 } from "./FigyScreens";
 import { SettingsDialog } from "./FigySettings";
-import { ModelPicker } from "./FigyModelPicker";
+import { ModelPicker, modelName } from "./FigyModelPicker";
 import { AGENT_NAME, SYSTEM_PROMPT } from "../../services/figycode-prompt";
 import { ContextDialog } from "./FigyContext";
 import { CompactDialog } from "./FigyCompact";
@@ -987,14 +987,12 @@ export const FigyLane = forwardRef<FigyLaneHandle, FigyLaneProps>(function FigyL
             /* A compaction has neither: see `RunningLine`. The two
                together are what makes this a turn. */
             elapsed={session.running ? formatElapsed(elapsed) : undefined}
-            /* The provider's figure once it lands, the rough one until
-               then — a meter that reads zero while text is pouring in is
-               worse than an estimate. */
-            tokens={
-              session.running
-                ? formatTokens(session.usage?.output ?? session.streamed / 4)
-                : undefined
-            }
+            /* Measured where it has been measured, estimated for
+               whatever has streamed since, and for the whole message
+               rather than its last step. `??` used to make the last
+               step's figure stick the moment one arrived, so the meter
+               froze at the end of step one and never moved again. */
+            tokens={session.running ? formatTokens(session.liveTokens) : undefined}
           />
         )}
 
@@ -1039,7 +1037,28 @@ export const FigyLane = forwardRef<FigyLaneHandle, FigyLaneProps>(function FigyL
             <ModelPicker
               models={status.models}
               active={status.active}
-              onPick={(id) => saveSettings(settingsFrom(status, { active: id }), true)}
+              onPick={(id) => {
+                /*
+                  Said once, and only mid-conversation.
+
+                  A cache is keyed to the model that filled it, so the
+                  prefix this conversation has been paying a tenth for
+                  does not come with it: the next message buys the
+                  whole thing again at the new model's price. Worth a
+                  line, because the switch looks free and the bill for
+                  it arrives one message later.
+                */
+                const was = status.models.find((m) => m.id === status.active);
+                const now = status.models.find((m) => m.id === id);
+                if (session.blocks.length > 0 && was && now && was.id !== now.id) {
+                  notice({
+                    tone: "info",
+                    title: `${modelName(now)} takes over from ${modelName(was)}`,
+                    body: "This conversation's cached prefix stays with the old model, so your next message pays for the whole conversation again. A new conversation starts clean either way.",
+                  });
+                }
+                saveSettings(settingsFrom(status, { active: id }), true);
+              }}
               onManage={() => show("settings")}
             />
           }
@@ -1125,9 +1144,32 @@ export const FigyLane = forwardRef<FigyLaneHandle, FigyLaneProps>(function FigyL
         <button
           className="figy-status-right shrink-0"
           onClick={() => show("usage")}
-          title="This session's tokens and spend"
+          title={
+            session.usage?.estimated
+              ? "This endpoint reported no usage — these figures were worked out"
+              : "This session's tokens and spend"
+          }
         >
-          {session.usage ? `cache ${session.usage.hitRate}% · ` : ""}
+          {/*
+            `—`, not `0%`, when nothing could be read.
+
+            `cache 0%` is a claim: the prefix is being invalidated every
+            turn, go and find what is rewriting it. An endpoint that
+            reports its cache under a name the parser does not know
+            would make that claim falsely, and it is an afternoon's
+            search for a fault that is not there.
+          */}
+          {/*
+            And the message's rate, not the last step's. A single step
+            is a sample of one: the first round trip of a message has
+            little to hit and reads low, every one after it reads high,
+            and a chip that flickered between them said nothing about
+            either.
+          */}
+          {session.usage ? `cache ${messageHitRate(session) ?? "—"}${
+            messageHitRate(session) === null ? "" : "%"
+          } · ` : ""}
+          {session.usage?.estimated ? "~" : ""}
           {formatCost(session.spent)}
         </button>
 

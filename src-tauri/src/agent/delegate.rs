@@ -49,7 +49,7 @@ use crate::agent::ledger::{Ledger, Price, Surface};
 use crate::agent::message::ToolCall;
 use crate::agent::policy::Mode;
 use crate::agent::provider::Provider;
-use crate::agent::session::{BoxFuture, Approver, Pick, Picker, Session, SessionConfig, Turn};
+use crate::agent::session::{BoxFuture, Approver, Pick, Picker, Session, SessionConfig, Turn, TurnEvent};
 use crate::agent::tools::{self, ToolContext};
 
 /// Short, because nothing can interrupt it.
@@ -70,7 +70,11 @@ pub struct Outcome {
 /// scripted one rather than a provider.
 pub trait Delegate: Send + Sync {
     /// Blocking: tools are dispatched on a blocking thread.
-    fn run(&self, prompt: &str) -> Result<Outcome, String>;
+    ///
+    /// `watcher` is where the running totals go. The caller has one
+    /// because the tool it is running in has a row on screen; a
+    /// sub-agent run without one simply reports to nobody.
+    fn run(&self, prompt: &str, watcher: Option<&dyn tools::Progress>) -> Result<Outcome, String>;
 }
 
 /// The preamble a sub-agent is given.
@@ -183,7 +187,7 @@ impl<P: Provider> SubAgent<P> {
 }
 
 impl<P: Provider> Delegate for SubAgent<P> {
-    fn run(&self, prompt: &str) -> Result<Outcome, String> {
+    fn run(&self, prompt: &str, watcher: Option<&dyn tools::Progress>) -> Result<Outcome, String> {
         let mut session = Session::new(
             SessionConfig {
                 session_id: self.session_id.clone(),
@@ -224,32 +228,87 @@ impl<P: Provider> Delegate for SubAgent<P> {
         }
 
         /*
-          The events go nowhere.
+          The events are read for their numbers and thrown away.
 
-          A sub-agent's tool calls interleaved into the parent's
-          transcript would read as the parent doing them, which is the
-          one thing this is not. What the window sees is the row for the
-          `task` call itself, open to its answer.
+          A sub-agent's text and tool calls interleaved into the
+          parent's transcript would read as the parent doing them,
+          which is the one thing this is not. What the window sees is
+          the row for the `task` call itself, open to its answer.
+
+          Its *spending* is a different matter and does cross: it is
+          the parent's money, it counts against the parent's ceiling,
+          and without it the meter sat frozen for the length of the
+          most expensive call the agent can make. The channel used to
+          be dropped on the floor, so the numbers were thrown out with
+          the messages for want of anywhere to put them.
         */
-        let (events, _dropped) = tokio::sync::mpsc::unbounded_channel();
+        let (events, mut watched) = tokio::sync::mpsc::unbounded_channel();
         let (_never, cancel) = oneshot::channel();
 
-        let result = self.handle.block_on(session.send(
-            prompt,
-            // A sub-agent is handed a question, never a picture: what
-            // it reads is thrown away, and an image that reached it
-            // would be paid for and then discarded unseen.
-            Vec::new(),
-            Turn {
-                provider: self.provider.as_ref(),
-                picker: &ReadOnly,
-                approver: &NobodyHome,
-                ctx: &ctx,
-                ledger: self.ledger.as_deref(),
-            },
-            events,
-            cancel,
-        ));
+        let result = {
+            let send = session.send(
+                prompt,
+                // A sub-agent is handed a question, never a picture: what
+                // it reads is thrown away, and an image that reached it
+                // would be paid for and then discarded unseen.
+                Vec::new(),
+                Turn {
+                    provider: self.provider.as_ref(),
+                    picker: &ReadOnly,
+                    approver: &NobodyHome,
+                    ctx: &ctx,
+                    ledger: self.ledger.as_deref(),
+                },
+                events,
+                cancel,
+            );
+            tokio::pin!(send);
+
+            /*
+              Drained alongside the conversation rather than after it.
+
+              After it would be a report that arrives once there is
+              nothing left to report — and the whole complaint this
+              answers is a meter that only moves when the work is
+              already over. The loop ends with `send`, so whatever is
+              still queued is dropped: the figures are cumulative, so
+              the last one through is the only one that would have
+              been missed, and the tool's own result carries the final
+              total anyway.
+            */
+            self.handle.block_on(async {
+                let mut steps = 0;
+                let mut report = |event| {
+                    if let TurnEvent::Turn { message, .. } = event {
+                        steps += 1;
+                        if let Some(watcher) = watcher {
+                            watcher.spent(steps, message.output, message.cost_usd);
+                        }
+                    }
+                };
+
+                let outcome = loop {
+                    tokio::select! {
+                        outcome = &mut send => break outcome,
+                        Some(event) = watched.recv() => report(event),
+                    }
+                };
+
+                /*
+                  And whatever is still queued.
+
+                  The loop reports as the work happens, which is the
+                  point of it — but it only gets to look at the
+                  channel when the conversation gives it the chance,
+                  and a request that returns without ever yielding
+                  gives it none. The figures are owed either way.
+                */
+                while let Ok(event) = watched.try_recv() {
+                    report(event);
+                }
+                outcome
+            })
+        };
         result?;
 
         let answer = session
@@ -282,6 +341,7 @@ impl<P: Provider> Delegate for SubAgent<P> {
 mod tests {
     use super::*;
     use crate::agent::message::Usage;
+    use serde_json::json;
     use crate::agent::provider::{Completion, StreamEvent, TurnRequest};
     use std::sync::Mutex;
     use tokio::sync::mpsc::UnboundedSender;
@@ -317,7 +377,7 @@ mod tests {
         Completion {
             content: text.into(),
             tool_calls: Vec::new(),
-            usage: Usage { input: 4000, output: 100, cached: 0 },
+            usage: Some(Usage { input: 4000, output: 100, cached: Some(0), write: None }),
             finish_reason: "stop".into(),
         }
     }
@@ -339,7 +399,15 @@ mod tests {
         agent: SubAgent<Scripted>,
         prompt: &'static str,
     ) -> Result<Outcome, String> {
-        tokio::task::spawn_blocking(move || agent.run(prompt))
+        watched_on_a_blocking_thread(agent, prompt, None).await
+    }
+
+    async fn watched_on_a_blocking_thread(
+        agent: SubAgent<Scripted>,
+        prompt: &'static str,
+        watcher: Option<Arc<dyn tools::Progress>>,
+    ) -> Result<Outcome, String> {
+        tokio::task::spawn_blocking(move || agent.run(prompt, watcher.as_deref()))
             .await
             .unwrap()
     }
@@ -358,6 +426,120 @@ mod tests {
         assert!(
             outcome.cost_usd > 0.0,
             "it reaches the parent's budget as the tool's own charge"
+        );
+    }
+
+    /// Everything the watcher was told, in order.
+    #[derive(Default)]
+    struct Watcher {
+        lines: Mutex<Vec<String>>,
+        spent: Mutex<Vec<(u32, u32, f64)>>,
+    }
+
+    impl tools::Progress for Watcher {
+        fn line(&self, text: &str) {
+            self.lines.lock().unwrap().push(text.to_string());
+        }
+
+        fn spent(&self, steps: u32, output: u32, cost_usd: f64) {
+            self.spent.lock().unwrap().push((steps, output, cost_usd));
+        }
+    }
+
+    fn asked(call: &str, args: Value) -> Completion {
+        Completion {
+            content: String::new(),
+            tool_calls: vec![ToolCall {
+                id: format!("call_{call}"),
+                name: call.into(),
+                arguments: args.to_string(),
+            }],
+            usage: Some(Usage { input: 4000, output: 100, cached: Some(0), write: None }),
+            finish_reason: "tool_calls".into(),
+        }
+    }
+
+    /*
+      The meter used to sit still for the length of the most expensive
+      call the agent can make.
+
+      A sub-agent is a whole conversation inside one tool call, and its
+      events were sent to a channel that was dropped on the floor — so
+      its spending went out with its messages, for want of anywhere to
+      put it. Twelve round trips could go by with nothing on screen
+      moving but the clock.
+    */
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_sub_agent_reports_what_it_is_spending_while_it_spends_it() {
+        let provider = Arc::new(Scripted {
+            answers: Mutex::new(vec![
+                asked("ls", json!({ "path": "." })),
+                asked("ls", json!({ "path": "src" })),
+                said("`src/net/api.rs:88` ignores the timeout."),
+            ]),
+            tools: Mutex::new(Vec::new()),
+        });
+        let watcher = Arc::new(Watcher::default());
+
+        let outcome = watched_on_a_blocking_thread(
+            sub(Arc::clone(&provider)),
+            "where are retries?",
+            Some(Arc::clone(&watcher) as Arc<dyn tools::Progress>),
+        )
+        .await
+        .unwrap();
+
+        let reported = watcher.spent.lock().unwrap().clone();
+        assert_eq!(reported.len(), 3, "once per round trip, not once at the end");
+        assert_eq!(
+            reported.iter().map(|(steps, ..)| *steps).collect::<Vec<_>>(),
+            vec![1, 2, 3]
+        );
+        for pair in reported.windows(2) {
+            assert!(
+                pair[1].1 >= pair[0].1 && pair[1].2 >= pair[0].2,
+                "running totals, which only run forwards: {:?} then {:?}",
+                pair[0],
+                pair[1]
+            );
+        }
+        let (_, _, last) = *reported.last().unwrap();
+        assert!(
+            (last - outcome.cost_usd).abs() < 1e-9,
+            "and what was watched is what the parent is charged"
+        );
+    }
+
+    /*
+      The firewall is the whole point of the thing, and a channel that
+      now carries something is exactly where it would be breached.
+    */
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_numbers_cross_and_nothing_it_read_or_said_does() {
+        let provider = Arc::new(Scripted {
+            answers: Mutex::new(vec![
+                asked("ls", json!({ "path": "." })),
+                said("a sentence the parent should never be handed verbatim"),
+            ]),
+            tools: Mutex::new(Vec::new()),
+        });
+        let watcher = Arc::new(Watcher::default());
+
+        watched_on_a_blocking_thread(
+            sub(Arc::clone(&provider)),
+            "have a look",
+            Some(Arc::clone(&watcher) as Arc<dyn tools::Progress>),
+        )
+        .await
+        .unwrap();
+
+        assert!(
+            watcher.lines.lock().unwrap().is_empty(),
+            "not one line of its conversation reached the parent's transcript"
+        );
+        assert!(
+            !watcher.spent.lock().unwrap().is_empty(),
+            "while the figures did"
         );
     }
 

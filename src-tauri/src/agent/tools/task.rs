@@ -67,7 +67,12 @@ impl Tool for Task {
             ));
         }
 
-        let outcome = delegate.run(&prompt)?;
+        /*
+          The row this call is drawn on is where the sub-agent's
+          running totals go. It is the only place they make sense: the
+          conversation they come from has no rows of its own.
+        */
+        let outcome = delegate.run(&prompt, ctx.progress.as_deref())?;
 
         /*
           `costUsd` is the hook `session.rs` already reads for Exa.
@@ -134,7 +139,11 @@ mod tests {
     }
 
     impl Delegate for Scripted {
-        fn run(&self, prompt: &str) -> Result<Outcome, String> {
+        fn run(
+            &self,
+            prompt: &str,
+            _watcher: Option<&dyn crate::agent::tools::Progress>,
+        ) -> Result<Outcome, String> {
             *self.seen.lock().unwrap() = Some(prompt.to_string());
             Ok(Outcome {
                 answer: self.answer.clone(),

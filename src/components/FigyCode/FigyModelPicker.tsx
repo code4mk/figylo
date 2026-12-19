@@ -57,7 +57,7 @@ function host(url: string): string {
   }
 }
 
-function name(model: ProviderModel): string {
+export function modelName(model: ProviderModel): string {
   return model.label.trim() || model.model || "Untitled model";
 }
 
@@ -216,11 +216,11 @@ export function ModelPicker({
         type="button"
         className={`figy-picker-button ${open ? "on" : ""} ${chosen ? "" : "warn"}`}
         onClick={() => (usable.length > 0 ? setOpen((o) => !o) : onManage())}
-        title={chosen ? `${name(chosen)} · ${host(chosen.baseUrl)}` : "No model is set up"}
+        title={chosen ? `${modelName(chosen)} · ${host(chosen.baseUrl)}` : "No model is set up"}
         aria-haspopup="listbox"
         aria-expanded={open}
       >
-        <span className="truncate">{chosen ? name(chosen) : "set up a model"}</span>
+        <span className="truncate">{chosen ? modelName(chosen) : "set up a model"}</span>
         <ChevronDown size={10} className="figy-picker-caret shrink-0" />
       </button>
 
@@ -260,7 +260,7 @@ export function ModelPicker({
                   {model.id === chosen?.id ? <Check size={11} /> : null}
                 </span>
                 <span className="figy-picker-text">
-                  <span className="figy-picker-name">{name(model)}</span>
+                  <span className="figy-picker-name">{modelName(model)}</span>
                   <span className="figy-picker-meta">
                     {[host(model.baseUrl), price(model)].filter(Boolean).join(" · ")}
                   </span>

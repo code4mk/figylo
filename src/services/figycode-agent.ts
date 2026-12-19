@@ -58,6 +58,20 @@ export interface ToolInfo {
 }
 
 /**
+ * What a stretch of work has come to, while it is still coming to it.
+ *
+ * `cached` is `null` until something reports one, and stays `null` for
+ * a whole message if nothing ever does: a message half of whose steps
+ * reported a cache count did not cache half as well.
+ */
+export interface Spend {
+  input: number;
+  cached: number | null;
+  output: number;
+  costUsd: number;
+}
+
+/**
  * One thing that happened during a turn.
  *
  * A discriminated union on `kind`, mirroring `TurnEvent` in
@@ -149,6 +163,16 @@ export type TurnEvent =
    * watching a two-minute build.
    */
   | { kind: "toolProgress"; id: string; line: string }
+  /**
+   * What a sub-agent has spent so far, as the call it is running in.
+   *
+   * Running totals, never increments — see `TurnEvent::Delegated`.
+   * Only the numbers cross the firewall: a sub-agent's reading must
+   * not reach the parent's context and its tool calls must not be
+   * drawn as the parent's own work, but what it spends is the
+   * parent's money and counts against the parent's ceiling.
+   */
+  | { kind: "delegated"; id: string; steps: number; output: number; costUsd: number }
   | { kind: "toolFailed"; id: string; name: string; error: string }
   | { kind: "toolRefused"; id: string; name: string; reason: string }
   | {
@@ -171,10 +195,33 @@ export type TurnEvent =
   | {
       kind: "turn";
       input: number;
-      cached: number;
+      /**
+       * `null` where the endpoint reported a cache in words the parser
+       * does not read — which is drawn as `—`, never as `0`.
+       */
+      cached: number | null;
       output: number;
       costUsd: number;
-      hitRate: number;
+      /**
+       * Everything this **message** has cost so far.
+       *
+       * Sent whole rather than summed here. The event fires once per
+       * round trip, so a message with twelve tool steps sends a dozen,
+       * and a window that adds them up is a window that is wrong for
+       * the rest of the session if it ever misses one.
+       */
+      message: Spend;
+      /** The session's spend, asides included. */
+      spent: number;
+      hitRate: number | null;
+      /**
+       * Whether these numbers were measured or worked out.
+       *
+       * The endpoint sent no usage block, so the tokens were charged and
+       * nobody counted them. Showing the figure is fine; showing it as a
+       * reading is not.
+       */
+      estimated: boolean;
       /** How full the window is, when its size is configured. */
       contextPercent: number | null;
     }
@@ -264,6 +311,15 @@ export interface ProviderModel {
    * attached a screenshot and typed a question. Off by default.
    */
   vision?: boolean;
+  /**
+   * Whether to name this conversation in the request, so an endpoint
+   * with many machines can route it back to the one holding its cache.
+   *
+   * Off by default: it is an extra field in the body, and a strict
+   * gateway answers one it does not know with a 400. Worth turning on
+   * for the big hosted endpoints and nothing else.
+   */
+  promptCacheKey?: boolean;
 }
 
 export interface AgentSettings {
@@ -308,17 +364,67 @@ export interface AgentSettings {
   exaKey?: string;
 }
 
+/** What one kind of request that is not a turn cost this session. */
+export interface Aside {
+  kind: "summarise" | "name";
+  /** `Summarising`, `Naming` — written by the backend, shown as given. */
+  label: string;
+  requests: number;
+  costUsd: number;
+}
+
 export interface Totals {
+  /** **Turns only.** Every per-turn figure divides by this. */
   turns: number;
   input: number;
   cached: number;
   output: number;
+  /** Turns and asides together — the whole session's model spend. */
   costUsd: number;
   /** Spent by the tools rather than the model — Exa, so far. */
   toolCostUsd: number;
-  /** 0–100. Below ~70 over a long session is a bug, not a tuning opportunity. */
-  hitRate: number;
+  /**
+   * 0–100. Below ~70 over a long session is a bug, not a tuning opportunity.
+   *
+   * `null` where no turn reported a cache count the parser reads, which is
+   * a different thing from 0 and has to read differently: 0 is the
+   * signature of a prefix being invalidated, and sending somebody to look
+   * for that when the real answer is "we could not tell" wastes the
+   * afternoon the figure was supposed to save.
+   */
+  hitRate: number | null;
+  /**
+   * Turns whose numbers were worked out rather than measured. Any at all
+   * means every figure here is a floor.
+   */
+  estimatedTurns: number;
+  /**
+   * Model requests that were not turns — summarising, naming.
+   *
+   * Beside the turns rather than inside them, because the question they
+   * answer is *what is the agent spending money on that nobody asked
+   * for*, and a number already folded into another cannot answer it.
+   * Empty where none happened, so a short conversation says nothing
+   * about summarising rather than a reassuring `$0.00`.
+   */
+  asides: Aside[];
   largestToolResult: number;
+  /**
+   * Input tokens paid for at the write rate rather than the read one.
+   *
+   * Zero until something asks for a cache to be written. Once something
+   * does, this against `cached` is the only way to tell a cache that is
+   * saving money from one that is writing pages nobody reads back.
+   */
+  cacheWrite: number;
+  /**
+   * Requests that carried a tool schema the one before them did not.
+   *
+   * One or two in a session is the design — the model needed a tool it
+   * had not been given. A count near `turns` is the prefix being written
+   * again every message.
+   */
+  prefixRewrites: number;
 }
 
 /** Every tool the model will be offered, in prefix order. */
@@ -615,7 +721,28 @@ export interface ContextBreakdown {
   picker: string | null;
   /** The five largest tool results — where a window usually goes. */
   heaviest: { name: string; tokens: number }[];
+  /**
+   * What two identical requests settled about this model's endpoint.
+   *
+   * `null` until somebody runs the check in settings. It is on this
+   * screen because this screen says what the conversation costs, and
+   * whether the prefix behind it is charged at full price is the
+   * largest term in that.
+   */
+  cacheVerdict: CacheAnswer | null;
+  /** Unix ms. `null` where the verdict predates this being stored. */
+  cacheCheckedAt: number | null;
 }
+
+/**
+ * What an endpoint does about caching, in one word.
+ *
+ * Three, because the third is real: `unreported` is an endpoint that
+ * may be caching perfectly and does not say. Drawn as its own answer,
+ * never as `cold` — one sends somebody to fix a configuration that is
+ * fine, and the other to look for a prefix that is not broken.
+ */
+export type CacheAnswer = "caching" | "cold" | "unreported";
 
 /** What one real call to the tool picker did. */
 export interface RouterCheck {
@@ -637,6 +764,41 @@ export interface RouterCheck {
  */
 export function agentTestRouter(lane: Lane): Promise<RouterCheck> {
   return invoke<RouterCheck>("agent_test_router", { lane });
+}
+
+/** What two identical requests revealed about an endpoint. */
+export interface CacheCheck {
+  /** The second request was charged at a cache rate. The only good news here. */
+  caching: boolean;
+  /**
+   * The endpoint said nothing about a cache either way.
+   *
+   * Apart from `caching: false`, and the distinction is the point:
+   * this one may be caching perfectly, and nobody can tell from here.
+   */
+  unreported: boolean;
+  prefixTokens: number;
+  input: number;
+  cached: number | null;
+  hitRate: number | null;
+  costUsd: number;
+  error: string | null;
+}
+
+/**
+ * Sends one model the same long prefix twice and reports what the
+ * second was charged.
+ *
+ * Automatic caching is a discount applied silently, so an endpoint
+ * that applies none behaves exactly like one that applies a great
+ * deal — until the bill arrives a month later. Two requests on
+ * purpose is the only way to tell.
+ *
+ * By model id rather than for the session: the question is about an
+ * endpoint, and the one being configured is rarely the one in use.
+ */
+export function agentTestCache(modelId: string): Promise<CacheCheck> {
+  return invoke<CacheCheck>("agent_test_cache", { modelId });
 }
 
 /** `null` when this folder has no conversation yet. */

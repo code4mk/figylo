@@ -14303,6 +14303,26 @@ body > .cm-api-completions .cm-completionDetail {
   color: var(--figy-del);
 }
 
+/* What the result costs on every later turn.
+
+   Quieter than the row's own count, because it answers a question
+   nobody is asking in the moment and every question about the bill
+   afterwards. Tabular figures so a column of them lines up. */
+.figy-tool-tokens {
+  flex: none;
+  color: var(--ft-text-faint, var(--ft-text-muted));
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* With nothing after it, it does the pushing; with a count after it,
+   the count's own auto margin does, and two would split the gap and
+   strand this one in the middle of the row. */
+.figy-tool-tokens:last-child {
+  margin-left: auto;
+}
+
 /* What opening the row would show, beside the triangle that opens it. A
    bare caret is an affordance with no promise attached. */
 .figy-tool-size {
@@ -14670,7 +14690,8 @@ body > .cm-api-completions .cm-completionDetail {
   characters of it.
 */
 @container transcript (max-width: 340px) {
-  .figy-tool-scale .figy-tool-size {
+  .figy-tool-scale .figy-tool-size,
+  .figy-tool-tokens {
     display: none;
   }
 

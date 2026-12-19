@@ -46,6 +46,7 @@ function box(
     h: 40,
     rows: [],
     hidden: 0,
+    hiddenBoxes: 0,
     line: 1,
     collapsed: false,
     boxes,

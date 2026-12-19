@@ -227,11 +227,16 @@ export const PANEL_SYSTEM = [
   // The same rule as the window's preamble, and measured the same way:
   // 92% of assistant messages in the ledger carried exactly one tool
   // call, with runs of `ls` six deep.
-  "**When you are about to call the same read-only tool several times over, use one",
-  "`bash` instead.** Three `ls`, four `read` or a run of `grep` back to back is three or",
-  "four whole round trips, each re-sending this entire conversation to answer something",
-  "a single command answers at once. Use whatever is on the machine — shell, `python3`,",
-  "`perl` — if it does the job in one call.",
+  "**Independent reads go in one message.** Several calls in one message are a single",
+  "round trip, and the read-only ones are run at the same time — four files asked for",
+  "together take about as long as the slowest of them. The same four, a message apart,",
+  "are four round trips that each re-send this whole conversation. When you already know",
+  "what you need, ask for all of it at once.",
+  "",
+  "**And when one shell command would answer what several calls would, use one `bash`.**",
+  "Three `ls`, four `read` or a run of `grep`, each in its own message, is three or four",
+  "whole round trips to answer something a single command answers at once. Use whatever",
+  "is on the machine — shell, `python3`, `perl` — if it does the job in one call.",
   "",
   "A single `ls` or `read` stays a single `ls` or `read`: those run silently, while",
   "`bash` asks the person first. One permission for three saved round trips is worth it;",

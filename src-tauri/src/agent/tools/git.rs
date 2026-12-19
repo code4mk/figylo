@@ -65,10 +65,9 @@ impl Tool for Status {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "git_status",
-            description: "The branch, how far ahead or behind it is, and every file that \
-                has changed — staged and unstaged, in `git status --short` notation. Use \
-                it before committing, and to find what you have already changed in this \
-                session.",
+            description: "Branch, how far ahead or behind, and every changed file, \
+                staged and unstaged, in `git status --short` notation. Use it before \
+                committing.",
             parameters: json!({
                 "type": "object",
                 "properties": {},
@@ -180,9 +179,8 @@ impl Tool for Diff {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "git_diff",
-            description: "What changed in the working tree, as a unified diff. Give a path \
-                for one file, or leave it out for everything. Use it to see what you have \
-                done so far, or what somebody else did before you edit over it.",
+            description: "A unified diff of the working tree. Use it to see your own \
+                work so far, or somebody else's before you edit over it.",
             parameters: json!({
                 "type": "object",
                 "properties": {
@@ -305,9 +303,9 @@ impl Tool for Log {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "git_log",
-            description: "Recent commits: short sha, author, date and subject. Useful for \
-                the conventions of this repository — how messages are written here, and \
-                what has been happening in the code you are about to change.",
+            description: "Recent commits: short sha, author, date, subject. Read it for \
+                how messages are written here, and what has lately touched the code you \
+                are about to change.",
             parameters: json!({
                 "type": "object",
                 "properties": {
@@ -392,10 +390,9 @@ impl Tool for Blame {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "git_blame",
-            description: "Who last changed a line, when, and in which commit. The answer \
-                to “why is this line like this” — the commit subject is usually the whole \
-                explanation, and it is cheaper than reading the surrounding code and \
-                guessing.",
+            description: "Who last changed a line, when, and in which commit — usually \
+                the whole answer to “why is this line like this”, and cheaper than \
+                reading around it and guessing.",
             parameters: json!({
                 "type": "object",
                 "properties": {
@@ -506,10 +503,9 @@ impl Tool for Show {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "git_show",
-            description: "One commit in full: its message, including the body, and the \
-                files it touched with their line counts. Read a few before writing a \
-                commit message, since `git_log` shows only subjects — the style of a \
-                repository is mostly in the part it does not show.",
+            description: "One commit in full: the message with its body, and the files \
+                touched with line counts. Read a few before writing a commit message — \
+                `git_log` shows only subjects, and the style is mostly in the body.",
             parameters: json!({
                 "type": "object",
                 "properties": {
@@ -601,10 +597,9 @@ impl Tool for Commit {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "git_commit",
-            description: "Stage the given files and commit them. Without `paths` it \
-                commits everything that has changed. Write it in the style of this \
-                repository's own history — run `git_log` first if you have not. This \
-                does not push.",
+            description: "Stage the given files and commit them. Without `paths`, \
+                everything that has changed. Write it in the style of this repository's \
+                own history — run `git_log` first if you have not. Does not push.",
             parameters: json!({
                 "type": "object",
                 "properties": {
@@ -618,10 +613,10 @@ impl Tool for Commit {
                         "type": "string",
                         "description":
                             "Why, in prose, wrapped at about 72 columns. Expected for \
-                             anything but a trivial change: the subject says what the \
-                             commit does and the diff says how, so this is the only \
-                             place the reason survives. Omit it for a typo fix, not \
-                             because the change was obvious while you were making it."
+                             anything but a trivial change: the subject and the diff \
+                             already say what and how, so this is the only place the \
+                             reason survives. Omit it for a typo fix, not because the \
+                             change felt obvious while you were making it."
                     },
                     "paths": {
                         "type": "array",

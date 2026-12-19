@@ -96,4 +96,48 @@ test("the prompt is still frozen — nothing volatile in it", () => {
   assert.equal(SYSTEM_PROMPT, SYSTEM_PROMPT, "the prompt is a constant, not a builder");
 });
 
+test("the prompt asks for independent reads together, in one message", () => {
+  /*
+    The half of the saving the model has to ask for.
+
+    `session.rs::batches` runs a run of read-only calls in one message
+    at the same time, so four files asked for together cost one round
+    trip and about as long as the slowest of them. None of that happens
+    unless the model puts them in one message — and measured over the
+    ledger, 92% of assistant messages carried exactly one call.
+
+    The `bash` advice beside it stays, for the case where one shell
+    command genuinely answers what several calls would. What it may no
+    longer say is that several calls *in one message* are several round
+    trips, because they are not.
+  */
+  assert.match(SYSTEM_PROMPT, /Independent reads go in one message/);
+  assert.match(SYSTEM_PROMPT, /run at the same time/);
+  assert.match(SYSTEM_PROMPT, /each in its own message, is three or four/);
+});
+
+/*
+  The ceiling.
+
+  This preamble is the first thing in every request of every
+  conversation, so a paragraph added here is paid for on every turn
+  the user ever takes — and it is the part of the prefix a cache keeps,
+  which is the other reason it must not drift: a change here is a cache
+  miss for every conversation in flight.
+
+  The number is a measurement, not a target. Raise it deliberately when
+  a paragraph earns its place, and say in the commit what it bought.
+*/
+const PREAMBLE_CEILING = 1050;
+
+test("the preamble has not quietly grown", () => {
+  const tokens = Math.round(SYSTEM_PROMPT.length / 4);
+  assert.ok(
+    tokens <= PREAMBLE_CEILING,
+    `the preamble is about ${tokens} tokens, past the ${PREAMBLE_CEILING} recorded. ` +
+      "Every conversation pays this on every turn: either take something out, or " +
+      "raise the ceiling on purpose and say what the addition bought.",
+  );
+});
+
 process.exit(failures ? 1 : 0);

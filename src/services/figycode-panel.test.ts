@@ -202,10 +202,23 @@ test("the preamble says to collapse a run of the same read into one bash", () =>
     "use bash" would buy one permission dialog per single read and
     break exploration in Plan mode entirely.
   */
-  assert.match(PANEL_SYSTEM, /same read-only tool several times over, use one/);
+  assert.match(PANEL_SYSTEM, /one shell command would answer what several calls would/);
   assert.match(PANEL_SYSTEM, /round trips/);
   assert.match(PANEL_SYSTEM, /stays a single `ls` or `read`/);
   assert.match(PANEL_SYSTEM, /Plan mode `bash` is refused/);
+});
+
+test("the panel's preamble asks for independent reads together, in one message", () => {
+  /*
+    The same paragraph as the window's, because the loop under both is
+    the same loop: `session.rs::batches` runs a run of read-only calls
+    in one message at the same time. Both preambles or neither — a
+    saving one surface asks for and the other does not is a saving
+    nobody can measure.
+  */
+  assert.match(PANEL_SYSTEM, /Independent reads go in one message/);
+  assert.match(PANEL_SYSTEM, /run at the same time/);
+  assert.match(PANEL_SYSTEM, /each in its own message, is three or four/);
 });
 
 test("the preamble is the panel's own", () => {
@@ -285,6 +298,21 @@ test("no key is ever written back", () => {
   });
   assert.ok(!("exaKey" in next), "the Exa key is not part of a save");
   assert.ok(!("routerKey" in next), "nor the router's");
+});
+
+/*
+  The same ceiling, for the panel's own preamble. Its conversations are
+  short, which makes the preamble a *larger* share of what each one
+  costs rather than a smaller one.
+*/
+const PANEL_CEILING = 950;
+
+test("the panel's preamble has not quietly grown", () => {
+  const tokens = Math.round(PANEL_SYSTEM.length / 4);
+  assert.ok(
+    tokens <= PANEL_CEILING,
+    `the panel preamble is about ${tokens} tokens, past the ${PANEL_CEILING} recorded.`,
+  );
 });
 
 process.exit(failures ? 1 : 0);

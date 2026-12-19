@@ -12,7 +12,7 @@
  * built the prototype first.
  */
 
-import type { PastMessage, TurnEvent } from "./figycode-agent";
+import type { PastMessage, Spend, TurnEvent } from "./figycode-agent";
 import type {
   Block,
   DiffLine,
@@ -107,23 +107,65 @@ export interface SessionState {
   /** The last turn's accounting, for the status bar. */
   usage: {
     input: number;
-    cached: number;
+    /** `null` where the endpoint said something about a cache that the
+     *  parser does not read. Not zero — see `hitRate`. */
+    cached: number | null;
     output: number;
     costUsd: number;
-    hitRate: number;
+    /**
+     * `null` means *nobody could tell*, and is drawn as `—`.
+     *
+     * `0` means *measured, and nothing cached*, which is the signature of
+     * a prefix being invalidated every turn and is worth acting on. The
+     * two must not render the same, or the one that matters is lost in
+     * the one that does not.
+     */
+    hitRate: number | null;
+    /** The endpoint reported no usage, so these were worked out. */
+    estimated: boolean;
     contextPercent: number | null;
+    /**
+     * The same figures for the whole message, across every round trip.
+     *
+     * What anybody watching a turn is actually asking about. The fields
+     * above describe the step that just ended, which on a twelve-step
+     * message is a twelfth of the answer.
+     */
+    message: Spend;
   } | null;
   /** Dollars so far, which is the number worth watching while it climbs. */
   spent: number;
   /**
-   * Characters streamed in this turn.
+   * Characters streamed since the last measurement landed.
    *
-   * The real token count arrives with the provider's usage block, at the
-   * *end* of the turn — so a counter wired to that reads zero for the
-   * forty seconds anybody is watching it. This is the rough one that
-   * moves, and it is replaced by the true figure the moment it lands.
+   * The true count arrives with the provider's usage block at the *end*
+   * of a round trip, so a counter wired only to that reads nothing for
+   * the forty seconds anybody is watching it. This is the rough one
+   * that moves in between, and it goes back to zero each time a real
+   * figure arrives to replace it — otherwise the two would be added
+   * together and the same text counted twice.
    */
   streamed: number;
+  /**
+   * Output tokens for this message, as a meter rather than a record:
+   * measured where it has been measured, estimated for whatever has
+   * streamed since, and never going backwards.
+   *
+   * Never backwards because it is a count of work already done, and
+   * work already done does not become undone. The estimate it replaces
+   * was of the same text, so the honest move where a measurement comes
+   * in lower is to keep the larger figure rather than to take a visible
+   * step back.
+   */
+  liveTokens: number;
+  /**
+   * What each running sub-agent has written, by the call it runs in.
+   *
+   * Kept per call rather than as one number because the figures are
+   * running totals: the latest from a call replaces that call's last,
+   * and adding them up instead would count every round trip again.
+   */
+  delegated: Record<string, number>;
   /**
    * Tool calls since the model last said anything about the plan.
    *
@@ -151,6 +193,8 @@ export function emptySession(): SessionState {
     usage: null,
     spent: 0,
     streamed: 0,
+    liveTokens: 0,
+    delegated: {},
     planAge: 0,
     nextId: 1,
   };
@@ -206,8 +250,61 @@ export function pushUser(
     running: true,
     status: "",
     streamed: 0,
+    liveTokens: 0,
+    delegated: {},
     live: null,
   };
+}
+
+/**
+ * How well the message being worked on is hitting the cache.
+ *
+ * `null` where nothing reported a cache count, which is drawn as `—`
+ * and never as `0%`: `cache 0%` is a claim that the prefix is being
+ * invalidated every turn, and making it falsely costs somebody an
+ * afternoon looking for a fault that is not there.
+ */
+export function messageHitRate(state: SessionState): number | null {
+  const message = state.usage?.message;
+  if (!message || message.cached === null) return null;
+  if (message.input === 0) return 0;
+  return Math.min(100, Math.round((message.cached / message.input) * 100));
+}
+
+/**
+ * Four characters a token — the estimate used everywhere in this app
+ * that has to say something before a real count arrives.
+ */
+const CHARS_A_TOKEN = 4;
+
+/**
+ * Moves the meter by what just streamed.
+ *
+ * The measured part comes from the last usage block, the rest is this
+ * estimate, and the result never goes below where it already stood.
+ * Both streams feed it — prose and tool arguments are both output, and
+ * the model is never more expensive than while it is writing a file
+ * into an argument.
+ */
+function meter(state: SessionState, characters: number): Pick<SessionState, "streamed" | "liveTokens"> {
+  const streamed = state.streamed + characters;
+  return {
+    streamed,
+    liveTokens: Math.max(state.liveTokens, written(state) + Math.round(streamed / CHARS_A_TOKEN)),
+  };
+}
+
+/**
+ * Output measured so far: the message's own, plus whatever its
+ * sub-agents have written.
+ *
+ * Added rather than folded in, because a sub-agent's tokens never
+ * reach the parent's `message` — only its price does, as the tool's
+ * charge. The parent is paying for both, so the meter shows both.
+ */
+function written(state: SessionState): number {
+  const own = state.usage?.message.output ?? 0;
+  return Object.values(state.delegated).reduce((sum, output) => sum + output, own);
 }
 
 /**
@@ -649,16 +746,16 @@ export function applyEvent(
       the stream twice.
     */
     case "text": {
-      const streamed = state.streamed + event.text.length;
+      const metered = meter(state, event.text.length);
       const last = state.blocks[state.blocks.length - 1];
       if (last && last.kind === "assistant") {
         const blocks = [...state.blocks];
         blocks[blocks.length - 1] = { ...last, text: last.text + event.text };
-        return { ...state, blocks, streamed };
+        return { ...state, ...metered, blocks };
       }
       return {
         ...state,
-        streamed,
+        ...metered,
         blocks: [...state.blocks, { id: state.nextId, kind: "assistant", text: event.text }],
         nextId: state.nextId + 1,
       };
@@ -809,6 +906,7 @@ export function applyEvent(
           crashing on: fall back to what the window always did.
         */
         meta: event.headline ?? firstLine(event.text),
+        tokens: event.tokens,
         /*
           The body, so every row can be opened.
 
@@ -909,12 +1007,23 @@ export function applyEvent(
       Only those two. A `grep` pattern or a path is a few characters
       and watching them appear is noise.
     */
-    case "toolArguments":
-      return patchTool(state, event.id, (tool) => {
+    /*
+      Arguments are output too, and the model is never more expensive
+      than while it writes them.
+
+      A step that rewrites a file streams the whole new file as a JSON
+      string and not one character of prose. Counting only `text` left
+      the meter frozen through exactly the steps that cost the most,
+      which is the opposite of what a meter is for.
+    */
+    case "toolArguments": {
+      const metered = meter(state, event.delta.length);
+      return patchTool({ ...state, ...metered }, event.id, (tool) => {
         const json = (tool.args ?? "") + event.delta;
         const writing = partialString(json, "content") ?? partialString(json, "new");
         return { ...tool, args: json, writing: writing ?? tool.writing };
       });
+    }
 
     /*
       A line from a build that is still going.
@@ -931,6 +1040,24 @@ export function applyEvent(
         ...tool,
         live: [...(tool.live ?? []), event.line].slice(-LIVE_LINES),
       }));
+
+    /*
+      A sub-agent spending the parent's money, a round trip at a time.
+
+      Taken, not added: the figures are running totals of a
+      conversation the window cannot see, so the latest is the whole
+      of it. They go into the meter as well as onto the row, because
+      the pause they fill used to be the longest one in a turn with
+      nothing on screen moving but the clock.
+    */
+    case "delegated": {
+      const counted = { ...state, delegated: { ...state.delegated, [event.id]: event.output } };
+      return patchTool(
+        { ...counted, ...meter(counted, 0) },
+        event.id,
+        (tool) => ({ ...tool, rounds: event.steps, wrote: event.output })
+      );
+    }
 
     case "toolFailed":
       return patchTool(state, event.id, (tool) => ({
@@ -1013,13 +1140,18 @@ export function applyEvent(
 
     case "turn":
       /*
-        Summed, not taken.
+        Taken, not summed.
 
-        `TurnEvent::Turn` fires once per model round trip — `record`
-        is called from three places inside the step loop — so a turn
-        with twelve tool steps sends a dozen of these. The session
-        total was already accumulating them; the turn's own share is
-        the same arithmetic one level down.
+        This event fires once per model round trip, so a message with
+        twelve tool steps sends a dozen. Adding them up here worked
+        only as long as every one arrived: the session already does
+        this arithmetic to check its budget, and two accumulators for
+        one quantity is an invitation for them to disagree where it is
+        least noticed.
+
+        `streamed` goes back to zero because the real count for that
+        text has just landed. Keeping it would add the guess to the
+        measurement and count the same words twice.
       */
       return patchTurn({
         ...state,
@@ -1029,10 +1161,17 @@ export function applyEvent(
           output: event.output,
           costUsd: event.costUsd,
           hitRate: event.hitRate,
+          estimated: event.estimated,
           contextPercent: event.contextPercent,
+          message: event.message,
         },
-        spent: state.spent + event.costUsd,
-      }, (turn) => ({ ...turn, costUsd: turn.costUsd + event.costUsd }));
+        spent: event.spent,
+        streamed: 0,
+        liveTokens: Math.max(
+          state.liveTokens,
+          event.message.output + written({ ...state, usage: null })
+        ),
+      }, (turn) => ({ ...turn, costUsd: event.message.costUsd }));
 
     /*
       Summarising is a model call with nothing streaming, so the spinner

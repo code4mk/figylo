@@ -58,8 +58,10 @@
 
 pub mod ask;
 pub mod atlas;
+pub mod cache;
 pub mod code;
 pub mod delegate;
+pub mod files;
 pub mod lane;
 pub mod ledger;
 pub mod message;

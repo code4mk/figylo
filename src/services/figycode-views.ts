@@ -28,6 +28,8 @@
  */
 
 import type {
+  CacheAnswer,
+  CacheCheck,
   CompactionPlan,
   CompactPreview,
   ContextBreakdown,
@@ -228,6 +230,49 @@ export interface ContextView {
  */
 const FLOOR_SHARE = 0.5;
 
+/**
+ * A verdict goes stale, because an endpoint can change its mind.
+ *
+ * Providers turn caching on, change what they charge for a write, and
+ * move a model to different hardware, and none of that announces
+ * itself. A month is long enough that nobody is re-measuring for the
+ * sake of it and short enough that the word on screen is still about
+ * the endpoint somebody is using today.
+ */
+const VERDICT_STALE_AFTER = 30 * 24 * 60 * 60 * 1000;
+
+const VERDICT_WORD: Record<CacheAnswer, string> = {
+  caching: "caching",
+  cold: "not caching",
+  /*
+    Not "unknown", which would read as *we did not look*. The check ran
+    and the endpoint answered; what it did not do is say anything about
+    a cache, and it may be caching perfectly.
+  */
+  unreported: "does not report",
+};
+
+/**
+ * What `/context` says about the endpoint behind this conversation.
+ *
+ * Never measured is its own answer and the commonest one: automatic
+ * caching is a discount applied silently, so an endpoint applying none
+ * looks exactly like one applying a great deal until somebody asks.
+ */
+function cacheVerdictReads(context: ContextBreakdown): string {
+  if (!context.cacheVerdict) return "not measured";
+
+  const word = VERDICT_WORD[context.cacheVerdict];
+  const at = context.cacheCheckedAt;
+  if (at === null) return word;
+
+  // Past the month, the word is reported as what it said then rather
+  // than as what the endpoint does now.
+  return Date.now() - at > VERDICT_STALE_AFTER
+    ? `last said ${word} · ${when(at)}`
+    : `${word} · checked ${when(at)}`;
+}
+
 export function contextView(context: ContextBreakdown): ContextView {
   const raw = CONTEXT_PARTS.map((part) => ({ ...part, tokens: context[part.key] }));
   const estimated = raw.reduce((sum, part) => sum + part.tokens, 0);
@@ -308,6 +353,7 @@ export function contextView(context: ContextBreakdown): ContextView {
         value: context.measured > 0 ? formatTokens(context.measured) : "not yet measured",
       },
       { label: "Model", value: context.model || "none" },
+      { label: "Endpoint cache", value: cacheVerdictReads(context) },
     ],
     caveat:
       context.measured > 0
@@ -527,12 +573,22 @@ export interface UsageView {
     cached: number;
     /** The part of input it had not seen before. */
     fresh: number;
+    /** The part of input it was paid a premium to remember. */
+    cacheWrite: number;
     /** `all` over the turns, for the figure under the headline. */
     perTurn: number;
   };
-  hitRate: number;
+  /** `null` where nothing reported one, which the screen draws as `—`. */
+  hitRate: number | null;
   /** Below about 70 over a long session is a bug, not a tuning chance. */
   healthy: boolean;
+  /**
+   * Turns whose figures were worked out rather than measured.
+   *
+   * Any at all means everything on this screen is a floor, and the
+   * screen says so rather than printing a total that looks exact.
+   */
+  estimatedTurns: number;
   /** Where the tokens went: cached, fresh, written. */
   flow: { key: string; label: string; tokens: number; share: number }[];
   /** The model, the tools, and the total — kept apart on purpose. */
@@ -544,10 +600,27 @@ export interface UsageView {
 }
 
 export function usageView(totals: Totals): UsageView {
-  const fresh = Math.max(0, totals.input - totals.cached);
+  /*
+    Written tokens come out of the fresh ones, not out of thin air.
+
+    They are part of the input, charged at a premium instead of at the
+    plain rate — the same arrangement as the cached ones, pointing the
+    other way. Counted beside `fresh` rather than taken out of it, the
+    screen would add up to more than was sent.
+  */
+  const written = totals.cacheWrite;
+  const fresh = Math.max(0, totals.input - totals.cached - written);
   const all = Math.max(1, totals.input + totals.output);
   const total = totals.costUsd + totals.toolCostUsd;
+  const asideCost = totals.asides.reduce((sum, aside) => sum + aside.costUsd, 0);
   const band = cacheBand(totals.hitRate);
+  /*
+    Only `good` is healthy, and `unknown` is not good.
+
+    Not because it is bad — it may be caching perfectly — but because
+    this flag tints a figure green, and green is a claim. The honest
+    tint for "nobody could tell" is the neutral one.
+  */
   const healthy = band === "good";
 
   const allTokens = totals.input + totals.output;
@@ -562,12 +635,31 @@ export function usageView(totals: Totals): UsageView {
       output: totals.output,
       cached: totals.cached,
       fresh,
+      cacheWrite: written,
       perTurn: totals.turns > 0 ? Math.round(allTokens / totals.turns) : 0,
     },
     hitRate: totals.hitRate,
     healthy,
+    estimatedTurns: totals.estimatedTurns,
     flow: [
       { key: "user", label: "Read from cache", tokens: totals.cached, share: totals.cached / all },
+      /*
+        Only where it happened, like the asides below.
+
+        Nothing asks an endpoint to write a cache yet, so this row would
+        otherwise be a zero on every screen — and a zero in a list of
+        figures reads as a measurement of something, which this is not.
+      */
+      ...(written > 0
+        ? [
+            {
+              key: "cacheWrite",
+              label: "Written to cache",
+              tokens: written,
+              share: written / all,
+            },
+          ]
+        : []),
       { key: "toolResults", label: "Sent fresh", tokens: fresh, share: fresh / all },
       {
         key: "assistant",
@@ -577,7 +669,25 @@ export function usageView(totals: Totals): UsageView {
       },
     ],
     spend: [
-      { key: "model", label: "The model", cost: totals.costUsd },
+      { key: "model", label: "Turns", cost: totals.costUsd - asideCost },
+      /*
+        One line per kind of request nobody asked for.
+
+        Summarising is the one that matters: it fires at 85% of the
+        window, so it carries nearly the whole conversation, and it was
+        folded into "the model" where it could not be told apart from
+        the turns it was paying for. A line of its own is the only way
+        somebody can see that a long session spent a fifth of its money
+        on making itself shorter.
+
+        Absent where it did not happen, rather than a row of zeroes.
+      */
+      ...totals.asides.map((aside) => ({
+        key: aside.kind,
+        label: aside.label,
+        note: aside.requests === 1 ? "one request" : `${aside.requests} requests`,
+        cost: aside.costUsd,
+      })),
       /*
         Kept apart from the model's own cost. Folding them together
         makes a search-heavy session read as an expensive model, which
@@ -599,7 +709,7 @@ export function usageView(totals: Totals): UsageView {
     verdict:
       totals.turns > 2
         ? {
-            value: `${totals.hitRate}%`,
+            value: totals.hitRate === null ? "—" : `${totals.hitRate}%`,
             band,
             healthy,
             headline: CACHE_HEADLINE[band],
@@ -638,7 +748,7 @@ export const USAGE_EMPTY = "Nothing has been sent yet.";
  * Three bands, because three is what the advice splits into. A fourth
  * would be a shade of the same sentence.
  */
-export type CacheBand = "good" | "low" | "bad";
+export type CacheBand = "good" | "low" | "bad" | "unknown";
 
 export interface CacheVerdict {
   value: string;
@@ -656,8 +766,17 @@ export interface CacheVerdict {
   text: string;
 }
 
-/** The band alone, for the places that only tint. */
-export function cacheBand(hitRate: number): CacheBand {
+/**
+ * The band alone, for the places that only tint.
+ *
+ * `null` is its own band rather than the worst one. An endpoint that
+ * reports its cache in words the parser does not read would otherwise
+ * be indistinguishable from one whose prefix is invalidated every turn
+ * — and the advice for those two is opposite: go and find what is
+ * rewriting the prefix, against add a line to `CACHED_KEYS`.
+ */
+export function cacheBand(hitRate: number | null): CacheBand {
+  if (hitRate === null) return "unknown";
   if (hitRate >= 70) return "good";
   return hitRate >= 40 ? "low" : "bad";
 }
@@ -666,6 +785,7 @@ const CACHE_HEADLINE: Record<CacheBand, string> = {
   good: "The cache is doing its job",
   low: "The cache is slipping",
   bad: "Almost nothing is being cached",
+  unknown: "This endpoint did not say",
 };
 
 const CACHE_TEXT: Record<CacheBand, string> = {
@@ -682,12 +802,80 @@ const CACHE_TEXT: Record<CacheBand, string> = {
     "is rewriting the very start of the request: a tool the picker added mid-session, a " +
     "system prompt that embeds something which changes, or a model switch — a different " +
     "provider has never seen this conversation and has nothing to match.",
+  unknown:
+    "This endpoint reports its cache under a name Figy does not read, so there is nothing " +
+    "to judge — it may be caching perfectly. This is not the same as a cache that is not " +
+    "working, and it is the reason the figure is blank rather than zero. Run the cache " +
+    "check on this model to find out.",
 };
 
-/** The one word under the figure. Same bands, same line. */
+/* ─── The cache check ──────────────────────────────────────────────────────── */
+
+export interface CacheVerdictLine {
+  /** `ok` tints green, `bad` red, `plain` neither. */
+  tone: "ok" | "bad" | "plain";
+  text: string;
+}
+
+/**
+ * What two identical requests proved, in a sentence.
+ *
+ * Three outcomes, not two, and the third is the reason this exists.
+ * An endpoint that reports no cache count may be caching perfectly:
+ * calling that a failure sends somebody to fix a configuration that is
+ * fine, and calling it zero sends them hunting for a prefix that is
+ * being invalidated. It is untinted because neither colour is honest.
+ */
+export function cacheCheckSays(check: CacheCheck): CacheVerdictLine {
+  if (check.error) {
+    return { tone: "bad", text: `Could not ask: ${check.error}` };
+  }
+
+  const cost = `${formatCost(check.costUsd)} for the two requests`;
+
+  if (check.unreported) {
+    return {
+      tone: "plain",
+      text:
+        "This endpoint reports no cache figure, so there is nothing to measure from here " +
+        `— it may be caching perfectly. ${cost}.`,
+    };
+  }
+
+  if (check.caching) {
+    return {
+      tone: "ok",
+      text:
+        `Caching. The second identical request was charged ${check.hitRate}% from cache ` +
+        `(${formatTokens(check.cached ?? 0)} of ${formatTokens(check.input)}). ${cost}.`,
+    };
+  }
+
+  return {
+    tone: "bad",
+    text:
+      `Not caching. The same ${formatTokens(check.prefixTokens)}-token prefix was charged ` +
+      `in full twice over (${check.hitRate}% from cache). Long conversations on this ` +
+      `endpoint cost several times what they would elsewhere. ${cost}.`,
+  };
+}
+
+/**
+ * The one word under the figure. Same bands, same line.
+ *
+ * The early-days case is only early days when there is a rate at all: a
+ * blank figure on turn two is not a cache warming up, it is a cache
+ * nobody measured, and it stays blank however long the session runs.
+ */
 export function cacheWord(totals: Totals): string {
+  if (totals.hitRate === null) return "not reported";
   if (totals.turns <= 2 && totals.hitRate < 70) return "early days";
-  return { good: "healthy", low: "slipping", bad: "barely hitting" }[cacheBand(totals.hitRate)];
+  return {
+    good: "healthy",
+    low: "slipping",
+    bad: "barely hitting",
+    unknown: "not reported",
+  }[cacheBand(totals.hitRate)];
 }
 
 /* ─── /tools ──────────────────────────────────────────────────────────────── */
@@ -881,6 +1069,12 @@ export const EMPTY_TOTALS: Totals = {
   output: 0,
   costUsd: 0,
   toolCostUsd: 0,
-  hitRate: 0,
+  // No turns is no rate, not a rate of zero. A session that has not
+  // started has not failed to cache.
+  hitRate: null,
+  estimatedTurns: 0,
+  asides: [],
   largestToolResult: 0,
+  cacheWrite: 0,
+  prefixRewrites: 0,
 };

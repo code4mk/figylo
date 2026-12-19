@@ -1,0 +1,43 @@
+/*
+  The tests, typechecked — without Node's globals reaching the app.
+
+  The objection in `tsconfig.json` was the right one: tests import
+  `node:assert` and read `process.exit`, and putting `@types/node` in
+  the app's own config would make `process` and `Buffer` resolve inside
+  the webview, where neither exists. A second config answers that
+  rather than overrides it — `types` is scoped here, so the app's type
+  space is exactly what it was.
+
+  Excluding them from typechecking entirely cost more than it saved. A
+  required field added to a shared type broke every fixture in this
+  file and broke no build; they were found by hand, one at a time, and
+  the next person to change a shared type would have found them the
+  same way.
+*/
+{
+  "extends": "./tsconfig.json",
+  /*
+    The app's rules exactly, plus Node's types. Nothing is relaxed.
+
+    `@types/node` does more than resolve `node:assert`: it carries the
+    assertion signatures, so `assert.ok(row)` narrows `row` for the
+    lines after it. Most of what looked like unchecked access in these
+    files was a test asserting a thing exists and then using it, which
+    is what a test is.
+  */
+  "compilerOptions": {
+    "types": ["node"],
+    /*
+      These run on Node, not in the webview, so they get Node's
+      library rather than the app's target. `Array.prototype.at` is
+      the one that shows up: the app is built for ES2021 and does not
+      use it, and a test that does is not a test using something that
+      will not exist where it runs.
+    */
+    "lib": ["ES2022", "DOM", "DOM.Iterable"]
+  },
+  "include": ["src/**/*.test.ts"],
+  // The base config excludes exactly these. Inherited, it would cancel
+  // the include above and typecheck nothing, quietly and green.
+  "exclude": []
+}

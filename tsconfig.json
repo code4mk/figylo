@@ -20,10 +20,13 @@
   "include": ["src"],
   /*
     Tests run under Node, not in the webview: they import `node:assert` and read
-    `process.exit`, neither of which this config has types for, and installing
-    `@types/node` to typecheck two hundred lines of arithmetic would pull Node's
-    globals into the app's own type space. They are transpiled and run by
-    `scripts/run-ts-tests.mjs` instead — see the comment there.
+    `process.exit`, and letting `@types/node` into *this* config would make
+    `process` and `Buffer` resolve in the app, where neither exists.
+
+    So they are excluded here and typechecked by `tsconfig.test.json`, which
+    has Node's types and nothing else relaxed. They were excluded from both
+    for a while, and the cost showed up the first time a required field was
+    added to a shared type: every fixture broke, no build did.
   */
   "exclude": ["src/**/*.test.ts"],
   "references": [{ "path": "./tsconfig.node.json" }]

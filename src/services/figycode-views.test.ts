@@ -17,6 +17,7 @@
 
 import assert from "node:assert/strict";
 import type {
+  CacheCheck,
   CompactPreview,
   ContextBreakdown,
   Conversation,
@@ -36,6 +37,7 @@ import {
   schemaTokens,
   toolsView,
   screenFor,
+  cacheCheckSays,
   usageView,
   USAGE_TITLE,
   cacheBand,
@@ -110,6 +112,8 @@ function breakdown(over: Partial<ContextBreakdown> = {}): ContextBreakdown {
     toolsTotal: 24,
     picker: null,
     heaviest: [],
+    cacheVerdict: null,
+    cacheCheckedAt: null,
     ...over,
   };
 }
@@ -123,7 +127,11 @@ function totals(over: Partial<Totals> = {}): Totals {
     costUsd: 0.12,
     toolCostUsd: 0.03,
     hitRate: 80,
+    estimatedTurns: 0,
+    asides: [],
     largestToolResult: 3_100,
+    cacheWrite: 0,
+    prefixRewrites: 0,
     ...over,
   };
 }
@@ -276,6 +284,45 @@ test("a picker that narrowed says so, here and nowhere else", () => {
   assert.equal(fact(view, "Tools offered"), "5 of 24 · jev-latest");
 });
 
+test("an endpoint nobody has measured says so, rather than saying nothing", () => {
+  /*
+    The commonest state and the one worth naming. Automatic caching is
+    a discount applied silently, so an endpoint applying none behaves
+    exactly like one applying a great deal — and a blank row would read
+    as "fine" for the case that costs the most.
+  */
+  assert.equal(fact(contextView(breakdown()), "Endpoint cache"), "not measured");
+});
+
+test("a measured endpoint is reported in its own words, with when it was asked", () => {
+  const hour = 60 * 60 * 1000;
+  const view = contextView(
+    breakdown({ cacheVerdict: "caching", cacheCheckedAt: Date.now() - 3 * hour })
+  );
+  assert.equal(fact(view, "Endpoint cache"), "caching · checked 3h ago");
+
+  const cold = contextView(breakdown({ cacheVerdict: "cold", cacheCheckedAt: Date.now() }));
+  assert.equal(fact(cold, "Endpoint cache"), "not caching · checked just now");
+
+  /*
+    The third answer, which is not the second. An endpoint that reports
+    no cache count may be caching perfectly; "not caching" would send
+    somebody hunting a prefix that is not broken.
+  */
+  const quiet = contextView(breakdown({ cacheVerdict: "unreported", cacheCheckedAt: Date.now() }));
+  assert.match(fact(quiet, "Endpoint cache") ?? "", /does not report/);
+});
+
+test("a verdict older than a month is what it said then, not what the endpoint does now", () => {
+  // Providers turn caching on and move models between hardware, and
+  // none of it announces itself.
+  const old = Date.now() - 40 * 24 * 60 * 60 * 1000;
+  const view = contextView(breakdown({ cacheVerdict: "caching", cacheCheckedAt: old }));
+  const said = fact(view, "Endpoint cache") ?? "";
+  assert.match(said, /^last said caching/);
+  assert.ok(!said.includes("checked"), "it is not a current reading any more");
+});
+
 test("pictures are counted in the facts only when there are some", () => {
   // A row reading "Pictures 0" is a row somebody reads and learns
   // nothing from, so the fact is absent rather than zero.
@@ -324,6 +371,46 @@ test("the total is the model plus the tools, and is the last row", () => {
   assert.ok(view.spend[2].total, "the total row says it is the total");
 });
 
+/*
+  Summarising is the most expensive single request the harness makes —
+  it fires at 85% of the window, so it carries nearly the whole
+  conversation — and it was folded into "the model", where it could not
+  be told apart from the turns it was paying for.
+*/
+test("a summary is its own line, and comes out of the turns' cost rather than adding to it", () => {
+  const view = usageView(
+    totals({
+      costUsd: 0.12,
+      asides: [{ kind: "summarise", label: "Summarising", requests: 1, costUsd: 0.05 }],
+    })
+  );
+  assert.deepEqual(
+    view.spend.map((one) => one.key),
+    ["model", "summarise", "tools", "total"]
+  );
+  assert.equal(view.spend[0].label, "Turns");
+  assert.ok(
+    Math.abs(view.spend[0].cost - 0.07) < 1e-9,
+    "the turns alone, with the summary taken out"
+  );
+  assert.equal(view.spend[1].cost, 0.05);
+  assert.equal(view.spend[1].note, "one request");
+  assert.ok(
+    Math.abs(view.spend[3].cost - 0.15) < 1e-9,
+    "and the total is unchanged — this splits the money, it does not add any"
+  );
+});
+
+test("a session that was never summarised says nothing about summarising", () => {
+  // Rather than a reassuring row of $0.00 for something that did not
+  // happen.
+  const view = usageView(totals());
+  assert.deepEqual(
+    view.spend.map((one) => one.key),
+    ["model", "tools", "total"]
+  );
+});
+
 test("the tools' cost is kept apart from the model's", () => {
   // Folding them together makes a search-heavy session read as an
   // expensive model, which sends somebody to change the wrong setting.
@@ -331,6 +418,60 @@ test("the tools' cost is kept apart from the model's", () => {
   assert.equal(view.spend[0].cost, 0.02);
   assert.equal(view.spend[1].cost, 0.4);
   assert.match(view.spend[1].note ?? "", /Exa/);
+});
+
+/* ─── The cache check ─────────────────────────────────────────────────────── */
+
+function checked(over: Partial<CacheCheck> = {}): CacheCheck {
+  return {
+    caching: false,
+    unreported: false,
+    prefixTokens: 3_600,
+    input: 4_000,
+    cached: 0,
+    hitRate: 0,
+    costUsd: 0.02,
+    error: null,
+    ...over,
+  };
+}
+
+test("a prefix charged at the cache rate the second time reads as working", () => {
+  const said = cacheCheckSays(checked({ caching: true, cached: 3_900, hitRate: 98 }));
+  assert.equal(said.tone, "ok");
+  assert.match(said.text, /^Caching\./);
+  assert.match(said.text, /98%/);
+  assert.match(said.text, /for the two requests/, "and says what asking cost");
+});
+
+test("the same prefix charged twice over reads as not working", () => {
+  const said = cacheCheckSays(checked());
+  assert.equal(said.tone, "bad");
+  assert.match(said.text, /^Not caching\./);
+  assert.match(said.text, /charged in full twice over/);
+});
+
+/*
+  The third answer, and the reason the check exists in this form.
+
+  An endpoint that reports no cache count may be caching perfectly.
+  Calling it a failure sends somebody to fix a configuration that is
+  fine; calling it 0% sends them hunting for a prefix that is being
+  invalidated. Neither colour is honest, so it gets neither.
+*/
+test("an endpoint that says nothing about a cache gets neither verdict", () => {
+  const said = cacheCheckSays(checked({ unreported: true, cached: null, hitRate: null }));
+  assert.equal(said.tone, "plain");
+  assert.match(said.text, /may be caching perfectly/);
+  assert.doesNotMatch(said.text, /Not caching/);
+  assert.doesNotMatch(said.text, /0%/, "the figure it has no business inventing");
+});
+
+test("a request that failed says so rather than reading as a cold cache", () => {
+  const said = cacheCheckSays(checked({ error: "401 unauthorized" }));
+  assert.equal(said.tone, "bad");
+  assert.match(said.text, /Could not ask: 401 unauthorized/);
+  assert.doesNotMatch(said.text, /Not caching/);
 });
 
 test("the flow is cached, fresh and written, and fresh is the remainder", () => {
@@ -343,6 +484,28 @@ test("the flow is cached, fresh and written, and fresh is the remainder", () => 
   // Shares are of input *and* output together, which is what the bar
   // is drawn against.
   assert.equal(view.flow[2].share, 2_000 / 42_000);
+});
+
+test("a session that wrote a cache says so, and the write comes out of the fresh tokens", () => {
+  const view = usageView(totals({ cacheWrite: 3_000 }));
+  assert.deepEqual(
+    view.flow.map((one) => one.label),
+    ["Read from cache", "Written to cache", "Sent fresh", "Written back"]
+  );
+  assert.equal(view.tokens.cacheWrite, 3_000);
+  assert.equal(
+    view.flow[2].tokens,
+    5_000,
+    "input minus cached minus written: counted beside fresh it would add up to more than was sent"
+  );
+});
+
+test("a session that wrote no cache has no row for it, rather than a zero", () => {
+  // Nothing asks an endpoint to write one yet, so every screen would
+  // carry the row — and a zero among figures reads as a measurement.
+  const view = usageView(totals());
+  assert.ok(!view.flow.some((one) => one.key === "cacheWrite"));
+  assert.equal(view.tokens.cacheWrite, 0);
 });
 
 test("cached greater than input does not produce a negative slice", () => {

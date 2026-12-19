@@ -970,8 +970,18 @@ export function UsageDialog({ totals, onClose }: { totals: Totals; onClose: () =
           the money is a consequence of the count.
         */}
         <div className="figy-figures">
-          <div className={`figy-figure ${view.healthy ? "good" : "warn"}`}>
-            <span className="figy-figure-value">{view.hitRate}%</span>
+          {/*
+            Neither good nor warn when there is nothing to judge. A tint
+            is a verdict, and "the endpoint did not say" is not one.
+          */}
+          <div
+            className={`figy-figure ${
+              view.hitRate === null ? "" : view.healthy ? "good" : "warn"
+            }`}
+          >
+            <span className="figy-figure-value">
+              {view.hitRate === null ? "—" : `${view.hitRate}%`}
+            </span>
             <span className="figy-figure-label">read from cache</span>
             <span className="figy-figure-note">{cacheWord(totals)}</span>
           </div>

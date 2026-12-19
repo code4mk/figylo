@@ -296,7 +296,20 @@ export function ToolCall({
     ? `${tool.writing.split("\n").length} lines`
     : tool.live
       ? `${tool.live.length} lines`
-      : "";
+      : /*
+          A sub-agent is a whole conversation behind one row, and the
+          only thing it can honestly show is how far through it is.
+          Without this, a `task` that ran for a minute looked exactly
+          like one that had hung.
+        */
+        tool.rounds
+          ? [
+              tool.rounds === 1 ? "1 round" : `${tool.rounds} rounds`,
+              tool.wrote ? formatTokens(tool.wrote) : "",
+            ]
+              .filter(Boolean)
+              .join(" · ")
+          : "";
   const expandable = !!tool.view || (!!body && body.length > 0);
   // What was toggled by hand wins; `shouldOpen` decides the rest, and
   // has the reasoning for each case.
@@ -454,6 +467,21 @@ export function ToolCall({
           {state === "running" && progress && <span>{progress}</span>}
           {state === "running" && seconds > 0 && (
             <span className="figy-tool-seconds">{formatElapsed(seconds * 1000)}</span>
+          )}
+          {/*
+            What this result will cost on every turn from here on.
+
+            A tool result is not paid for once. It sits in the history
+            and is re-sent with every later request, so a single 20k
+            read is the most expensive thing in a long session — and
+            the backend had always measured it and thrown the figure
+            away. On the row it went by, where somebody can connect
+            the price to the call that caused it.
+          */}
+          {tool.tokens !== undefined && tool.tokens > 0 && (
+            <span className="figy-tool-tokens" title="Added to the conversation, and re-sent with every later turn">
+              {formatTokens(tool.tokens)}
+            </span>
           )}
           {expandable && (
             <>

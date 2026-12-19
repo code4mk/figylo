@@ -174,6 +174,7 @@ pub fn run() {
             commands::agent::agent_compact_preview,
             commands::agent::agent_compact,
             commands::agent::agent_test_router,
+            commands::agent::agent_test_cache,
             commands::agent::atlas_settings,
             commands::agent::atlas_save,
             commands::agent::atlas_test_milvus,
