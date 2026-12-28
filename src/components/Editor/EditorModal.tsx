@@ -36,6 +36,7 @@ import {
   Star,
   Search,
   SquareArrowOutUpRight,
+  Table,
   TextSearch,
   TextSelect,
   Undo2,
@@ -79,6 +80,7 @@ import {
   statPath,
   writeTextFile,
 } from "../../services/editor-fs";
+import { isCsvName } from "../../services/editor-csv";
 import {
   clampZoom,
   fitScale,
@@ -142,6 +144,7 @@ import { GlobalSearch } from "./GlobalSearch";
 import { WorkspacePicker } from "./WorkspacePicker";
 import { MarkdownPreview, MarkdownPreviewHandle } from "./MarkdownPreview";
 import { JsonView } from "./JsonView";
+import { CsvView } from "./CsvView";
 import { QuickOpen } from "./QuickOpen";
 import { AgentPanel } from "./AgentPanel";
 import { EditorTerminals } from "./EditorTerminals";
@@ -658,7 +661,9 @@ export function EditorModal({
    * any text is shown, on a layout that already has to narrow its panes
    * in picture-in-picture to leave the editor anything.
    */
-  const [rightPane, setRightPane] = useState<"none" | "preview" | "agent" | "json">("none");
+  const [rightPane, setRightPane] = useState<"none" | "preview" | "agent" | "json" | "csv">(
+    "none"
+  );
   /**
    * The preview, with the buffer out of the way.
    *
@@ -699,6 +704,8 @@ export function EditorModal({
   /** The third mode. Like the preview, it is about the buffer rather than
       the folder, so it is gated on what the active tab is. */
   const jsonPane = rightPane === "json";
+  /** The fourth, on the same terms: a table of whatever the CSV tab holds. */
+  const csvPane = rightPane === "csv";
   /**
    * The Markdown the preview is rendering.
    *
@@ -825,6 +832,9 @@ export function EditorModal({
   );
   const isMarkdown = activeBuffer?.languageId === "markdown";
   const isJson = activeBuffer?.languageId === "json";
+  /* By name rather than by language: a CSV has no grammar of its own and opens
+     as plain text, which is also what it should be edited as. */
+  const isCsv = isCsvName(activeBuffer?.name ?? "");
 
   /**
    * The active tab when it is a picture.
@@ -2033,7 +2043,7 @@ export function EditorModal({
         // width out of the same total.
         max: paneLimit(
           MAX_EXPLORER,
-          (previewOpen && isMarkdown) || agentOpen || (jsonPane && isJson)
+          (previewOpen && isMarkdown) || agentOpen || (jsonPane && isJson) || (csvPane && isCsv)
             ? previewWidth
             : 0
         ),
@@ -2051,6 +2061,8 @@ export function EditorModal({
       isMarkdown,
       jsonPane,
       isJson,
+      csvPane,
+      isCsv,
       previewWidth,
       panelSide,
     ]
@@ -2091,11 +2103,12 @@ export function EditorModal({
   const panelShown = explorerVisible && !!root;
   const previewShown = previewOpen && isMarkdown;
   const jsonShown = jsonPane && isJson;
+  const csvShown = csvPane && isCsv;
   /** Whether the column opposite the explorer is taking any width. */
-  const rightShown = previewShown || agentOpen || jsonShown;
-  /* The two views of a document expand; the agent, which is a conversation
+  const rightShown = previewShown || agentOpen || jsonShown || csvShown;
+  /* The views of a document expand; the agent, which is a conversation
      about the document, does not. */
-  const wide = (previewShown || jsonShown) && previewWide;
+  const wide = (previewShown || jsonShown || csvShown) && previewWide;
 
   /**
   /** Keeps a fullscreen modal the size of the window it's filling. */
@@ -2171,8 +2184,8 @@ export function EditorModal({
   /** Whether anything on screen is rendering the Markdown text. */
   const markdownShown = isMarkdown && previewOpen;
   /** Whether anything on screen needs the buffer's text pulled out of
-      CodeMirror. Both views read `previewSource`. */
-  const sourceShown = markdownShown || jsonShown;
+      CodeMirror. Every view of the document reads `previewSource`. */
+  const sourceShown = markdownShown || jsonShown || csvShown;
 
   // Switching tabs, or opening either view, needs a full read; typing is
   // handled by the debounce in `onEdited`.
@@ -2188,7 +2201,8 @@ export function EditorModal({
     if (!activeBuffer) return;
     if (previewOpen && !isMarkdown) setRightPane("none");
     if (jsonPane && !isJson) setRightPane("none");
-  }, [activeBuffer, isMarkdown, isJson, previewOpen, jsonPane]);
+    if (csvPane && !isCsv) setRightPane("none");
+  }, [activeBuffer, isMarkdown, isJson, isCsv, previewOpen, jsonPane, csvPane]);
 
   const onEdited = useCallback(
     (bufferId: string) => {
@@ -2409,7 +2423,7 @@ export function EditorModal({
   goToHeadingRef.current = goToHeading;
 
   /**
-   * The editor's cursor, put on a line by the JSON view.
+   * The editor's cursor, put on a line by the JSON view or the table.
    *
    * Not `goToHeading`: that also moves the Markdown preview and the outline's
    * marker, which are a different document's furniture. The shared half is
@@ -2421,7 +2435,7 @@ export function EditorModal({
    * — and an editor that grabbed focus each time would swallow the rest of
    * what they were typing into the document.
    */
-  const goToJsonLine = useCallback(
+  const goToPaneLine = useCallback(
     (line: number) => {
       holdScroll("editor");
       surfaceRef.current?.goTo(line, 1, { focus: false });
@@ -3606,6 +3620,22 @@ export function EditorModal({
                     <span className="text-[10px]">JSON</span>
                   </button>
                 )}
+
+                {/* And again for a CSV, which is gated on the file's name
+                    rather than its language: it opens as plain text. */}
+                {isCsv && (
+                  <button
+                    className={`editor-btn-text flex items-center gap-1.5 px-2 py-1 rounded shrink-0 ${
+                      csvPane ? "on" : ""
+                    }`}
+                    onClick={() => setRightPane((pane) => (pane === "csv" ? "none" : "csv"))}
+                    title={csvPane ? "Hide the table" : "Show it as a table"}
+                    aria-pressed={csvPane}
+                  >
+                    <Table size={12} />
+                    <span className="text-[10px]">Table</span>
+                  </button>
+                )}
               </>
             )}
 
@@ -3891,7 +3921,9 @@ export function EditorModal({
                         ? "Resize the agent panel"
                         : jsonPane
                           ? "Resize the JSON view"
-                          : "Resize the preview"
+                          : csvPane
+                            ? "Resize the table"
+                            : "Resize the preview"
                     }
                   />
                 )}
@@ -3906,7 +3938,16 @@ export function EditorModal({
                       name={activeBuffer?.name ?? ""}
                       wide={previewWide}
                       onToggleWide={() => setPreviewWide((was) => !was)}
-                      onGoToLine={goToJsonLine}
+                      onGoToLine={goToPaneLine}
+                      onClose={() => setRightPane("none")}
+                    />
+                  ) : csvPane ? (
+                    <CsvView
+                      source={previewSource}
+                      name={activeBuffer?.name ?? ""}
+                      wide={previewWide}
+                      onToggleWide={() => setPreviewWide((was) => !was)}
+                      onGoToLine={goToPaneLine}
                       onClose={() => setRightPane("none")}
                     />
                   ) : agentOpen ? (

@@ -21747,6 +21747,250 @@ a.figy-view-page-url:hover {
   border-color: #d8dee4;
 }
 
+/* ─── The CSV table ───────────────────────────────────────────────────────── *
+   The buffer as a spreadsheet, beside the text it is of.
+
+   The row height is a variable for the same reason the JSON tree's is: the
+   list is virtual, so a stylesheet that disagreed with `ROW_HEIGHT` in
+   `editor-csv.ts` would put every row at the wrong offset. A test there reads
+   this declaration and asserts they match.
+
+   Both the header row and the row-number gutter are sticky, on opposite axes,
+   so a table scrolled down and across still says which column and which row
+   anything in the middle of it belongs to. */
+
+.editor-csv {
+  --editor-csv-row: 24px;
+  background: #0d1117;
+  border-left: 1px solid #21262d;
+  color: #c9d1d9;
+}
+
+.editor-csv-head {
+  background: rgba(255, 255, 255, 0.02);
+  border-bottom: 1px solid #21262d;
+  color: #8b949e;
+}
+
+.editor-csv-name {
+  color: #5d636e;
+}
+
+.editor-csv-body::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.editor-csv-body::-webkit-scrollbar-thumb {
+  background: #2f343d;
+  border-radius: 4px;
+}
+
+.editor-csv-body::-webkit-scrollbar-thumb:hover {
+  background: #3d434e;
+}
+
+.editor-csv-row {
+  display: flex;
+  align-items: center;
+  height: var(--editor-csv-row);
+  font-family: var(--figy-mono);
+  font-size: 11px;
+  white-space: nowrap;
+  cursor: default;
+}
+
+.editor-csv-row:hover {
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.editor-csv-row.head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: #161b22;
+  border-bottom: 1px solid #21262d;
+  color: #e6edf3;
+  font-weight: 600;
+}
+
+.editor-csv-row.head:hover {
+  background: #161b22;
+}
+
+.editor-csv-row .gutter {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  flex-shrink: 0;
+  padding-right: 9px;
+  background: #0d1117;
+  border-right: 1px solid #21262d;
+  color: #484f58;
+  font-size: 9.5px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.editor-csv-row.head .gutter {
+  background: #161b22;
+}
+
+.editor-csv-row .cell {
+  position: relative;
+  flex-shrink: 0;
+  padding: 0 9px;
+  border-right: 1px solid rgba(255, 255, 255, 0.04);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.editor-csv-row.head .label {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/*
+  The handle that widens a column.
+
+  Invisible until the pointer is near it, and sitting inside the cell rather
+  than straddling the border: a handle that overhangs its neighbour means the
+  column you grab depends on which pixel you were on.
+*/
+.editor-csv-row .grip {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 7px;
+  height: 100%;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.editor-csv-row .grip:hover {
+  background: rgba(99, 102, 241, 0.55);
+}
+
+/* What the filter matched, marked the way the editor's own find marks it. */
+.editor-csv-row mark {
+  background: rgba(227, 179, 65, 0.28);
+  color: inherit;
+}
+
+/* The row the arrows are standing on — the 3 of `3 of 12`. Its own marks are
+   the same highlight filled in, so it reads as the one being visited rather
+   than as one more row that matched. */
+.editor-csv-row.current {
+  background: rgba(99, 102, 241, 0.18);
+}
+
+.editor-csv-row.current mark {
+  background: #e3b341;
+  color: #0f1117;
+}
+
+/* Right-aligned, because a column of numbers is read by its digits lining
+   up. `numericColumns` only says so when every value it saw was one. */
+.editor-csv-row .cell.numeric {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.editor-csv-find {
+  height: 30px;
+  background: rgba(255, 255, 255, 0.03);
+  border-bottom: 1px solid #21262d;
+  color: #6e7681;
+}
+
+.editor-csv-find-input {
+  background: transparent;
+  border: none;
+  outline: none;
+  color: #e6edf3;
+  font-size: 11px;
+}
+
+.editor-csv-find-input::placeholder {
+  color: #5d636e;
+}
+
+.editor-csv-find-count {
+  color: #5d636e;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.editor-csv-foot {
+  height: 28px;
+  border-top: 1px solid #21262d;
+  color: #6e7681;
+  font-size: 9.5px;
+  gap: 10px;
+}
+
+.editor-csv-foot .warn {
+  color: #d29922;
+}
+
+.editor-csv-foot button.warn:hover {
+  text-decoration: underline;
+}
+
+.editor-csv-empty {
+  padding: 14px 10px;
+  color: #6e7681;
+  font-size: 10.5px;
+}
+
+.light .editor-csv {
+  background: #ffffff;
+  border-color: #d8dee4;
+  color: #1f2328;
+}
+
+.light .editor-csv-head,
+.light .editor-csv-find,
+.light .editor-csv-foot {
+  border-color: #d8dee4;
+}
+
+.light .editor-csv-find-input {
+  color: #1f2328;
+}
+
+.light .editor-csv-row mark {
+  background: rgba(234, 179, 8, 0.38);
+}
+
+.light .editor-csv-row.current mark {
+  background: #e3b341;
+  color: #0f1117;
+}
+
+.light .editor-csv-row:hover {
+  background: rgba(15, 17, 23, 0.05);
+}
+
+.light .editor-csv-row.head,
+.light .editor-csv-row.head:hover,
+.light .editor-csv-row.head .gutter {
+  background: #f6f8fa;
+  border-color: #d8dee4;
+  color: #1f2328;
+}
+
+.light .editor-csv-row .gutter {
+  background: #ffffff;
+  border-color: #d8dee4;
+  color: #8c959f;
+}
+
+.light .editor-csv-row .cell {
+  border-color: #eef1f4;
+}
+
 /* ────────────────────────────────────────────────────────────────────────────
    Figy Auth
 

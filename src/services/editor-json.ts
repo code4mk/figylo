@@ -290,12 +290,16 @@ export interface Slice {
  * `overscan` is rows drawn beyond the edges so that a fast scroll does not
  * show a band of nothing before React catches up. Three is enough at this row
  * height and is cheap; thirty would be most of a screen.
+ *
+ * `rowHeight` is a parameter because the CSV pane is the same long list of
+ * fixed-height rows at a height of its own.
  */
 export function sliceFor(
   count: number,
   scrollTop: number,
   viewport: number,
-  overscan = 3
+  overscan = 3,
+  rowHeight = ROW_HEIGHT
 ): Slice {
   if (count <= 0) return { start: 0, end: 0, padTop: 0, padBottom: 0 };
 
@@ -309,16 +313,16 @@ export function sliceFor(
     more height than the whole list has.
   */
   const first = Math.min(
-    Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - overscan),
+    Math.max(0, Math.floor(scrollTop / rowHeight) - overscan),
     Math.max(0, count - 1)
   );
-  const visible = Math.ceil(viewport / ROW_HEIGHT) + overscan * 2;
+  const visible = Math.ceil(viewport / rowHeight) + overscan * 2;
   const end = Math.min(count, first + visible);
   return {
     start: first,
     end,
-    padTop: first * ROW_HEIGHT,
-    padBottom: Math.max(0, (count - end) * ROW_HEIGHT),
+    padTop: first * rowHeight,
+    padBottom: Math.max(0, (count - end) * rowHeight),
   };
 }
 
