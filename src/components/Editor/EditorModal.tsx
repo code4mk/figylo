@@ -1810,6 +1810,19 @@ export function EditorModal({
     surfaceRef.current?.refresh();
   }, [visible, rootReady, reconcile]);
 
+  /**
+   * The tree, for the same reason.
+   *
+   * The open buffers were reconciled above, but the explorer's listings are
+   * just as stale: files written while the editor was dismissed produced no
+   * watcher event, so without this the folder reopens showing the tree as it
+   * stood when it closed, until it is refreshed by hand.
+   */
+  useEffect(() => {
+    if (!visible || !rootReady) return;
+    refreshTree();
+  }, [visible, rootReady, refreshTree]);
+
   useEffect(() => {
     if (visible) {
       raise();

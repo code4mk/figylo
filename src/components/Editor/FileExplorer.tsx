@@ -225,6 +225,13 @@ export function FileExplorer({
    * error message per attempt.
    */
   const failedRef = useRef<Set<string>>(new Set());
+  /**
+   * Directories that changed while they were being read.
+   *
+   * A read in flight can only return what the directory held when it started,
+   * so a request that arrives mid-read cannot be answered by it.
+   */
+  const staleRef = useRef<Set<string>>(new Set());
   const expandedSet = useMemo(() => new Set(expanded), [expanded]);
   /** The same set, for `load` to consult without being rebuilt on every change. */
   const expandedRef = useRef(expandedSet);
@@ -232,10 +239,9 @@ export function FileExplorer({
 
   // --- Loading -------------------------------------------------------------
 
-  const load = useCallback(
+  /** One pass over a directory. Records a failure rather than throwing. */
+  const readDir = useCallback(
     async (dir: string) => {
-      if (loadingRef.current.has(dir)) return;
-      loadingRef.current.add(dir);
       try {
         const entries = await listDir(dir, showHidden);
         failedRef.current.delete(dir);
@@ -265,11 +271,33 @@ export function FileExplorer({
         } else {
           onError(String(error));
         }
-      } finally {
-        loadingRef.current.delete(dir);
       }
     },
     [showHidden, onError, onForgetExpanded, root]
+  );
+
+  /**
+   * Reads a directory, and reads it again if it changed while being read.
+   *
+   * Dropping an overlapping request is what made the tree look stuck: an agent
+   * writing a burst of files lands a watcher event while the listing it
+   * invalidates is still in flight, and the read already running answers with
+   * the directory as it was before those files existed.
+   */
+  const load = useCallback(
+    async (dir: string) => {
+      if (loadingRef.current.has(dir)) {
+        staleRef.current.add(dir);
+        return;
+      }
+      loadingRef.current.add(dir);
+      do {
+        staleRef.current.delete(dir);
+        await readDir(dir);
+      } while (staleRef.current.has(dir));
+      loadingRef.current.delete(dir);
+    },
+    [readDir]
   );
 
   /** Re-reads a directory even if it failed last time — the refresh path. */
@@ -286,6 +314,7 @@ export function FileExplorer({
   useEffect(() => {
     setChildren(new Map());
     loadingRef.current.clear();
+    staleRef.current.clear();
     failedRef.current.clear();
     setRootError(null);
   }, [root, showHidden]);
@@ -338,11 +367,20 @@ export function FileExplorer({
 
     const dirty = new Set<string>();
     change.paths.forEach((path) => {
-      // The path itself, when it *is* a loaded directory, and its parent, since
-      // a created or deleted entry changes the listing that contains it.
+      // The path itself, when it *is* a loaded directory, and then up to the
+      // nearest ancestor that was read, since a created or deleted entry
+      // changes the listing that contains it. Not the parent alone: a file
+      // written inside a folder the same burst created sits under a directory
+      // the tree has never read, and only an ancestor it has read can show
+      // that the folder appeared.
       if (children.has(path)) dirty.add(path);
-      const parent = dirname(path);
-      if (children.has(parent)) dirty.add(parent);
+      for (let dir = dirname(path); dir; dir = dirname(dir)) {
+        if (children.has(dir)) {
+          dirty.add(dir);
+          break;
+        }
+        if (dir === root || !isUnder(dir, root)) break;
+      }
     });
     dirty.forEach(reload);
     // Deliberately keyed on the token alone: re-running when `children` changes
