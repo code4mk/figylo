@@ -55,6 +55,14 @@ export function SuggestionPopup({
     if (!popup || !textarea) return;
 
     const reposition = () => {
+      // Back to full height before measuring. `flip` decides from the height
+      // the popup has right now, and `size` below shrinks it to the gap it
+      // ended up in — so without this the two feed each other: once the list
+      // has been clamped to the sliver under the cursor it *fits* there, flip
+      // stops sending it above the line, and it stays a sliver. A fullscreen
+      // window always has room below, which is why that one looked right.
+      cardRef.current?.style.setProperty("max-height", `${MAX_POPUP_HEIGHT}px`);
+
       computePosition(textarea, popup, {
         // The popup is `position: fixed`; the default `absolute` strategy adds
         // the document scroll offset, which lands it that far off the cursor.
@@ -62,13 +70,13 @@ export function SuggestionPopup({
         placement: "bottom-start",
         middleware: [
           offset(4),
-          flip({ fallbackPlacements: ["top-start"] }),
+          flip({ padding: 8, fallbackPlacements: ["top-start"] }),
           shift({ padding: 8 }),
           size({
             padding: 8,
             apply({ availableHeight }) {
-              // On the last row neither side fits the full list, so shrink it
-              // rather than let it hang off the window.
+              // In a short window neither side fits the whole list, so shrink
+              // it rather than let it hang off the edge.
               cardRef.current?.style.setProperty(
                 "max-height",
                 `${Math.min(MAX_POPUP_HEIGHT, availableHeight)}px`
@@ -83,7 +91,9 @@ export function SuggestionPopup({
       });
     };
 
-    return autoUpdate(textarea, popup, reposition);
+    // Not `elementResize`: it would see `size`'s own clamp as a change and run
+    // this again, which is the same loop from the other end.
+    return autoUpdate(textarea, popup, reposition, { elementResize: false });
   }, [visible, anchorRef, items]);
 
   useEffect(() => {
