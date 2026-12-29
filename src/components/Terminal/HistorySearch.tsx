@@ -5,6 +5,7 @@ import { OverlayPortal } from "../Overlay/OverlayPortal";
 import { useOverlayRect } from "../../hooks/useOverlayRect";
 import { claimFront, releaseFront } from "../../services/overlay-stack";
 import { useOverlayZSync } from "../../hooks/useOverlayZSync";
+import { scrollIntoViewWithin } from "../../services/scroll";
 
 interface HistoryEntry {
   command: string;
@@ -166,9 +167,7 @@ export function HistorySearch({ visible, onClose, onSelect }: HistorySearchProps
   }, [query]);
 
   useEffect(() => {
-    if (selectedRef.current) {
-      selectedRef.current.scrollIntoView({ block: "nearest" });
-    }
+    scrollIntoViewWithin(listRef.current, selectedRef.current);
   }, [selectedIndex]);
 
   const handleScroll = useCallback(() => {
