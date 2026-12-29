@@ -393,6 +393,9 @@ pub fn read_text_file(path: &Path) -> Result<OpenedFile, String> {
 /// honest answer.
 pub const MAX_IMAGE_BYTES: u64 = 16 * 1024 * 1024;
 
+/// Above this a PDF is described rather than read.
+pub const MAX_PDF_BYTES: u64 = 64 * 1024 * 1024;
+
 /// The extension-to-MIME table the preview works from.
 ///
 /// Extension rather than magic bytes because the answer is for an `<img>` tag,
@@ -432,27 +435,47 @@ pub struct OpenedImage {
 }
 
 /// Reads an image for the preview, or says why it can't be shown.
-///
-/// The size check is done on the metadata, before the read: the point of a cap
-/// is not having the bytes in memory, so loading a 2 GB file and *then*
-/// measuring it would defeat the whole exercise.
 pub fn read_image_file(path: &Path) -> Result<OpenedImage, String> {
     let Some(mime) = image_mime(path) else {
         return Err(format!("{} is not an image", path.display()));
     };
+    read_for_preview(path, mime, MAX_IMAGE_BYTES)
+}
 
+/// Reads a PDF for the reader that stands in for the editor on one.
+///
+/// A larger cap than a picture's: a PDF is one file holding what a reader
+/// pages through for an hour, and the renderer wants all of it — there is no
+/// useful "first chapter" to read instead.
+pub fn read_pdf_file(path: &Path) -> Result<OpenedImage, String> {
+    let is_pdf = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"));
+    if !is_pdf {
+        return Err(format!("{} is not a PDF", path.display()));
+    }
+    read_for_preview(path, "application/pdf", MAX_PDF_BYTES)
+}
+
+/// The bytes behind a preview, base64'd, or why there are none.
+///
+/// The size check is done on the metadata, before the read: the point of a cap
+/// is not having the bytes in memory, so loading a 2 GB file and *then*
+/// measuring it would defeat the whole exercise.
+fn read_for_preview(path: &Path, mime: &str, limit: u64) -> Result<OpenedImage, String> {
     let meta = fs::metadata(path).map_err(|e| format!("Could not open {}: {e}", path.display()))?;
     if meta.is_dir() {
         return Err(format!("{} is a directory", path.display()));
     }
 
     let size = meta.len();
-    if size > MAX_IMAGE_BYTES {
+    if size > limit {
         return Err(format!(
             "{} is too large to preview ({} MB, limit {} MB)",
             path.display(),
             size / 1_048_576,
-            MAX_IMAGE_BYTES / 1_048_576
+            limit / 1_048_576
         ));
     }
 

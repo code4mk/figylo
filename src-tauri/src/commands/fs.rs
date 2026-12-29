@@ -391,6 +391,21 @@ pub fn fs_read_image(
     operations::read_image_file(&resolved)
 }
 
+/// A PDF, for the reader that stands in for the editor on one.
+///
+/// Confined to the workspace roots, and `async` for the same reason the image
+/// read is: these are the two reads here that are reliably megabytes, and
+/// base64 is not free.
+#[tauri::command(async)]
+pub fn fs_read_pdf(
+    window: Window,
+    state: State<FsState>,
+    path: String,
+) -> Result<OpenedImage, String> {
+    let resolved = resolve(&state, window.label(), &path)?;
+    operations::read_pdf_file(&resolved)
+}
+
 /// Saves a buffer, refusing to overwrite a file that changed underneath it.
 ///
 /// `expected_mtime` is the mtime the buffer was loaded (or last saved) at. When

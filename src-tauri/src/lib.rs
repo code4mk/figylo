@@ -231,6 +231,7 @@ pub fn run() {
             commands::fs::fs_stat,
             commands::fs::fs_read_text,
             commands::fs::fs_read_image,
+            commands::fs::fs_read_pdf,
             commands::fs::fs_write_text,
             commands::fs::fs_create,
             commands::fs::fs_rename,

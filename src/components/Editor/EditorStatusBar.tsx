@@ -137,19 +137,22 @@ export function EditorStatusBar({
       className="editor-chrome editor-statusbar flex items-center gap-2 px-2.5 h-[24px] shrink-0"
       onContextMenu={(e) => e.preventDefault()}
     >
-      {buffer?.image ? (
+      {buffer?.binary ? (
         /*
-          A picture gets a line of its own rather than the text controls.
-          Language, line ending, encoding, indent, wrap and a cursor position
-          are all answers to questions a PNG does not raise, and a bar that
-          offers to change the line endings of a screenshot is a bar nobody
-          trusts about the file they are actually editing. The dimensions and
-          the zoom live in the viewer's own bar, which is next to the picture.
+          A picture or a PDF gets a line of its own rather than the text
+          controls. Language, line ending, encoding, indent, wrap and a cursor
+          position are all answers to questions a PNG does not raise, and a bar
+          that offers to change the line endings of a screenshot is a bar
+          nobody trusts about the file they are actually editing. The
+          dimensions, the page and the zoom live in the viewer's own bar, which
+          is next to the thing it is about.
         */
         <>
-          <span className="editor-status-text text-[10px]">Image</span>
+          <span className="editor-status-text text-[10px]">
+            {buffer.binary.mime === "application/pdf" ? "PDF" : "Image"}
+          </span>
           <span className="editor-status-text text-[10px] tabular-nums">
-            {formatBytes(buffer.image.bytes)}
+            {formatBytes(buffer.binary.bytes)}
           </span>
           {buffer.disk !== "ok" && (
             <span

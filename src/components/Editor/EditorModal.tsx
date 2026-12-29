@@ -57,7 +57,7 @@ import { useFileWatcher } from "../../hooks/useFileWatcher";
 import { useOverlayRect } from "../../hooks/useOverlayRect";
 import { BASE_SLOT_Z, useBaseSlot } from "../../hooks/useBaseSlot";
 import {
-  BufferImage,
+  BufferBytes,
   useEditorStore,
   restorableSession,
 } from "../../stores/editorStore";
@@ -72,6 +72,7 @@ import {
   joinPath,
   LineEnding,
   readImageFile,
+  readPdfFile,
   readTextFile,
   relativeTo,
   revealPath,
@@ -81,6 +82,7 @@ import {
   writeTextFile,
 } from "../../services/editor-fs";
 import { isCsvName } from "../../services/editor-csv";
+import { isPdfPath } from "../../services/editor-pdf";
 import {
   clampZoom,
   fitScale,
@@ -126,6 +128,7 @@ import {
 } from "../../services/lsp/python";
 import { setLspHost } from "./lsp";
 import { findBySlug, parseOutline } from "../../services/markdown-outline";
+import { startPaneDrag } from "../../services/pane-drag";
 import { isLinux, isMac, platform } from "../../services/platform";
 import { collapseHome, normalizeDir } from "../../services/recent-dirs";
 import { ContextMenu, ContextMenuItem, ContextMenuSeparator } from "./ContextMenu";
@@ -145,6 +148,7 @@ import { WorkspacePicker } from "./WorkspacePicker";
 import { MarkdownPreview, MarkdownPreviewHandle } from "./MarkdownPreview";
 import { JsonView } from "./JsonView";
 import { CsvView } from "./CsvView";
+import { PdfView } from "./PdfViewer";
 import { QuickOpen } from "./QuickOpen";
 import { AgentPanel } from "./AgentPanel";
 import { EditorTerminals } from "./EditorTerminals";
@@ -514,7 +518,7 @@ export function EditorModal({
     markSaved,
     setDiskState,
     reloadBuffer,
-    reloadImage,
+    reloadBinary,
     pathMoved,
     setLineEnding,
     setEncoding,
@@ -837,17 +841,17 @@ export function EditorModal({
   const isCsv = isCsvName(activeBuffer?.name ?? "");
 
   /**
-   * The active tab when it is a picture.
+   * The active tab when it is bytes: a picture or a PDF.
    *
-   * Narrowed to a shape whose `image` is present, because half this file is
-   * written against "the active buffer" and only the viewer may assume there
+   * Narrowed to a shape whose `binary` is present, because half this file is
+   * written against "the active buffer" and only the viewers may assume there
    * are bytes behind it. Everything that reads or writes text — save, format,
-   * find, go to line — checks `.image` and steps aside.
+   * find, go to line — checks `.binary` and steps aside.
    */
-  const imageBuffer = useMemo(
+  const binaryBuffer = useMemo(
     () =>
-      activeBuffer?.image
-        ? { ...activeBuffer, image: activeBuffer.image }
+      activeBuffer?.binary
+        ? { ...activeBuffer, binary: activeBuffer.binary }
         : null,
     [activeBuffer]
   );
@@ -1129,6 +1133,12 @@ export function EditorModal({
     setGoToToken((token) => token + 1);
   }, []);
 
+  /** The bytes behind a tab that is shown rather than edited. */
+  const readPreview = useCallback(
+    (path: string) => (isPdfPath(path) ? readPdfFile(path) : readImageFile(path)),
+    []
+  );
+
   const openPath = useCallback(
     async (path: string, line?: number, column?: number) => {
       const state = useEditorStore.getState();
@@ -1145,15 +1155,15 @@ export function EditorModal({
         return existing.id;
       }
 
-      // A picture is read as a picture rather than sniffed as text first. Both
-      // reads are the whole file, and on a 20 MB screenshot the text one is
-      // 20 MB of work to conclude there are NUL bytes in it. If this fails —
-      // too big to preview, or an extension that lies about the bytes — the
-      // ordinary read below is what says so.
-      if (isImagePath(path)) {
+      // A picture or a PDF is read as what it is rather than sniffed as text
+      // first. Both reads are the whole file, and on a 20 MB screenshot the
+      // text one is 20 MB of work to conclude there are NUL bytes in it. If
+      // this fails — too big to preview, or an extension that lies about the
+      // bytes — the ordinary read below is what says so.
+      if (isImagePath(path) || isPdfPath(path)) {
         try {
-          const image = await readImageFile(path);
-          const id = state.openImage(path, image);
+          const opened = await readPreview(path);
+          const id = state.openBinary(path, opened);
           setPreview(null);
           return id;
         } catch {
@@ -1567,10 +1577,10 @@ export function EditorModal({
       const buffer = useEditorStore.getState().buffers.find((b) => b.id === bufferId);
       if (!buffer) return false;
 
-      // An image tab has nothing to save, and ⌘S on one is a reflex rather
-      // than a request — so it does nothing, quietly. Not an error: "logo.png
-      // is read-only" sounds like a permission problem with the file.
-      if (buffer.image) return false;
+      // A tab that is bytes has nothing to save, and ⌘S on one is a reflex
+      // rather than a request — so it does nothing, quietly. Not an error:
+      // "logo.png is read-only" sounds like a permission problem with the file.
+      if (buffer.binary) return false;
 
       if (!buffer.path) {
         setSaveAsFor(bufferId);
@@ -1686,8 +1696,8 @@ export function EditorModal({
       const buffer = useEditorStore.getState().buffers.find((b) => b.id === bufferId);
       if (!buffer?.path) return;
       try {
-        if (buffer.image) {
-          reloadImage(bufferId, await readImageFile(buffer.path));
+        if (buffer.binary) {
+          reloadBinary(bufferId, await readPreview(buffer.path));
           return;
         }
 
@@ -1704,7 +1714,7 @@ export function EditorModal({
         setError(String(e));
       }
     },
-    [reloadBuffer, reloadImage, setDiskState]
+    [reloadBuffer, reloadBinary, setDiskState]
   );
 
   /**
@@ -1759,10 +1769,10 @@ export function EditorModal({
           const stat = await statPath(buffer.path);
           if (stat.mtime === buffer.mtime) continue;
 
-          if (buffer.image) {
+          if (buffer.binary) {
             // Never dirty and never asked about: a picture that was exported
             // again under the same name should just be the new picture.
-            state.reloadImage(buffer.id, await readImageFile(buffer.path));
+            state.reloadBinary(buffer.id, await readPreview(buffer.path));
           } else if (buffer.dirty) {
             state.setDiskState(buffer.id, "changed");
           } else {
@@ -1974,54 +1984,6 @@ export function EditorModal({
   const panelSide = editorSettings.sidePanelSide;
 
   /**
-   * Drags the divider beside one of the side panes.
-   *
-   * `side` is which side of the editor the pane is on, and it decides the sign
-   * of the whole gesture: a pane to the *right* of its divider grows as the
-   * pointer moves left, one to the left grows as it moves right. Hard-coded to
-   * the first, the explorer shrank when you dragged it wider the moment it
-   * could sit on the left.
-   *
-   * The live width is local state and only committed to the store on release:
-   * the store persists to `localStorage`, and writing that on every pointer
-   * move would put a synchronous storage write in the middle of a drag.
-   */
-  const startPaneResize = useCallback(
-    (
-      e: React.PointerEvent,
-      pane: {
-        width: number;
-        min: number;
-        max: number;
-        side: "left" | "right";
-        onDrag: (width: number | null) => void;
-        onCommit: (width: number) => void;
-      }
-    ) => {
-      if (e.button !== 0) return;
-      e.preventDefault();
-      const startX = e.clientX;
-      let latest = pane.width;
-
-      const onMove = (ev: PointerEvent) => {
-        const travelled = ev.clientX - startX;
-        const next = pane.side === "right" ? pane.width - travelled : pane.width + travelled;
-        latest = Math.min(pane.max, Math.max(pane.min, next));
-        pane.onDrag(latest);
-      };
-      const onUp = () => {
-        pane.onDrag(null);
-        pane.onCommit(latest);
-        window.removeEventListener("pointermove", onMove);
-        window.removeEventListener("pointerup", onUp);
-      };
-      window.addEventListener("pointermove", onMove);
-      window.addEventListener("pointerup", onUp);
-    },
-    []
-  );
-
-  /**
    * How wide a pane may get, given what else is on screen.
    *
    * The panes are fixed-width and the editor takes the rest, so without this a
@@ -2035,8 +1997,9 @@ export function EditorModal({
   );
 
   const startExplorerResize = useCallback(
-    (e: React.PointerEvent) =>
-      startPaneResize(e, {
+    (e: React.PointerEvent) => {
+      e.preventDefault();
+      startPaneDrag(e, {
         width: explorerWidth,
         min: MIN_EXPLORER,
         // Whichever mode the right-hand column is in, it is the same
@@ -2050,9 +2013,9 @@ export function EditorModal({
         side: panelSide,
         onDrag: setDragWidth,
         onCommit: setExplorerWidth,
-      }),
+      });
+    },
     [
-      startPaneResize,
       explorerWidth,
       setExplorerWidth,
       paneLimit,
@@ -2069,8 +2032,9 @@ export function EditorModal({
   );
 
   const startPreviewResize = useCallback(
-    (e: React.PointerEvent) =>
-      startPaneResize(e, {
+    (e: React.PointerEvent) => {
+      e.preventDefault();
+      startPaneDrag(e, {
         width: previewWidth,
         min: MIN_PREVIEW,
         max: paneLimit(MAX_PREVIEW, explorerVisible ? explorerWidth : 0),
@@ -2081,8 +2045,9 @@ export function EditorModal({
         side: "right",
         onDrag: setPreviewDragWidth,
         onCommit: setPreviewWidth,
-      }),
-    [startPaneResize, previewWidth, setPreviewWidth, paneLimit, explorerVisible, explorerWidth]
+      });
+    },
+    [previewWidth, setPreviewWidth, paneLimit, explorerVisible, explorerWidth]
   );
 
   const toggleFullscreen = useCallback(() => {
@@ -3801,20 +3766,33 @@ export function EditorModal({
                   onDismiss={() => setPreview(null)}
                   onReveal={() => void revealPath(preview.path).catch((e) => setError(String(e)))}
                 />
-              ) : imageBuffer ? (
-                /* Keyed on the tab, so the zoom, the scroll position and the
-                   measured size belong to the picture on screen: clicking
-                   through a folder of screenshots at 400% otherwise shows each
-                   new one at the last one's scale. */
-                <ImageView
-                  key={imageBuffer.id}
-                  path={imageBuffer.path ?? imageBuffer.name}
-                  image={imageBuffer.image}
-                  onReveal={() =>
-                    imageBuffer.path &&
-                    void revealPath(imageBuffer.path).catch((e) => setError(String(e)))
-                  }
-                />
+              ) : binaryBuffer ? (
+                /* Keyed on the tab, so the zoom, the page and the measured
+                   size belong to the file on screen: clicking through a folder
+                   of screenshots at 400% otherwise shows each new one at the
+                   last one's scale, and a second PDF would open where the
+                   first one was left. */
+                binaryBuffer.binary.mime === "application/pdf" ? (
+                  <PdfView
+                    key={binaryBuffer.id}
+                    path={binaryBuffer.path ?? binaryBuffer.name}
+                    file={binaryBuffer.binary}
+                    onReveal={() =>
+                      binaryBuffer.path &&
+                      void revealPath(binaryBuffer.path).catch((e) => setError(String(e)))
+                    }
+                  />
+                ) : (
+                  <ImageView
+                    key={binaryBuffer.id}
+                    path={binaryBuffer.path ?? binaryBuffer.name}
+                    image={binaryBuffer.binary}
+                    onReveal={() =>
+                      binaryBuffer.path &&
+                      void revealPath(binaryBuffer.path).catch((e) => setError(String(e)))
+                    }
+                  />
+                )
               ) : !root && workspaceSettled ? (
                 <WorkspaceWelcome
                   workspaces={workspaces}
@@ -3840,20 +3818,20 @@ export function EditorModal({
               */}
               <div
                 className={
-                  diffShown || preview || imageBuffer || !root || buffers.length === 0
+                  diffShown || preview || binaryBuffer || !root || buffers.length === 0
                     ? "invisible absolute inset-0"
                     : "h-full"
                 }
               >
                 <EditorSurface
                   ref={surfaceRef}
-                  /* An image tab has no document, so the surface is told there
-                     is no buffer rather than handed one it would seed with an
-                     empty string — which is a document that `getContent` would
-                     answer `""` for, and an empty string is what overwrites a
-                     PNG with nothing. The records it holds for the other tabs
-                     survive; switching back finds them. */
-                  bufferId={imageBuffer ? null : activeBufferId}
+                  /* A tab that is bytes has no document, so the surface is
+                     told there is no buffer rather than handed one it would
+                     seed with an empty string — which is a document that
+                     `getContent` would answer `""` for, and an empty string is
+                     what overwrites a PNG with nothing. The records it holds
+                     for the other tabs survive; switching back finds them. */
+                  bufferId={binaryBuffer ? null : activeBufferId}
                   path={activeBuffer?.path ?? null}
                   initialContent={activeBuffer?.initialContent ?? ""}
                   languageId={activeBuffer?.languageId ?? "plaintext"}
@@ -4778,7 +4756,7 @@ function ImageView({
   onReveal,
 }: {
   path: string;
-  image: BufferImage;
+  image: BufferBytes;
   onReveal: () => void;
 }) {
   const frameRef = useRef<HTMLDivElement>(null);

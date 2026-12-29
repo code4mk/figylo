@@ -34,3 +34,6 @@ docs/issues/*
 docs/figycode-design/
 # Vendored by scripts/copy-excalidraw-assets.mjs
 public/excalidraw-assets/
+
+# Vendored by scripts/copy-pdfjs-assets.mjs
+public/pdfjs/

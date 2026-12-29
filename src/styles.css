@@ -2427,6 +2427,413 @@
   background: #e2e5eb;
 }
 
+/* ─── The PDF reader ──────────────────────────────────────────────────────── *
+   A book on a desk. The pages are paper — white in both themes, because a
+   document's own white is part of it and a "dark mode" PDF is a PDF with the
+   wrong colours — and the surface under them is the one that changes.
+
+   The perspective lives on the book, so a leaf swinging about the spine is
+   foreshortened the way a page is rather than merely squashed. What swings is
+   described under "the turning leaf" below. */
+
+.editor-pdf {
+  background: #0f1217;
+}
+
+.editor-pdf-frame {
+  background:
+    radial-gradient(120% 80% at 50% 0%, rgba(99, 102, 241, 0.07), transparent 60%),
+    #0f1217;
+  outline: none;
+}
+
+.editor-pdf-loading {
+  color: #6b7280;
+}
+
+.editor-pdf-book {
+  position: relative;
+  display: flex;
+  perspective: 2600px;
+  cursor: pointer;
+}
+
+/*
+  The shadow the book casts on the desk.
+
+  A box behind the pages rather than a `drop-shadow` filter on the book: a
+  filtered element is a grouping element, which flattens the 3D context its
+  children are turning in — and it would be recomputed every frame of a turn,
+  over the whole book.
+*/
+.editor-pdf-book::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 3px;
+  box-shadow: 0 18px 38px rgba(0, 0, 0, 0.55);
+}
+
+.editor-pdf-leaf {
+  position: relative;
+  /* Above the shadow box behind the book; the spine and anything turning are
+     above this in turn. */
+  z-index: 1;
+  flex-shrink: 0;
+  background: #ffffff;
+  overflow: hidden;
+}
+
+/* The gutter. A page is lit from its outer edge and falls into shadow where
+   it meets the spine, which is the single cue that says "bound" rather than
+   "two pictures side by side". The leaves carry the near half of it so the
+   shadow is on the paper; the spine element carries the dark line between
+   them, which belongs to neither page. */
+.editor-pdf-book.spread .editor-pdf-leaf.left {
+  border-radius: 3px 0 0 3px;
+  background-image: linear-gradient(to left, rgba(15, 17, 23, 0.22), transparent 9%);
+}
+
+.editor-pdf-book.spread .editor-pdf-leaf.right {
+  border-radius: 0 3px 3px 0;
+  background-image: linear-gradient(to right, rgba(15, 17, 23, 0.22), transparent 9%);
+}
+
+.editor-pdf-book.single .editor-pdf-leaf {
+  border-radius: 3px;
+}
+
+/*
+  The spine.
+
+  Two bound pages curve away into the fold, so the darkest line is the fold
+  itself and the shadow eases off either side of it. Drawn over the paper and
+  under anything turning, because a leaf swinging past the spine passes in
+  front of it.
+*/
+.editor-pdf-spine {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 7%;
+  transform: translateX(-50%);
+  pointer-events: none;
+  /* Over everything, the turning leaf included. The fold is where that leaf
+     is hinged, so it is in front of it at every angle — and keeping it there
+     means the gutter looks the same before a turn, during it and after, with
+     nothing appearing at the moment the page is committed. */
+  z-index: 4;
+  background: linear-gradient(
+    to right,
+    rgba(15, 17, 23, 0) 0%,
+    rgba(15, 17, 23, 0.1) 32%,
+    rgba(15, 17, 23, 0.42) 49%,
+    rgba(15, 17, 23, 0.42) 51%,
+    rgba(15, 17, 23, 0.1) 68%,
+    rgba(15, 17, 23, 0) 100%
+  );
+}
+
+.editor-pdf-canvas {
+  display: block;
+  /* The size is set in pixels from the page's own, as the image viewer's is;
+     nothing here may override it. */
+  max-width: none;
+  max-height: none;
+}
+
+/* ─── The contents, and the links on a page ───────────────────────────────── *
+   A document's own index, and the places on the paper that go somewhere. The
+   links are invisible until the pointer is over them: a page covered in tinted
+   boxes is a page nobody can read, and a book's contents page already looks
+   like a list of links without any help. */
+
+.editor-pdf-contents {
+  background: #12151a;
+}
+
+.editor-pdf-contents-head {
+  background: rgba(255, 255, 255, 0.02);
+  border-bottom: 1px solid #262b33;
+  color: #8b949e;
+}
+
+.editor-pdf-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding-right: 10px;
+  min-height: 22px;
+  color: #9aa4b2;
+  font-size: 11px;
+  text-align: left;
+  transition: color 0.12s ease, background 0.12s ease;
+}
+
+.editor-pdf-heading .title {
+  flex: 1;
+  min-width: 0;
+}
+
+.editor-pdf-heading .page {
+  color: #5d636e;
+  font-size: 10px;
+}
+
+.editor-pdf-heading:hover {
+  color: #e6edf3;
+  background: rgba(255, 255, 255, 0.05);
+}
+
+/* The entry whose page is open. A reader's place in the contents is the one
+   thing the list knows that the book itself does not show. */
+.editor-pdf-heading.current {
+  color: #a5b4fc;
+  background: rgba(99, 102, 241, 0.14);
+}
+
+.editor-pdf-heading:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.editor-pdf-heading:disabled:hover {
+  color: #9aa4b2;
+  background: transparent;
+}
+
+.editor-pdf-find {
+  height: 30px;
+  background: rgba(255, 255, 255, 0.03);
+  border-bottom: 1px solid #21262d;
+  color: #6e7681;
+}
+
+.editor-pdf-find-input {
+  background: transparent;
+  border: none;
+  outline: none;
+  color: #e6edf3;
+  font-size: 11px;
+}
+
+.editor-pdf-find-input::placeholder {
+  color: #5d636e;
+}
+
+.editor-pdf-find-count {
+  color: #5d636e;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* A match on the paper. Multiplied into the page rather than laid over it,
+   so the words stay readable through the colour — a highlighter marks text,
+   it does not cover it. */
+.editor-pdf-mark {
+  position: absolute;
+  z-index: 2;
+  pointer-events: none;
+  border-radius: 1px;
+  background: rgba(250, 204, 21, 0.42);
+  mix-blend-mode: multiply;
+}
+
+/* The one the reader is on. Every other match is where it is; this is where
+   they are. */
+.editor-pdf-mark.current {
+  background: rgba(249, 115, 22, 0.55);
+  box-shadow: 0 0 0 1px rgba(194, 65, 12, 0.6);
+}
+
+.editor-pdf-link {
+  position: absolute;
+  z-index: 3;
+  border-radius: 2px;
+  background: transparent;
+  transition: background 0.12s ease, box-shadow 0.12s ease;
+  cursor: pointer;
+}
+
+.editor-pdf-link:hover {
+  background: rgba(99, 102, 241, 0.22);
+  box-shadow: 0 0 0 1px rgba(99, 102, 241, 0.5);
+}
+
+.light .editor-pdf-find {
+  background: #f7f8fa;
+  border-bottom: 1px solid #e2e5eb;
+  color: #6b7280;
+}
+
+.light .editor-pdf-find-input {
+  color: #111827;
+}
+
+.light .editor-pdf-contents {
+  background: #f7f8fa;
+}
+
+.light .editor-pdf-contents-head {
+  border-bottom: 1px solid #e2e5eb;
+  color: #6b7280;
+}
+
+.light .editor-pdf-heading {
+  color: #4b5563;
+}
+
+.light .editor-pdf-heading .page {
+  color: #9ca3af;
+}
+
+.light .editor-pdf-heading:hover {
+  color: #111827;
+  background: rgba(15, 17, 23, 0.05);
+}
+
+.light .editor-pdf-heading.current {
+  color: #4338ca;
+  background: rgba(99, 102, 241, 0.12);
+}
+
+/* ─── The turning leaf ───────────────────────────────────────────────────── *
+   A turn is two half-swings, each with one face showing: the right-hand page
+   lifting to vertical, then the next page falling onto the left. One face,
+   because a face that is never seen from behind cannot be seen mirrored —
+   and whether the far side of a rotated element is drawn correctly depends
+   on 3D rendering surviving every stacking context above it, which across
+   three webview engines it does not reliably do. */
+
+.editor-pdf-sheet {
+  position: absolute;
+  top: 0;
+  z-index: 3;
+  transition-property: transform;
+}
+
+.editor-pdf-sheet.right {
+  right: 0;
+  transform-origin: left center;
+}
+
+.editor-pdf-sheet.left {
+  left: 0;
+  transform-origin: right center;
+}
+
+/* Lifting accelerates away from the paper; landing slows into it. Paper has
+   weight, and a leaf that eased symmetrically at both ends would read as a
+   panel rather than as a page. */
+.editor-pdf-sheet.lift {
+  transition-timing-function: cubic-bezier(0.4, 0, 0.9, 0.5);
+}
+
+.editor-pdf-sheet.land {
+  transition-timing-function: cubic-bezier(0.1, 0.55, 0.25, 1);
+}
+
+.editor-pdf-sheet .face {
+  position: absolute;
+  inset: 0;
+  background: #ffffff;
+  overflow: hidden;
+  /* A hairline, the way the image viewer edges a white picture — enough to
+     separate the lifted page from the one underneath it, which is also
+     white. Not a halo: a leaf in motion is lit like the page it came from,
+     and a shadow that is only there while the page moves announces itself
+     the moment it stops. */
+  box-shadow: 0 0 0 1px rgba(15, 17, 23, 0.07);
+}
+
+/* The same shading a bound page carries at its inner edge, so the leaf looks
+   like paper from the book rather than a panel over it. Static: it does not
+   deepen as the page turns, because the light in the room does not change
+   when somebody turns a page. */
+.editor-pdf-sheet .face::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+/* Dark at the spine, which for a leaf lying on the right is its left edge —
+   the same way round as the pages it is lifting off. */
+.editor-pdf-sheet.right .face::after {
+  background: linear-gradient(to right, rgba(15, 17, 23, 0.18), transparent 9%);
+}
+
+.editor-pdf-sheet.left .face::after {
+  background: linear-gradient(to left, rgba(15, 17, 23, 0.18), transparent 9%);
+}
+
+/* Nobody should be made to watch an animation they have asked not to see;
+   the page still changes, it simply arrives. */
+@media (prefers-reduced-motion: reduce) {
+  .editor-pdf-sheet {
+    transition: none;
+  }
+}
+
+.editor-pdf-bar {
+  background: #161a20;
+  border-top: 1px solid #262b33;
+}
+
+.editor-pdf-name {
+  color: #c9d1d9;
+}
+
+.editor-pdf-meta,
+.editor-pdf-page {
+  color: #6b7280;
+}
+
+.editor-pdf-page {
+  min-width: 92px;
+  text-align: center;
+}
+
+.editor-pdf-divider {
+  width: 1px;
+  height: 14px;
+  background: #2a2f37;
+}
+
+.light .editor-pdf {
+  background: #eceef2;
+}
+
+.light .editor-pdf-frame {
+  background:
+    radial-gradient(120% 80% at 50% 0%, rgba(99, 102, 241, 0.06), transparent 60%),
+    #eceef2;
+}
+
+.light .editor-pdf-book::before {
+  box-shadow: 0 14px 30px rgba(15, 23, 42, 0.22);
+}
+
+.light .editor-pdf-bar {
+  background: #fbfbfd;
+  border-top: 1px solid #e2e5eb;
+}
+
+.light .editor-pdf-name {
+  color: #374151;
+}
+
+.light .editor-pdf-meta,
+.light .editor-pdf-page {
+  color: #9ca3af;
+}
+
+.light .editor-pdf-divider {
+  background: #e2e5eb;
+}
+
 /* Divider between the editor and the side panel */
 
 .editor-divider {

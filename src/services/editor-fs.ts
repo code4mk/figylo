@@ -159,6 +159,17 @@ export function readImageFile(path: string): Promise<OpenedImage> {
   return invoke<OpenedImage>("fs_read_image", { path });
 }
 
+/**
+ * The same, for a PDF: the bytes the reader renders from.
+ *
+ * A separate command rather than one read with a wider gate, because the two
+ * have different size caps — a 50 MB PDF is a book somebody wants to read, a
+ * 50 MB PNG is a file that would be opened by mistake.
+ */
+export function readPdfFile(path: string): Promise<OpenedImage> {
+  return invoke<OpenedImage>("fs_read_pdf", { path });
+}
+
 // ─── Writing ────────────────────────────────────────────────────────────────
 
 /**

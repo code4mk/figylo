@@ -50,14 +50,14 @@ const MAX_BUFFERS = 12;
 export type DiskState = "ok" | "changed" | "missing";
 
 /**
- * The bytes behind an image tab.
+ * The bytes behind a tab the editor shows rather than edits.
  *
  * Held in the buffer rather than fetched by the viewer each time it is shown,
  * so switching back to a tab is instant and doesn't re-read the disk. It never
- * reaches storage: `persist` writes paths, and the picture is re-read when the
+ * reaches storage: `persist` writes paths, and the file is re-read when the
  * session reopens them.
  */
-export interface BufferImage {
+export interface BufferBytes {
   mime: string;
   /** Base64, no `data:` prefix. */
   data: string;
@@ -72,14 +72,15 @@ export interface EditorBuffer {
   name: string;
   languageId: string;
   /**
-   * Set when this tab is a picture rather than text.
+   * Set when this tab is bytes rather than text — a picture or a PDF.
    *
-   * An image buffer has no document in CodeMirror, is never dirty and is never
+   * Such a buffer has no document in CodeMirror, is never dirty and is never
    * written; everything that reads or saves text checks this first. Keeping it
    * a buffer is what gives it a tab, a place in the LRU and a path the explorer
-   * and the watcher already know how to follow.
+   * and the watcher already know how to follow. `mime` is what decides which
+   * viewer draws it.
    */
-  image?: BufferImage;
+  binary?: BufferBytes;
   dirty: boolean;
   /** What the file's mtime was when loaded or last saved; the conflict check. */
   mtime: number | null;
@@ -189,8 +190,8 @@ interface EditorStore {
 
   /** Focuses the buffer for `path` if it's open, otherwise adds one. */
   openFile: (path: string, file: OpenedFile) => string;
-  /** The same, for a file that is a picture: a tab showing it, not editing it. */
-  openImage: (path: string, image: OpenedImage) => string;
+  /** The same, for a file shown rather than edited: a picture or a PDF. */
+  openBinary: (path: string, opened: OpenedImage) => string;
   openScratch: (languageId?: string) => string;
   closeBuffer: (id: string) => void;
   closeAllBuffers: () => void;
@@ -202,8 +203,8 @@ interface EditorStore {
   setDiskState: (id: string, disk: DiskState) => void;
   /** After an external change was accepted: new text, new mtime, clean again. */
   reloadBuffer: (id: string, file: OpenedFile) => void;
-  /** The same for an image tab, whose file was rewritten underneath it. */
-  reloadImage: (id: string, image: OpenedImage) => void;
+  /** The same for a shown tab, whose file was rewritten underneath it. */
+  reloadBinary: (id: string, opened: OpenedImage) => void;
   setLineEnding: (id: string, lineEnding: LineEnding) => void;
   setEncoding: (id: string, encoding: FileEncoding) => void;
   setLanguage: (id: string, languageId: string) => void;
@@ -311,15 +312,15 @@ function bufferFromFile(path: string, file: OpenedFile): EditorBuffer {
  * still runs, because the tab's icon and the explorer's are the same function
  * of the name and should not disagree about what a `.png` is.
  */
-function bufferFromImage(path: string, image: OpenedImage): EditorBuffer {
+function bufferFromBytes(path: string, opened: OpenedImage): EditorBuffer {
   return {
     id: crypto.randomUUID(),
     path,
     name: basename(path),
     languageId: languageFor(path),
-    image: { mime: image.mime, data: image.data, bytes: image.size },
+    binary: { mime: opened.mime, data: opened.data, bytes: opened.size },
     dirty: false,
-    mtime: image.mtime,
+    mtime: opened.mtime,
     encoding: "utf-8",
     lineEnding: "lf",
     readonly: true,
@@ -333,7 +334,7 @@ function bufferFromImage(path: string, image: OpenedImage): EditorBuffer {
 /**
  * Focuses the tab already open on `path`, or adds the one `build` makes.
  *
- * Shared by text and images so one rule decides both: a path is open once, the
+ * Shared by text and bytes so one rule decides both: a path is open once, the
  * new tab is the active one, and the twelve-buffer ceiling evicts the least
  * recently used *clean* buffer rather than a dirty one — closing a dirty tab to
  * make room discards an edit to save a tab, which is never the trade.
@@ -545,7 +546,7 @@ export const useEditorStore = create<EditorStore>((set, get) => ({
 
   openFile: (path, file) => adopt(set, get, path, () => bufferFromFile(path, file)),
 
-  openImage: (path, image) => adopt(set, get, path, () => bufferFromImage(path, image)),
+  openBinary: (path, opened) => adopt(set, get, path, () => bufferFromBytes(path, opened)),
 
   openScratch: (languageId = "plaintext") => {
     const untitled = get().buffers.filter((b) => !b.path).length + 1;
@@ -668,15 +669,15 @@ export const useEditorStore = create<EditorStore>((set, get) => ({
 
   /* The new bytes and the new mtime, and nothing else: a tab that was showing
      `logo.png` goes on showing `logo.png`, it just shows what is there now. */
-  reloadImage: (id, image) =>
+  reloadBinary: (id, opened) =>
     set((state) => ({
       buffers: state.buffers.map((b) =>
         b.id === id
           ? {
               ...b,
               disk: "ok",
-              mtime: image.mtime,
-              image: { mime: image.mime, data: image.data, bytes: image.size },
+              mtime: opened.mtime,
+              binary: { mime: opened.mime, data: opened.data, bytes: opened.size },
             }
           : b
       ),
