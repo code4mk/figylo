@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { PickerTab } from "../Shared/PickerTab";
 import { scrollIntoViewWithin } from "../../services/scroll";
+import { fuzzyFilter } from "../../services/fuzzy";
 import { basename } from "../../services/editor-fs";
 import { collapseHome } from "../../services/recent-dirs";
 import type { Workspace } from "../../services/editor-session";
@@ -138,11 +139,15 @@ export function WorkspacePicker({
 
     const scoped = tab === "favorites" ? ordered.filter((r) => r.isFavorite) : ordered;
 
-    const query = filter.trim().toLowerCase();
+    const query = filter.trim();
     if (!query) return scoped;
     // Matched against the whole path, not just the folder name: `src/api` and
-    // `web/api` are told apart by what's in front of them.
-    return scoped.filter((row) => row.path.toLowerCase().includes(query));
+    // `web/api` are told apart by what's in front of them. Ranked rather than
+    // ordered, because once you've typed something the best match is the one
+    // you want at the top, pinned or not.
+    return fuzzyFilter(scoped, query, (row) => row.path, scoped.length).map(
+      (hit) => hit.item
+    );
   }, [workspaces, favorites, pinned, root, filter, tab]);
 
   useEffect(() => setSelected(0), [filter, tab]);

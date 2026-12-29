@@ -4,6 +4,7 @@ import { PickerTab } from "../Shared/PickerTab";
 import { ClaudeDialog, KeyHint } from "./ClaudeDialog";
 import { ClaudeProject, projectName } from "../../services/claude-project";
 import { collapseHome } from "../../services/recent-dirs";
+import { fuzzyFilter } from "../../services/fuzzy";
 import { scrollIntoViewWithin } from "../../services/scroll";
 
 /**
@@ -59,11 +60,15 @@ export function ProjectPicker({
       (a, b) => Number(b.pinned) - Number(a.pinned) || b.lastUsedAt - a.lastUsedAt
     );
     const scoped = tab === "favorites" ? ordered.filter((p) => p.pinned) : ordered;
-    const query = filter.trim().toLowerCase();
+    const query = filter.trim();
     if (!query) return scoped;
     // Matched against the whole path, not just the folder name: `src/api` and
-    // `web/api` are told apart by what is in front of them.
-    return scoped.filter((project) => project.root.toLowerCase().includes(query));
+    // `web/api` are told apart by what is in front of them. Ranked rather than
+    // ordered, because once you have typed something the best match is the one
+    // you want at the top, pinned or not.
+    return fuzzyFilter(scoped, query, (project) => project.root, scoped.length).map(
+      (hit) => hit.item
+    );
   }, [projects, filter, tab]);
 
   useEffect(() => setSelected(0), [filter, tab]);

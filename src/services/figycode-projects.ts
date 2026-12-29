@@ -18,6 +18,7 @@
  */
 
 import { normalizeDir } from "./recent-dirs";
+import { fuzzyFilter } from "./fuzzy";
 
 const STORAGE_KEY = "figycode-projects";
 const FAVORITES_KEY = "figycode-favorites";
@@ -177,12 +178,19 @@ export function toggleFavorite(favorites: string[], root: string): string[] {
     : [...favorites, normalized];
 }
 
-/** Case-insensitive, against the whole path — `web/api` and `src/api` differ
- *  only in what is in front of them. */
+/**
+ * Case-insensitive, against the whole path — `web/api` and `src/api` differ
+ * only in what is in front of them.
+ *
+ * Fuzzy rather than substring: these are paths, and nobody wants to type a
+ * contiguous run of one to find it. `figalt` should reach `fig-alternative`.
+ * A query ranks the rows it matches, so the best one is first whatever order
+ * they arrived in.
+ */
 export function filterRows<T extends { root: string }>(rows: T[], query: string): T[] {
-  const q = query.trim().toLowerCase();
-  if (!q) return rows;
-  return rows.filter((row) => row.root.toLowerCase().includes(q));
+  const trimmed = query.trim();
+  if (!trimmed) return rows;
+  return fuzzyFilter(rows, trimmed, (row) => row.root, rows.length).map((hit) => hit.item);
 }
 
 /* ─── Storage ─────────────────────────────────────────────────────────────── */

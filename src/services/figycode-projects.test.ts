@@ -173,4 +173,21 @@ test("filtering matches the whole path, not just the name", () => {
   assert.equal(filterRows(rows, "ZZZ").length, 0);
 });
 
+test("filtering does not need the letters to be contiguous", () => {
+  const long: FigyProject = {
+    root: "/Users/me/code/fig-alternative",
+    extraDirs: [],
+    lastUsedAt: 300,
+  };
+  const rows = pickerRows([long, api], [], undefined);
+  assert.deepEqual(filterRows(rows, "figalt").map((r) => r.root), [
+    "/Users/me/code/fig-alternative",
+  ]);
+});
+
+test("filtering puts the best match first, not the most recent", () => {
+  const rows = pickerRows([fig, api], [], undefined);
+  assert.equal(filterRows(rows, "fig")[0].root, "/Users/me/code/fig");
+});
+
 process.exit(failures ? 1 : 0);
