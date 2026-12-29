@@ -1,6 +1,9 @@
 import { useEffect, useRef } from "react";
-import { computePosition, flip, offset, shift } from "@floating-ui/dom";
+import { autoUpdate, computePosition, flip, offset, shift, size } from "@floating-ui/dom";
 import { ChevronRight, Folder, FileText, Terminal, Hash, Circle, Sparkles } from "lucide-react";
+import { scrollIntoViewWithin } from "../../services/scroll";
+
+const MAX_POPUP_HEIGHT = 220;
 
 function resolveIcon(icon?: string): string | null {
   if (!icon) return null;
@@ -38,46 +41,53 @@ export function SuggestionPopup({
   fontFamily,
 }: SuggestionPopupProps & { fontFamily?: string }) {
   const popupRef = useRef<HTMLDivElement>(null);
+  const cardRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const selectedElRef = useRef<HTMLDivElement>(null);
-  const positionedRef = useRef(false);
 
   useEffect(() => {
-    if (!visible) {
-      positionedRef.current = false;
-      return;
-    }
-    if (!anchorRef.current || !popupRef.current) return;
+    if (!visible) return;
 
-    const container = anchorRef.current;
-    const textarea = container.querySelector(".xterm-helper-textarea") as HTMLElement;
-    if (!textarea) return;
+    const popup = popupRef.current;
+    const textarea = anchorRef.current?.querySelector(
+      ".xterm-helper-textarea"
+    ) as HTMLElement | null;
+    if (!popup || !textarea) return;
 
-    const virtualEl = {
-      getBoundingClientRect: () => textarea.getBoundingClientRect(),
+    const reposition = () => {
+      computePosition(textarea, popup, {
+        // The popup is `position: fixed`; the default `absolute` strategy adds
+        // the document scroll offset, which lands it that far off the cursor.
+        strategy: "fixed",
+        placement: "bottom-start",
+        middleware: [
+          offset(4),
+          flip({ fallbackPlacements: ["top-start"] }),
+          shift({ padding: 8 }),
+          size({
+            padding: 8,
+            apply({ availableHeight }) {
+              // On the last row neither side fits the full list, so shrink it
+              // rather than let it hang off the window.
+              cardRef.current?.style.setProperty(
+                "max-height",
+                `${Math.min(MAX_POPUP_HEIGHT, availableHeight)}px`
+              );
+            },
+          }),
+        ],
+      }).then(({ x, y }) => {
+        popup.style.left = `${x}px`;
+        popup.style.top = `${y}px`;
+        popup.style.visibility = "visible";
+      });
     };
 
-    computePosition(virtualEl, popupRef.current, {
-      placement: "bottom-start",
-      middleware: [
-        offset(4),
-        flip({ fallbackPlacements: ["top-start"] }),
-        shift({ padding: 8 }),
-      ],
-    }).then(({ x, y }) => {
-      if (popupRef.current) {
-        popupRef.current.style.left = `${x}px`;
-        popupRef.current.style.top = `${y}px`;
-        popupRef.current.style.visibility = "visible";
-        positionedRef.current = true;
-      }
-    });
-  }, [visible, anchorRef, items, selectedIndex]);
+    return autoUpdate(textarea, popup, reposition);
+  }, [visible, anchorRef, items]);
 
   useEffect(() => {
-    if (selectedElRef.current && listRef.current) {
-      selectedElRef.current.scrollIntoView({ block: "nearest" });
-    }
+    scrollIntoViewWithin(listRef.current, selectedElRef.current);
   }, [selectedIndex]);
 
   if (!visible || items.length === 0) return null;
@@ -88,9 +98,13 @@ export function SuggestionPopup({
       className="fixed z-[200]"
       style={{ top: 0, left: 0, visibility: "hidden" }}
     >
-      <div className="suggestion-popup w-[300px] max-h-[220px] rounded-xl overflow-hidden">
+      <div
+        ref={cardRef}
+        className="suggestion-popup w-[300px] flex flex-col rounded-xl overflow-hidden"
+        style={{ maxHeight: MAX_POPUP_HEIGHT }}
+      >
         {/* Header */}
-        <div className="suggestion-header flex items-center justify-between px-2.5 py-[6px]">
+        <div className="suggestion-header flex shrink-0 items-center justify-between px-2.5 py-[6px]">
           <div className="flex items-center gap-1.5">
             <ChevronRight size={8} className="text-ft-accent" />
             <span className="text-[9px] font-semibold text-ft-text-secondary uppercase tracking-wider">
@@ -108,7 +122,7 @@ export function SuggestionPopup({
         </div>
 
         {/* Items */}
-        <div ref={listRef} className="overflow-y-auto max-h-[180px] py-0.5 px-0.5">
+        <div ref={listRef} className="flex-1 min-h-0 overflow-y-auto py-0.5 px-0.5">
           {items.map((item, idx) => (
             <div
               key={item.name + idx}
